@@ -22,6 +22,7 @@ The record holds no local path.  This process imports no sft_wick code.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -166,16 +167,31 @@ def _entry_row(mut, seen: dict) -> dict:
                       rows=sum(r["rows"] for r in runs), runs=runs))
 
 
+def _verify_run(mut, entry: dict) -> None:
+    """Bind a recorded run to the actual mutated source before citing it."""
+    source = mut.target(ROOT).read_bytes()
+    old, new = mut.old.encode(), mut.new.encode()
+    if source.count(old) != 1:
+        raise ValueError(f"{mut.label}: the mutation must match exactly once")
+    digest = hashlib.sha256(source.replace(old, new)).hexdigest()
+    if (entry["path"] != mut.relpath
+            or entry["corpus_old_sha256"] != hashlib.sha256(old).hexdigest()
+            or entry["mutated_sha256"] != digest):
+        raise ValueError(f"{mut.label}: the run used a different mutated source")
+
+
 def build(outs: Sequence[pathlib.Path]) -> dict:
     """The record from the runs in ``outs`` (see the module docstring)."""
     _, km = _tools()
     entries = target_entries()
+    by_label = {m.label: m for m in entries}
     labels: dict = {}
     oracle_sha = set()
     for out in map(pathlib.Path, outs):
         summary = json.loads((out / "kills.json").read_text())
         oracle_sha.add(summary["oracle_sha"])
         for label, entry in summary["labels"].items():
+            _verify_run(by_label[label], entry)
             seen = labels.setdefault(label, dict(kill=None, runs=[]))
             seen["runs"].append(_run_of(out, label, entry))
             counted = [r for r in entry["rows_detail"] if r["counted"]]

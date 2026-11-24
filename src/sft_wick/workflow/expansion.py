@@ -21,6 +21,7 @@ from typing import Any, Iterable, Iterator, Literal, Mapping
 import numpy as np
 
 
+from sft_wick._plotting_api import ExpansionDrawing
 from sft_wick._dense_contraction import DEFAULT_CONTRACTION_MAX_BYTES
 from sft_wick._qmc_diagnostics import _validate_qmc_heavy_tail
 from sft_wick.evaluate import DEFAULT_GL_CHUNK_SIZE
@@ -518,7 +519,7 @@ class _PreparedSweepPoint:
 
 
 @dataclass(frozen=True)
-class Expansion:
+class Expansion(ExpansionDrawing):
     """Result of :meth:`System.expand`.  Opaque to construct; use the
     accessors below.
 
@@ -609,38 +610,6 @@ class Expansion:
         for dt in self.dts_by_order[order]:
             parts.append(dt.to_latex())
         return r"\; + \;".join(parts) if parts else "0"
-
-    def plot(self, order: int, i: int = 0, **kwargs):
-        """Render the ``i``-th diagram at ``order`` via the package's
-        :class:`DiagramRenderer`.
-
-        Args:
-            order: Perturbative order to look up in :attr:`raw_result`.
-            i:     Index of the diagram within that order.
-            **kwargs: Renderer-level kwargs (``figsize``, ``style``,
-                ``external_label_fn``, ``vertex_label_fn``,
-                ``label_format``) plus per-call ``draw`` kwargs
-                (``ax``, ``title``, ``external_labels``,
-                ``vertex_labels``, ``positions``, ``show_legend``).
-
-        Returns:
-            The matplotlib :class:`~matplotlib.figure.Figure`
-            containing the rendered diagram.
-        """
-        from sft_wick import DiagramRenderer
-
-        renderer_keys = {
-            "figsize",
-            "style",
-            "external_label_fn",
-            "vertex_label_fn",
-            "label_format",
-        }
-        renderer_kwargs = {k: kwargs.pop(k) for k in list(kwargs) if k in renderer_keys}
-        fd = self.raw_result.diagrams_by_order[order][i].to_feynman_diagram()
-        renderer = DiagramRenderer(**renderer_kwargs)
-        ax = renderer.draw(fd, **kwargs)
-        return ax.figure
 
     # --------------------------------------------------------------- #
     # Numerical evaluation

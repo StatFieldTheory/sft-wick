@@ -368,7 +368,7 @@ def _watch(sentinel: Sentinel, site, unmutated, mutated):
     return call
 
 
-def _r_cache_decision(module, call, mutated):
+def _r_cache_decision(cls, cache_kind, call, mutated):
     """``call`` for the cache kind an evaluation reads.  The edited function
     is evaluated for both kinds of cache by
     ``DiagramIntegrand._r_index_mismatches``; inside
@@ -376,11 +376,10 @@ def _r_cache_decision(module, call, mutated):
     the mutant unwatched.  The check of ``integrate_diagrams``, made at the
     cache's own kind, is watched."""
     used: list = []
-    cls = module.DiagramIntegrand
     original = cls._require_r_indices_match
 
     def require(self, cache):
-        used.append(module._cache_r_type(cache))
+        used.append(cache_kind(cache))
         try:
             return original(self, cache)
         finally:
@@ -402,6 +401,8 @@ def install(site, head_file: pathlib.Path) -> Sentinel:
     loaded package, the unmutated text being that of ``head_file``."""
     module = importlib.import_module(site.module)
     mutated = getattr(module, site.function)
+    if inspect.getmodule(mutated) is not module:
+        raise RuntimeError(f"{site.module}.{site.function} is a re-export")
     head_text = pathlib.Path(head_file).read_text(encoding="utf-8")
     mutant_text = pathlib.Path(inspect.getsourcefile(mutated)).read_text(
         encoding="utf-8")
@@ -418,7 +419,9 @@ def install(site, head_file: pathlib.Path) -> Sentinel:
     _watch_lines(sentinel, mutated, lines)
     call = _watch(sentinel, site, unmutated, mutated)
     if site.decision == "r_cache":
-        call = _r_cache_decision(module, call, mutated)
+        owner = importlib.import_module(site.decision_module or site.module)
+        call = _r_cache_decision(owner.DiagramIntegrand, module._cache_r_type,
+                                 call, mutated)
 
     def wrapper(*args, **kwargs):
         return call(args, kwargs)

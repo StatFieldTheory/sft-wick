@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9754 tests** in 183 files (parametrised
+The suite has **9763 tests** in 183 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -111,7 +111,7 @@ Symbolic engine
      - exact analytic
      - exact
      - 32
-     - 0
+     - 4
    * - ``test_fields.py``
      - Field / FieldOperator construction, unique UIDs, component indices
      - specification (exact structural assertions)
@@ -174,7 +174,7 @@ Symbolic engine
      - exact analytic
      - exact
      - 13
-     - 0
+     - 2
 
 Multiplicities and canonical forms
 ----------------------------------
@@ -219,7 +219,7 @@ Multiplicities and canonical forms
      - independent code
      - exact
      - 144
-     - 0
+     - 3
    * - ``test_deductive_expansion.py``
      - every pairing at order ≤ 2 classified by vanishing reason; routing counts of spatial topologies; canonical-form deduplication
      - brute-force Wick reference (tests/brute_wick.py, no sft-wick imports)
@@ -247,7 +247,7 @@ Multiplicities and canonical forms
      - independent code
      - exact; coupling values within a class to 1e-12; 0.2 s per key, 30 s per child process
      - 95
-     - 0
+     - 2
    * - ``test_value_certificate.py``
      - synthetic values of emitted diagram terms, complex response phase, literal components, moment and connected targets, routing collapse with the count preserved, absorbed R on mixed vertex roles, and explicit reasons for count-only rows
      - independent labelled Wick pair enumeration with MSR weights and an analytic single-response contraction
@@ -411,7 +411,7 @@ Propagator numerics
      - exact analytic
      - 1e-6 at table nodes / 1e-5 one DELTA from a coarse node
      - 401
-     - 3
+     - 2
 
 Integrators
 -----------
@@ -680,7 +680,7 @@ Integrators
      - exact analytic
      - exact decisions and native sums
      - 9
-     - 0
+     - 2
    * - ``test_gl_white_noise_kinks.py``
      - Gauss-Legendre splits the domain at kinks: unordered ends of a white-noise C, unordered parents of a multi-psi vertex; the orientations are the consistent total orders; a closed-form C is split on its own declaration or a numerical probe, never on the model it replaces
      - linear extensions of the causal order; the exact Itô moment hierarchy
@@ -806,7 +806,7 @@ Integrators
      - exact analytic
      - 1e-14 relative; exact parallel replay
      - 22
-     - 0
+     - 2
    * - ``test_qmc_sobol_bits.py``
      - the Sobol samplers pass bits=64: scipy's default 30-bit points bias every QMC mean by -(f(1) - f(0))/2^31, the same for every seed and sample count, and an AST guard keeps a new call site from inheriting the default
      - the closed-form bias of exp(2u) on [0, 1] (scipy only); demo 7's two-time channel against its exact moment hierarchy
@@ -827,7 +827,7 @@ Integrators
      - exact analytic
      - method dependent
      - 27
-     - 1
+     - 2
    * - ``test_time_variable_recipe.py``
      - the change of integration variable of the user guide: one system in t and the same system in u (t = u + 0.4 u², t_min = 0.3, two components, no index symmetry); C from κ² and white σ² with a time-dependent DiagonalA rate, cubic and quartic local vertices, raw, equal_time and already_R_contracted κ³, fixed and integrated externals; each rule with one factor of J wrong is detected; the Einstein-de Sitter lensing toy in λ and in χ
      - the same quantity posed in the other variable (closed-form map and kernels)
@@ -869,7 +869,7 @@ Integrators
      - independent code
      - 1e-12 (pinned oracle values); 1e-13 (isotropic C); the declared tolerances
      - 38
-     - 15
+     - 16
    * - ``test_validation_hierarchy.py``
      - the oracle's ModelSpec compiler (validation/hierarchy.py; no sft-wick code) on what no demo exercises: OU blocks loaded onto both components, shared white noise, two positions, two-time and integrated legs, t_min != 0; a constant source, static cumulants of orders 1-3 and a white cumulant with no index symmetry, the joint cumulant; multiplicative noise at two positions; two independent initial-law families; the spatial kernels in 2-D and 3-D and the Gaussian overlap of Poisson pulses in 1-D and 2-D; the termination guard, JSON round trip, refusals
      - Lyapunov equation by scipy.linalg.expm; closed forms; exact identities (shared noise, a deterministic shift); scipy quad and dblquad
@@ -918,7 +918,7 @@ Integrators
      - independent code
      - 1e-12 relative / 1e-14 absolute parity; >1e-3 mutation witnesses
      - 10
-     - 0
+     - 6
    * - ``test_wickir_eval_quadrature.py``
      - Causal interval bounds under time rescaling, kernel buffer ownership, component compatibility, and response-phase projection
      - analytic causal volumes, matrix entries and phase identities
@@ -944,7 +944,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2801 tests in 51 files.*
+*2810 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -997,7 +997,7 @@ Workflow and YAML
      - a toy package and its mutant in tmp_path run in a child process; the CHANGELOG and demo READMEs for the expected demo cells
      - none
      - exact; per-config tolerance stated in the record
-     - 33
+     - 34
      - 0
    * - ``test_demo3_levels.py``
      - demo 3 level A: the free-field m-point function through the package, and the R-contracted vertex against the raw one
@@ -1019,7 +1019,7 @@ Workflow and YAML
      - independent code
      - exact integers and output ordering
      - 4
-     - 0
+     - 2
    * - ``test_empty_order_selection.py``
      - an order at which the expansion holds no diagram (order 1 of a cubic F) as zero rows of a moment-target sweep, alone, beside other orders, with a channel selection, with reused integrands, in evaluate's by_order, and through --override sweep.orders=N
      - closed-form covariance of test_observable_operator_inputs
@@ -1053,7 +1053,7 @@ Workflow and YAML
      - the oracle values of validation/ recorded by tools/mutant_fuzz.py
      - none
      - the tolerance of validation/compare.py stated per kill
-     - 5
+     - 6
      - 0
    * - ``test_grouped_workflow.py``
      - grouped drift, asymmetric rate tensors, time-only spatial kernels and YAML input
@@ -1061,21 +1061,21 @@ Workflow and YAML
      - exact analytic
      - 1e-12
      - 5
-     - 1
+     - 5
    * - ``test_initial_state.py``
      - initial covariance and higher cumulants with a dense response and unequal times, including the initial time
      - explicit contraction of a matrix exponential on every initial leg
      - exact analytic
      - 1e-15
      - 16
-     - 0
+     - 4
    * - ``test_kramers_moyal_vertices.py``
      - third and fourth Itô generator terms with polynomial coefficients
      - unequal-time OU response integrated independently, with a factorial witness
      - exact analytic
      - 1e-14
      - 4
-     - 1
+     - 2
    * - ``test_l1_structure_guards.py``
      - callable-γ scalar/matrix R decided on the whole spline grid; the Γ spline reaches a negative t_min; t_max beyond t_max_cache refused; diag_R / diag_C refused when R or C has off-diagonal entries (dense R, mixing κ² or σ², a mixing κ² that raises at some probe points, a mixing κ² or σ² of vector positions read at the positions of evaluate and sweep), diagonal structures accepted
      - scipy quad of the rate; Lyapunov equation of the Markov embedding; scipy dblquad of R κ² R
@@ -1089,7 +1089,7 @@ Workflow and YAML
      - independent code
      - 1e-10 absolute for finite-window cumulants
      - 50
-     - 1
+     - 2
    * - ``test_local_callable_coupling.py``
      - a callable local coupling at L1 and in YAML: the rank contract, the MSR factor, the argument shapes, and a drift F0 (1 + beta x) exp(-lambda t) at orders 1-2 with t_min = 0.5 on every integrator
      - exact Itô moment hierarchy of a Markov embedding with a deterministic state u = exp(-lambda t)
@@ -1103,14 +1103,14 @@ Workflow and YAML
      - independent code
      - 1e-10
      - 26
-     - 1
+     - 5
    * - ``test_mean_observables.py``
      - deterministic external factors for raw and connected moments and integrated times
      - closed form for deterministic linear response with a tagged source
      - exact analytic
      - 1e-15
      - 4
-     - 0
+     - 4
    * - ``test_multiplicative_noise_l1.py``
      - multiplicative white noise at L1 (MultiplicativeImpulse): D = g gᵀ and the noise-induced drift, the vertices and their MSR factors, ⟨φ_a⟩ and ⟨φ_a φ_b⟩ per bookkeeping tag at vertex orders 0-3 (Itô and Stratonovich, scalar and matrix R, two times), the YAML route, the one-site refusal
      - exact moment hierarchy in Hörmander form (no noise-induced drift formed); finite differences of g
@@ -1166,7 +1166,7 @@ Workflow and YAML
      - independent code
      - readout-specific floating-point tolerances
      - 20
-     - 0
+     - 3
    * - ``test_observable_operator_inputs.py``
      - FieldOperator observables in System.expand (order 0 at distinct times, the FK channel at order 2, the same expansion as the string spelling, one index per shared letter); literal labels and foreign fields refused; set and frozenset observables refused, a dict's keys view accepted in its insertion order, the keys view of another mapping (a ChainMap's included) refused; a physical field named psi refused; each record draws for operators the caller built or cached, each edge joins the operators of its pair, a drawing reads no uid, and no call moves the uids back
      - closed-form inner and scipy quad outer integral of the exponential covariance; the FK channel of a constant kappa^3 as a 1-D quad
@@ -1187,14 +1187,14 @@ Workflow and YAML
      - independent code
      - 1e-10 absolute for finite-time matrix coefficients
      - 9
-     - 0
+     - 5
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, four-layer architecture boundaries, symbolic kernel size (<=12k), and total core size meet their reviewed limits
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, the isolated Wick/IR/GL/OU kernel computes analytic moments within its 12k-line budget and the public adapters respect the dependency boundaries
      - git ls-files and git log; physical line counts at the proposed revision and its baseline, static local import paths and a fresh interpreter; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
      - none
      - exact
-     - 55
-     - 0
+     - 56
+     - 4
    * - ``test_resource_compare.py``
      - strict resource variants, complete ordered result/stability gates, input protection (duplicate keys, also in merged mappings, compared as the document read them; a document read as plain YAML reads it, each key once; a value holding itself), fresh serial measurement and failure receipts
      - adversarial metadata/error/cancellation/nonfinite/overflow probes; true GL/QMC subprocesses and stale-bytecode witness
@@ -1256,7 +1256,7 @@ Workflow and YAML
      - toy installs, floating-point neighbors and two physical workflow mutations with analytical references
      - exact analytic
      - exact decisions; test boundaries at the 4.5e-16 relative budget
-     - 24
+     - 30
      - 0
    * - ``test_workflow.py``
      - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps
@@ -1601,7 +1601,7 @@ Files with no reference
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, four-layer architecture boundaries, symbolic kernel size (<=12k), and total core size meet their reviewed limits
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, the isolated Wick/IR/GL/OU kernel computes analytic moments within its 12k-line budget and the public adapters respect the dependency boundaries
    * - ``test_resource_controls.py``
      - pure configuration resource scopes and conditional/bypass statuses; connected dry-run target
    * - ``test_validate_run_parity.py``
@@ -1628,7 +1628,7 @@ The local default suite killed 30 of the 30 mutants of
 ``tools/mutations/``; the *Killed mutants* column above counts, per
 file, the mutants under which one of its tests failed.  The sweep and
 the classification of survivors are described in :doc:`mutation`.
-The rows were swept against the 8478 to 9368 tests the fast suite collected then;
+The rows were swept against the 8478 to 9657 tests the fast suite collected then;
 a test added since has no kills until the next sweep.
 
 Surviving mutants

@@ -42,11 +42,15 @@ def snapshot(report: dict, inputs: Path) -> dict:
                 "classification": row["classification"], "reference_verdict": row["reference_verdict"],
                 "declaration": row.get("declaration"),
             })
+            if report["gate"] == "deprecation":
+                rows[-1]["route_perturbed_values"] = row["route_perturbed_values"]
+                if "retained_control_value" in row:
+                    rows[-1]["retained_control_value"] = row["retained_control_value"]
     artifacts = {
         side: {key: report[side][key] for key in ("kind", "version", "sha256")}
         for side in ("baseline", "candidate")
     }
-    return {
+    ledger = {
         "schema": 1, "gate": report["gate"], "ok": report["ok"],
         "python": report["python"].split()[0], "runtime_versions": report["runtime_versions"],
         "corpus": Path(report["corpus"]).relative_to(inputs).as_posix(),
@@ -54,6 +58,14 @@ def snapshot(report: dict, inputs: Path) -> dict:
         **artifacts, "input_sha256": files, "roundoff_rtol": report["roundoff_rtol"],
         "declarations": report["declarations"], "rows": rows,
     }
+    if report["gate"] == "deprecation":
+        ledger["route_evidence"] = {}
+        for case in report["cases"]:
+            proof = {side: case[side]["route_evidence"] for side in ("baseline", "candidate")}
+            if "retained_route_evidence" in case:
+                proof["retained_on_candidate"] = case["retained_route_evidence"]
+            ledger["route_evidence"][case["id"]] = proof
+    return ledger
 
 
 def ledger_json(ledger: dict) -> str:

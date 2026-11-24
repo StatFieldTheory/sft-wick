@@ -18,7 +18,80 @@ from importlib import import_module as _import_module
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 
 if _TYPE_CHECKING:
-    from . import drawing as drawing
+    from ._certificate import CertificateError, CountCertificate
+    from . import (
+        diagrams as diagrams,
+        drawing as drawing,
+        drawing_tikz as drawing_tikz,
+        evaluate as evaluate,
+        latex as latex,
+        perturbation as perturbation,
+        progress as progress,
+        quadratic as quadratic,
+        render_labels as render_labels,
+        render_layout as render_layout,
+        render_style as render_style,
+        selfconsistency as selfconsistency,
+        spectral as spectral,
+        white_cumulant as white_cumulant,
+        workflow as workflow,
+    )
+    from .workflow import (
+        build_R_contracted_callable,
+        ConstantImpulse,
+        CustomImpulse,
+        CustomKernel,
+        DampedCosineTemporal,
+        DiagonalA,
+        Expansion,
+        ExplicitR,
+        ExponentialSpatial,
+        ExponentialTemporal,
+        FieldSpec,
+        GaussianNoise,
+        GaussianSpatial,
+        GaussianTemporal,
+        GeneralKappa2,
+        Kappa2,
+        LegendreAngular,
+        LinearOp,
+        LocalVertex,
+        Matern32Temporal,
+        MultiplicativeImpulse,
+        NonLocalVertex,
+        GroupedVertex,
+        ColouredMultiplicativeNoise,
+        InitialState,
+        KramersMoyalVertex,
+        EmbeddedProcess,
+        ErlangDelay,
+        PronyMemory,
+        embed_system,
+        Propagators,
+        propagators_from_cache,
+        Result,
+        SeparableRotation,
+        SeparableTranslation,
+        Sigma2,
+        SweepResult,
+        System,
+    )
+    from .perturbation import (
+        DiagramTerm,
+        PerturbativeResult,
+        compute_moment,
+        compute_moment_numerical,
+    )
+    from .evaluate import (
+        DiagramIntegrand,
+        PropagatorCache,
+        PropagatorModel,
+        SpatialStructure,
+        analyze_spatial,
+        integrate_diagrams,
+        integrate_moment,
+        integrate_two_point_qmc,
+    )
     from .diagrams import FeynmanDiagram as FeynmanDiagram
     from .drawing import DiagramRenderer as DiagramRenderer
     from .drawing_tikz import TikzRenderer as TikzRenderer
@@ -79,23 +152,6 @@ from .expressions import (
 )
 from .fields import Field, FieldOperator, FieldType, reset_uid_counter
 from .indices import IndexContext
-from .evaluate import (
-    DiagramIntegrand,
-    PropagatorCache,
-    PropagatorModel,
-    SpatialStructure,
-    analyze_spatial,
-    integrate_diagrams,
-    integrate_moment,
-    integrate_two_point_qmc,
-)
-from ._certificate import CertificateError, CountCertificate
-from .perturbation import (
-    DiagramTerm,
-    PerturbativeResult,
-    compute_moment,
-    compute_moment_numerical,
-)
 from .propagators import contract_pair
 from .simplify import (
     collect_by_diagram,
@@ -106,52 +162,45 @@ from .simplify import (
 from .vertices import Vertex, VertexInstance
 from .wick import wick_contract
 
-# ---------- High-level workflow API (user-facing wrapper) ---------- #
-from .workflow import (  # noqa: E402
-    build_R_contracted_callable,
-    ConstantImpulse,
-    CustomImpulse,
-    CustomKernel,
-    DampedCosineTemporal,
-    DiagonalA,
-    Expansion,
-    ExplicitR,
-    ExponentialSpatial,
-    ExponentialTemporal,
-    FieldSpec,
-    GaussianNoise,
-    GaussianSpatial,
-    GaussianTemporal,
-    GeneralKappa2,
-    Kappa2,
-    LegendreAngular,
-    LinearOp,
-    LocalVertex,
-    Matern32Temporal,
-    MultiplicativeImpulse,
-    NonLocalVertex,
-    GroupedVertex,
-    ColouredMultiplicativeNoise,
-    InitialState,
-    KramersMoyalVertex,
-    EmbeddedProcess,
-    ErlangDelay,
-    PronyMemory,
-    embed_system,
-    Propagators,
-    propagators_from_cache,
-    Result,
-    SeparableRotation,
-    SeparableTranslation,
-    Sigma2,
-    SweepResult,
-    System,
-)
 
-# Deferred extension exports: cold ``import sft_wick`` loads no extension
-# modules until a public extension symbol is actually requested.
+# Legacy module attributes and high-level exports are loaded on first access.
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "CertificateError": ("._certificate", "CertificateError"),
+    "CountCertificate": ("._certificate", "CountCertificate"),
     "drawing": (".drawing", None),
+    "diagrams": (".diagrams", None),
+    "drawing_tikz": (".drawing_tikz", None),
+    "latex": (".latex", None),
+    "quadratic": (".quadratic", None),
+    "render_labels": (".render_labels", None),
+    "render_layout": (".render_layout", None),
+    "render_style": (".render_style", None),
+    "selfconsistency": (".selfconsistency", None),
+    "spectral": (".spectral", None),
+    "white_cumulant": (".white_cumulant", None),
+    "evaluate": (".evaluate", None),
+    "perturbation": (".perturbation", None),
+    "progress": (".progress", None),
+    "workflow": (".workflow", None),
+    **{name: (".evaluate", name) for name in (
+        "DiagramIntegrand", "PropagatorCache", "PropagatorModel", "SpatialStructure",
+        "analyze_spatial", "integrate_diagrams", "integrate_moment",
+        "integrate_two_point_qmc",
+    )},
+    **{name: (".perturbation", name) for name in (
+        "DiagramTerm", "PerturbativeResult", "compute_moment", "compute_moment_numerical",
+    )},
+    **{name: (".workflow", name) for name in (
+        "build_R_contracted_callable", "ConstantImpulse", "CustomImpulse", "CustomKernel",
+        "DampedCosineTemporal", "DiagonalA", "Expansion", "ExplicitR", "ExponentialSpatial",
+        "ExponentialTemporal", "FieldSpec", "GaussianNoise", "GaussianSpatial",
+        "GaussianTemporal", "GeneralKappa2", "Kappa2", "LegendreAngular", "LinearOp",
+        "LocalVertex", "Matern32Temporal", "MultiplicativeImpulse", "NonLocalVertex",
+        "GroupedVertex", "ColouredMultiplicativeNoise", "InitialState", "KramersMoyalVertex",
+        "EmbeddedProcess", "ErlangDelay", "PronyMemory", "embed_system", "Propagators",
+        "propagators_from_cache", "Result", "SeparableRotation", "SeparableTranslation",
+        "Sigma2", "SweepResult", "System",
+    )},
     "DiagramRenderer": (".drawing", "DiagramRenderer"),
     "FeynmanDiagram": (".diagrams", "FeynmanDiagram"),
     "TikzRenderer": (".drawing_tikz", "TikzRenderer"),
@@ -306,7 +355,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    """Load extension modules on demand when a deferred public export is requested."""
+    """Resolve a public module or symbol from its defining module on first access."""
     target = _LAZY_EXPORTS.get(name)
     if target is not None:
         mod_name, attr = target

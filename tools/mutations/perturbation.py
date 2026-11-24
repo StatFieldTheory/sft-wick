@@ -17,7 +17,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     # ---- historical ----
     (
         "historical-shared-external-label-accepted",
-        "perturbation.py",
+        "_core/observable.py",
         "    if not repeated:\n"
         "        return\n"
         "    lab = repeated[0]\n",
@@ -48,7 +48,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-callable-copies-share-one-leg-structure",
-        "perturbation.py",
+        "_core/sequences.py",
         "        points = symbol.spatial_args\n"
         "        if vertex.leg_groups:\n",
         "        points = (tuple(instance.spatial_variables)\n"
@@ -68,7 +68,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-delta-reads-a-literal-from-0",
-        "perturbation.py",
+        "_core/coupling.py",
         "    component = pinned_component(i, index_map)\n"
         "    if component is None:\n"
         "        raise KeyError(\n"
@@ -119,7 +119,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-apply-diagonal-needs-both-flags",
-        "perturbation.py",
+        "_core/diagrams.py",
         "        diag_C = diag_C or iso_C\n"
         "        if not diag_R and not diag_C:\n"
         "            return self\n",
@@ -133,7 +133,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-apply-diagonal-coupling-keeps-old-indices",
-        "perturbation.py",
+        "_core/diagrams.py",
         "        substituted_coupling = simplify(_apply_index_sub(self.coupling_sum, sub))\n",
         "        substituted_coupling = simplify(self.coupling_sum)\n",
         "tests/test_perturbation.py tests/test_simplify.py",
@@ -143,7 +143,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-apply-diagonal-leaves-propagator-indices",
-        "perturbation.py",
+        "_core/diagrams.py",
         "        new_props = [_apply_index_sub(p, sub) for p in self.propagators]\n",
         "        new_props = list(self.propagators)\n",
         "tests/test_perturbation.py tests/test_simplify.py",

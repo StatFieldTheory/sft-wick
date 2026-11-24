@@ -51,6 +51,7 @@ def _string(node):
 
 _LOADERS = {"__import__", "builtins.__import__", "importlib.__import__", "importlib.import_module"}
 _FILE_LOADERS = {"importlib.util.spec_from_file_location", "runpy.run_path"}
+_RESOURCE_LOADERS = {"importlib.resources.files", "importlib_resources.files"}
 _OPAQUE = "sft_wick.*"
 
 
@@ -131,7 +132,7 @@ def import_uses(tree, package, module):
                 yield scope, f"{base}.{entry.name}"
         elif isinstance(node, (ast.Name, ast.Attribute)):
             for name in _members(node, owners, bindings, class_scopes):
-                if name in _LOADERS | _FILE_LOADERS and not (
+                if name in _LOADERS | _FILE_LOADERS | _RESOURCE_LOADERS and not (
                     isinstance(parent, ast.Call) and parent.func is node
                 ):
                     yield scope, _OPAQUE
@@ -157,6 +158,16 @@ def import_uses(tree, package, module):
                             yield scope, name
                 elif func in _FILE_LOADERS:
                     yield scope, "file loader " + func
+                elif func in _RESOURCE_LOADERS:
+                    # A string anchor imports its package even for a data-only read.
+                    anchor = _arg(node, 0, "anchor") or _arg(node, 0, "package")
+                    if anchor is not None:
+                        target = _string(anchor)
+                        if target is None:
+                            target = {"__package__": package, "__name__": module}.get(
+                                getattr(anchor, "id", None), _OPAQUE
+                            )
+                        yield scope, target
                 elif func in {"sys.modules.get", "sys.modules.pop", "sys.modules.setdefault"}:
                     target = _string(_arg(node, 0, "key")) or "dynamic module lookup"
                     for name in _lookup_use(target, node, parent):
@@ -169,10 +180,18 @@ def import_uses(tree, package, module):
                     if "sys.modules" in sources:
                         yield scope, _OPAQUE
                     for source in sources:
-                        if source in {"importlib", "importlib.util", "builtins", "runpy"} and (
-                            member is None or f"{source}.{member}" in _LOADERS | _FILE_LOADERS
+                        if source in {"importlib", "importlib.util", "importlib.resources",
+                                      "importlib_resources", "builtins", "runpy"} and (
+                            member is None or f"{source}.{member}" in _LOADERS | _FILE_LOADERS | _RESOURCE_LOADERS
                         ):
                             yield scope, _OPAQUE
         elif isinstance(node, ast.Subscript) and "sys.modules" in _members(node.value, owners, bindings, class_scopes):
-            for name in _lookup_use(_string(node.slice) or "dynamic module lookup", node, parent):
+            if (isinstance(node.ctx, ast.Store) and isinstance(node.slice, ast.Name)
+                    and node.slice.id == "__name__"):
+                # Compatibility modules install their already-imported implementation
+                # under their own name. The imported module is checked separately.
+                continue
+            target = (module if isinstance(node.slice, ast.Name) and node.slice.id == "__name__"
+                      else _string(node.slice) or "dynamic module lookup")
+            for name in _lookup_use(target, node, parent):
                 yield scope, name

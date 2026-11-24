@@ -114,10 +114,47 @@ Release policy
   using the same case IDs and coordinates and run ``--gate deprecation``.
   The replacement must reproduce both the old result and the independent
   reference within the calibrated allowance. Archive both manifests.
-  When exercising two routes from the same install, select the
-  replacement in the executed driver or workflow configuration.
-  Listing different provenance files in ``inputs`` cannot establish a
-  change of route.
+  Add a ``route`` field to each case, for example
+  ``sft_wick.evaluate:DiagramIntegrand.integrate_moment_nquad``. Both YAML
+  workflows and Python drivers can select the package's Gauss–Legendre,
+  adaptive quadrature, Sobol QMC, or exponential-polynomial OU backend.
+  The release verifier's ``workflow/_release_algorithms.py`` records each
+  algorithm ID, its known definition sites and source digests, and the
+  expression that actually performs the calculation. For example, the
+  GL witness is the weighted sum over quadrature nodes, and the adaptive
+  witness is the numerical call to SciPy's nquad. Both algorithms can
+  share the integrand and its mathematical primitives. A relocated
+  implementation retains its ID. Scalar and vectorized Sobol sampling
+  also share an ID. The registered Sobol calculations are the scalar and
+  vectorized moment integrators. The separate legacy
+  ``integrate_two_point_qmc`` estimator has no registered witness.
+
+  To admit another backend or changed source, release maintainers review
+  the calculation and its dependencies, select its numerical expression,
+  and add the reviewed definition's SHA-256 to the verifier. Use the same
+  ID when an edit preserves the algorithm. A manifest selects an existing
+  entry. A new spelling, forwarding function, or package hash cannot
+  establish that two algorithms differ.
+
+  In a fresh process the verifier observes the calculation sites in the
+  main thread and new Python worker threads, using the original functions,
+  and reproduces each measured row. A second fresh process perturbs the
+  selected expression's real scalar or array by ``max(1, abs(value)) / 8``
+  (subtracting the shift if adding would overflow). For a pair of value
+  and error, only the value changes. Each row must respond, and neither
+  run may visit the opposing algorithm's calculation site. With distinct
+  installations, the old manifest must also exercise its own algorithm
+  on the candidate, with the same coordinates. The portable ledger
+  retains IDs, source digests, calculation-site observations, and the
+  control and perturbed values.
+
+  A zero-dimensional direct evaluation can serve as a regular control
+  row. It cannot witness two quadrature algorithms, since neither
+  quadrature runs. Split cases if different algorithms serve their rows.
+  These checks cover deterministic, replayable cases in the worker process.
+  Child processes, opaque native entry points, and drivers that interfere
+  with tracing or change the implementation under observation are outside
+  that scope. The calibrated tolerances apply to the original measurements.
 * Keep the old entry point callable for one minor release. At its
   declaration, use the package's direct PEP 702 decorator alias
   ``@deprecated_api("...")`` from ``sft_wick._deprecation``. Give the

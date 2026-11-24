@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from graphlib import TopologicalSorter
 from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
@@ -361,7 +362,7 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 9653
+EVALUATE_MAX_LINES = 6840
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).
@@ -555,12 +556,16 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
+    ext ext.qmc
 """.split())
 LAZY_ADAPTERS = {
-    ("perturbation", "PerturbativeResult.draw_diagrams", "diagrams"),
-    ("perturbation", "PerturbativeResult.draw_diagrams", "drawing"),
-    ("perturbation", "DiagramInfo.to_feynman_diagram", "diagrams"),
-    ("workflow.expansion", "Expansion.plot", "drawing"),
+    ("_plotting_api", "ResultDrawing.draw_diagrams", "diagrams"),
+    ("_plotting_api", "ResultDrawing.draw_diagrams", "drawing"),
+    ("_plotting_api", "DiagramDrawing.to_feynman_diagram", "diagrams"),
+    ("_plotting_api", "ExpansionDrawing.plot", "drawing"),
+    ("evaluate", "integrate_two_point_qmc", "ext.qmc"),
+    ("evaluate", "DiagramIntegrand.integrate_moment_qmc", "ext.qmc"),
+    ("evaluate", "DiagramIntegrand.integrate_moment_qmc_vectorized", "ext.qmc"),
 }
 # Only these hosts may load user-supplied files by path.
 FILE_IMPORTS = {
@@ -569,7 +574,7 @@ FILE_IMPORTS = {
     ("workflow._version_worker", "_run", "file loader runpy.run_path"),
 }
 # Deliberate budget changes require a per-module delta and a reason in review.
-CORE_MAX_LINES = 46045
+CORE_MAX_LINES = 47376
 
 
 def _package_sources(root=None):
@@ -614,7 +619,7 @@ def _boundary_edges(module, package, tree, modules, exports, used_exports):
             used_exports.add(member)
             target = exports[member]
         relative = target.removeprefix("sft_wick.")
-        for ext in EXT_MODULES:
+        for ext in sorted(EXT_MODULES, key=len, reverse=True):
             if relative == ext or relative.startswith(ext + "."):
                 yield module, scope, ext
                 break
@@ -652,6 +657,8 @@ def test_RH12_detects_indirect_dynamic_and_eager_edges():
          " def run(self): pass", "", "spectral"),
         ("def run():\n from sft_wick import DiagramRenderer", "run", "drawing"),
         ("from sft_wick import DiagramRenderer as Renderer", "", "drawing"),
+        ("from importlib import resources\nresources.files('sft_wick.drawing')", "", "drawing"),
+        ("from importlib.resources import files\nfiles(anchor=name)", "", "unresolved facade name *"),
         ("import sft_wick as sw\ndef run(): return sw.DiagramRenderer", "run", "drawing"),
         ("def run():\n return __import__('sft_wick', fromlist=['spectral'])", "run", "spectral"),
         ("import importlib as il\nil.import_module(name)", "", "unresolved facade name *"),
@@ -702,11 +709,19 @@ loaded = sorted(m for m in ext_modules if f"sft_wick.{{m}}" in sys.modules)
 assert loaded == [], f"cold import loaded extensions: {{loaded}}"
 assert not any(n == "matplotlib" or n.startswith("matplotlib.") for n in sys.modules)
 assert set(sw.__all__) <= set(dir(sw))
+# Historically visible immediately after importing the root package.
+modules = ("diagrams", "drawing_tikz", "latex", "quadratic", "render_labels",
+           "render_layout", "render_style", "selfconsistency", "spectral", "white_cumulant")
+assert set(modules) <= set(dir(sw))
 
 # Reloading before any extension is touched keeps extensions unloaded.
 importlib.reload(sw)
 loaded_after_reload = sorted(m for m in ext_modules if f"sft_wick.{{m}}" in sys.modules)
 assert loaded_after_reload == [], f"reload loaded extensions: {{loaded_after_reload}}"
+
+for name in modules:
+    value = getattr(sw, name)
+    assert value is importlib.import_module("sft_wick." + name), name
 
 # Every deferred export resolves to the exact attribute on its defining module.
 for name, (mod_name, attr) in sw._LAZY_EXPORTS.items():
@@ -738,117 +753,109 @@ assert set(scope) - {{"__builtins__"}} == set(sw.__all__)
     )
 
 
-#: Four-layer internal architecture (excluding root facade ``__init__``):
-#:   Layer 0: Symbolic / Wick / canonicalization / certificate / IR kernel (<=12k lines)
-#:   Layer 1: Numerical evaluation and contraction backends
-#:   Layer 2: Workflow, YAML schema/config, CLI, and comparison gates (``workflow.*``)
-#:   Layer 3: Domain and rendering extensions (``EXT_MODULES``)
-SYMBOLIC_KERNEL_MODULES = frozenset("""
-    action expressions fields indices ir perturbation progress propagators
-    simplify vertices wick _canonical _canonical_nauty _canonical_search
-    _certificate _certify _connected _ir_identity _ir_sympy _multiplicity
-    _routing_count _shifted_times _util _value_certificate _value_reference
-""".split())
-NUMERIC_BACKEND_MODULES = frozenset("""
-    evaluate _c_tables _c_table_certificate _cache_accessors _causal_times
-    _contraction_admission _contraction_layout _coupling_plan _coupling_probe
-    _dense_contraction _deprecation _eval_guards _exact _exp_sum
-    _factorized_coupling _factorized_lowering _gl_error _propagator_lookup
-    _qmc_diagnostics
-""".split())
-SYMBOLIC_KERNEL_MAX_LINES = 11280
-#: Explicit bidirectional inventory of upward imports from lower to higher layers
-#: (Layers 0->1, 0->2, 1->2). Layer 0->2 is empty; any new upward edge fails
-#: until reviewed, and removing an existing edge forces shrinking this ledger.
-ALLOWED_UPWARD_LAYER_EDGES = frozenset({
-    # Layer 0 -> Layer 1 (symbolic/IR lowering hooks into numeric evaluation)
-    ("ir", "", "evaluate"),
-    ("perturbation", "", "_coupling_plan"),
-    ("perturbation", "", "_dense_contraction"),
-    ("perturbation", "", "evaluate"),
-    ("perturbation", "DiagramTerm.analyze_spatial", "evaluate"),
-    ("perturbation", "DiagramTerm.build_integrand", "_dense_contraction"),
-    ("perturbation", "DiagramTerm.build_integrand", "_factorized_coupling"),
-    ("perturbation", "DiagramTerm.build_integrand", "evaluate"),
-    # Layer 1 -> Layer 2 (exact OU evaluator admission against workflow closed-form types)
-    ("_exact", "integrate_exact", "workflow.closed_forms"),
-    ("_exact", "integrate_exact", "workflow.specs"),
-    ("_exact", "require_exact_covariance", "workflow.closed_forms"),
-})
-
-
-def _upward_layer_edges(module, package, tree, layer_of, modules, exports):
-    src_layer = layer_of[module]
-    for scope, target in import_uses(tree, package, "sft_wick." + module):
-        if not target.startswith("sft_wick."):
+def _kernel_imports(module, source):
+    """Every package dependency of a kernel module must live in the kernel."""
+    name = "sft_wick." + module
+    package = name if module == "_core" else name.rpartition(".")[0]
+    for scope, target in import_uses(ast.parse(source), package, name):
+        if target == "sft_wick._core" or target.startswith("sft_wick._core."):
             continue
-        member = target.split(".")[1]
-        if member not in modules:
-            if member in ("__file__", "__version__"):
-                continue
-            if member not in exports:
-                continue
-            target = exports[member]
-        rel = target.removeprefix("sft_wick.")
-        while rel and rel not in modules:
-            rel = rel.rpartition(".")[0]
-        if rel in layer_of and src_layer < layer_of[rel] < 3:
-            yield module, scope, rel
+        if (target == "sft_wick" or target.startswith("sft_wick.")
+                or target == "dynamic module lookup" or target.startswith("file loader ")):
+            yield scope, target
 
 
-def test_RH15_four_layer_architecture_and_symbolic_kernel_budget():
+def test_RH15_trusted_kernel_has_no_outward_imports_and_stays_within_budget():
     paths = _package_sources()
-    workflow_modules = frozenset(m for m in paths if m == "workflow" or m.startswith("workflow."))
-    layers = (SYMBOLIC_KERNEL_MODULES, NUMERIC_BACKEND_MODULES, workflow_modules, EXT_MODULES)
-    for i, left in enumerate(layers):
-        for right in layers[i + 1:]:
-            assert not (left & right), f"overlapping layer classification: {left & right}"
-    classified = set().union(*layers) | {"__init__"}
-    assert set(paths) == classified, (
-        f"unclassified: {set(paths) - classified}; missing: {classified - set(paths)}"
-    )
-
-    # Layer 0 symbolic/IR/certificate kernel stays strictly within <= 12,000 lines.
-    assert SYMBOLIC_KERNEL_MAX_LINES <= 12000
-    symbolic_lines = sum(
-        len(paths[name].read_text(encoding="utf-8").splitlines())
-        for name in SYMBOLIC_KERNEL_MODULES
-    )
-    assert symbolic_lines <= SYMBOLIC_KERNEL_MAX_LINES, (
-        f"symbolic kernel has {symbolic_lines} physical lines; budget is {SYMBOLIC_KERNEL_MAX_LINES}"
-    )
-
-    layer_of = {
-        **{m: 0 for m in SYMBOLIC_KERNEL_MODULES},
-        **{m: 1 for m in NUMERIC_BACKEND_MODULES},
-        **{m: 2 for m in workflow_modules},
-        **{m: 3 for m in EXT_MODULES},
-    }
-    exports = _facade_exports(ast.parse(paths["__init__"].read_text(encoding="utf-8")))
-    observed = set()
-    for name in SYMBOLIC_KERNEL_MODULES | NUMERIC_BACKEND_MODULES:
-        path = paths[name]
-        package = "sft_wick." + name if path.name == "__init__.py" else ("sft_wick." + name).rpartition(".")[0]
-        observed.update(
-            _upward_layer_edges(name, package, ast.parse(path.read_text(encoding="utf-8")),
-                                layer_of, paths, exports)
-        )
-    assert observed == ALLOWED_UPWARD_LAYER_EDGES, (
-        f"unexpected upward edges: {observed - ALLOWED_UPWARD_LAYER_EDGES}; "
-        f"obsolete exemptions: {ALLOWED_UPWARD_LAYER_EDGES - observed}"
-    )
-    # Layer 0 must have zero edges into Layer 2 (workflow).
-    assert not any(mod in SYMBOLIC_KERNEL_MODULES and layer_of[tgt] == 2 for mod, _, tgt in observed)
+    files = {mod: path for mod, path in paths.items() if mod == "_core" or mod.startswith("_core.")}
+    required = {"perturbation", "ir", "integrand", "gauss_legendre", "ou", "closed_forms"}
+    assert {"_core." + name for name in required} <= files.keys()
+    violations = []
+    graph = TopologicalSorter()
+    lines = 0
+    for module, path in files.items():
+        assert not path.is_symlink()
+        source = path.read_text(encoding="utf-8")
+        lines += len(source.splitlines())
+        violations.extend((module, scope, target) for scope, target in _kernel_imports(module, source))
+        tree = ast.parse(source)
+        for stmt in ast.walk(tree):
+            if isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "TYPE_CHECKING":
+                stmt.body.clear()
+        fullname = "sft_wick." + module
+        package = fullname if path.name == "__init__.py" else fullname.rpartition(".")[0]
+        imports = (target.removeprefix("sft_wick.") for _, target in import_uses(tree, package, fullname))
+        dependencies = {target.split(".")[1] for target in imports if target.startswith("_core.")}
+        name = module.rpartition(".")[2]
+        graph.add(name, *(dependencies - {name}))
+    assert not violations, violations
+    tuple(graph.static_order())  # Includes imports deferred until a computation runs.
+    assert lines <= 12000, f"trusted kernel has {lines} physical Python lines"
 
 
 def test_RH15_detects_upward_layer_violations():
-    modules = {"wick", "evaluate", "workflow", "workflow.config"}
-    layer_of = {"wick": 0, "evaluate": 1, "workflow": 2, "workflow.config": 2}
-    exports = {"System": "sft_wick.workflow.System", "PropagatorCache": "sft_wick.evaluate.PropagatorCache"}
-    for mod, src, expected in (
-        ("wick", "from .evaluate import PropagatorCache", ("wick", "", "evaluate")),
-        ("wick", "from sft_wick import System", ("wick", "", "workflow")),
-        ("evaluate", "def f():\n    from .workflow.config import run_workflow", ("evaluate", "f", "workflow.config")),
+    for source in (
+        "from .. import evaluate",
+        "from sft_wick import SpectralDensity",
+        "from importlib import resources as res\nres.files('sft_wick.workflow')",
+        "from importlib import import_module\nimport_module(name)",
     ):
-        edges = set(_upward_layer_edges(mod, "sft_wick", ast.parse(src), layer_of, modules, exports))
-        assert expected in edges, (mod, src, edges)
+        assert list(_kernel_imports("_core.wick", source)), source
+    assert not list(_kernel_imports("_core.wick", "from .expressions import Expr"))
+
+
+def test_RH15_isolated_kernel_expands_and_integrates_correlated_noise(tmp_path):
+    """Only ship the kernel to this process. Both integrators must recover the Wick moments."""
+    package = tmp_path / "sft_wick"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    shutil.copytree(ROOT / "src/sft_wick/_core", package / "_core",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    program = """
+from math import exp, isclose
+from sft_wick._core.action import Action
+from sft_wick._core.closed_forms import ClosedFormC
+from sft_wick._core.direct import ClosedFormPropagators
+from sft_wick._core.fields import Field
+from sft_wick._core.ir import from_ir, to_ir
+from sft_wick._core.ou import integrate_exact
+from sft_wick._core.perturbation import expand_orders
+
+q = ((2., 0.35), (0.35, 1.5))
+cache = ClosedFormPropagators(ClosedFormC((0., 0.), 0., 1., lambda r: 1., q))
+phi = Field("phi", "physical", n_components=2)
+time = 1.25
+# Cov(integral B_i, integral B_j) = Q_ij T^3/3 for correlated Brownian motion.
+variance_factor = time**3 / 3
+for components, expected in (
+    ("12", q[0][1] * variance_factor),
+    ("1122", (q[0][0]*q[1][1] + 2*q[0][1]**2) * variance_factor**2),
+):
+    fields = [phi(component, label) for component, label in zip(components, "abcd")]
+    terms = expand_orders(fields, Action([]), 0).diagram_terms(0)
+    gl, exact = 0., 0.
+    for term in terms:
+        restored = from_ir(to_ir(term))
+        assert restored == term
+        diagram = restored.build_integrand({})
+        gl += diagram.integrate_moment_gauss_legendre(
+            time, cache, n_gauss=3, integrate_over="all")[0]
+        exact += integrate_exact(diagram, time, cache, 0., 0, None, "all", None)[0]
+    assert isclose(gl, expected, rel_tol=3e-14), (components, gl, expected)
+    assert isclose(exact, expected, rel_tol=3e-14), (components, exact, expected)
+
+# A one-component matrix and a scalar represent the same physical response.
+phi, psi = Field("s", "physical"), Field("h", "response")
+term, = expand_orders([phi("x"), psi("y")], Action([]), 0).diagram_terms(0)
+diagram = term.build_integrand({})
+covariance = ClosedFormC((0.3,), 0., 1., lambda r: 1.)
+pins = {"x": 1., "y": 0.}
+for scalar in (False, True):
+    cache = ClosedFormPropagators(covariance, iso_R=scalar)
+    gl = diagram.integrate_moment_gauss_legendre(1., cache, external_times=pins)[0]
+    exact = integrate_exact(diagram, 1., cache, 0., 0, None, None, pins)[0]
+    assert isclose(gl, exp(-0.3), rel_tol=3e-14)
+    assert isclose(exact, exp(-0.3), rel_tol=3e-14)
+"""
+    subprocess.run([sys.executable, "-B", "-c", program], cwd=tmp_path,
+                   env={**os.environ, "PYTHONPATH": str(tmp_path)}, check=True)

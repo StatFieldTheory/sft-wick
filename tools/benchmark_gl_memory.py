@@ -292,7 +292,13 @@ def coordinator(args):
         "schema_version": 1,
         "source": str(source),
         "script_sha256": digest(__file__),
-        "source_sha256": {p: digest(source / p) for p in SOURCE_FILES},
+        "source_sha256": {
+            str(path.relative_to(source)): digest(path)
+            for path in [
+                *(source / name for name in SOURCE_FILES),
+                *sorted((source / "src/sft_wick/_core").glob("*.py")),
+            ]
+        },
         "python": sys.version,
         "platform": platform.platform(),
         "thread_environment": THREAD_ENV,

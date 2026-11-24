@@ -263,8 +263,24 @@ def test_a_result_that_changes_with_the_condition_false_is_an_error(dw, toy):
     assert "condition false" in cell["reason"]
 
 
-def test_r_cache_decision_watches_only_the_kind_the_cache_has(dw, toy):
-    target = toy["target"]("r-cache", decision="r_cache")
+@pytest.mark.parametrize("split", [False, True])
+def test_r_cache_decision_watches_only_the_kind_the_cache_has(dw, toy, split):
+    owner = "toypkg.integrand" if split else None
+    target = toy["target"]("r-cache", decision="r_cache", decision_module=owner)
+    if split:
+        for src in (toy["head"], target.src):
+            core = src / "toypkg" / "core.py"
+            text = core.read_text()
+            start = text.index("class DiagramIntegrand:")
+            end = text.index("def _cache_r_type")
+            integrand = ("from .core import _cache_r_type, _r_index_mismatch\n"
+                         + text[start:end])
+            core.with_name("integrand.py").write_text(integrand)
+            core.write_text(text[:start] + text[end:])
+        configs = toy["extra"][0] / "toy_configs.py"
+        configs.write_text(CONFIGS.replace("from toypkg import core",
+                                           "from toypkg import core, integrand")
+                           .replace("core.DiagramIntegrand", "integrand.DiagramIntegrand"))
     cells = _cells(dw, toy, ["r_other_kind", "r_precheck"], target)
     other = cells["r_other_kind"]
     assert other["line_hits"] > 0 and other["condition_calls"] == 0

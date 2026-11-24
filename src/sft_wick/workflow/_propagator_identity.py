@@ -18,7 +18,8 @@ from typing import Any
 
 import numpy as np
 
-from . import _stationary_c, closed_forms, specs
+from .._core import closed_forms as covariance_core, response, stationary_c
+from . import closed_forms, specs
 from . import system as system_module
 from ._native_protocol import native_protocol_unchanged
 from .system import System
@@ -151,13 +152,14 @@ _SLOT_ROLES = (
     (specs._ConstantImpulseMat, ("mat",)),
 )
 _MODULE_ROLES = (
-    (specs, "_is_scalar_pair", "sft_wick.workflow.specs", "specs.py"),
+    (closed_forms, "builtin_closed_form_for", "sft_wick.workflow.closed_forms", "closed_forms.py"),
+    (specs, "_is_scalar_pair", "sft_wick._core.response", "../_core/response.py"),
     *(
-        (closed_forms, name, "sft_wick.workflow._stationary_c", "_stationary_c.py")
+        (closed_forms, name, "sft_wick._core.stationary_c", "../_core/stationary_c.py")
         for name in ("gaussian_phi", "matern32_phi", "damped_cosine_phi")
     ),
     *(
-        (closed_forms, name, "sft_wick.workflow.closed_forms", "closed_forms.py")
+        (closed_forms, name, "sft_wick._core.closed_forms", "../_core/closed_forms.py")
         for name in (
             "_psi",
             "_dexp",
@@ -172,11 +174,11 @@ _MODULE_ROLES = (
             "ou_white_psi",
             "_resolve_positions",
             "_separation",
-            "builtin_closed_form_for",
+
         )
     ),
 )
-_PROTOCOL_MODULES = (specs, system_module, closed_forms, _stationary_c)
+_PROTOCOL_MODULES = (specs, system_module, closed_forms, covariance_core, response, stationary_c)
 _GENERATED_METHODS = frozenset(
     ("__init__", "__repr__", "__eq__", "__hash__", "__setattr__", "__delattr__")
 )
@@ -322,17 +324,19 @@ def _origins_native() -> bool:
     try:
         trees = {
             name: ast.parse((base / (name + ".py")).read_text())
-            for name in ("specs", "system", "closed_forms", "_stationary_c")
+            for name in ("specs", "system", "closed_forms", "../_core/closed_forms", "../_core/stationary_c", "../_core/response")
         }
         for module, class_name, cls in _CLASS_ROLES:
             if type(cls) is not type:
                 return False
-            short = (
-                "system"
-                if module is system_module
-                else "closed_forms" if module is closed_forms else "specs"
-            )
-            module_name = "sft_wick.workflow." + short
+            if module is closed_forms:
+                short, module_name = "../_core/closed_forms", "sft_wick._core.closed_forms"
+            elif module is specs and class_name in ("_StaticIsoR", "_StaticMatR"):
+                short, module_name = "../_core/response", "sft_wick._core.response"
+            elif module is system_module:
+                short, module_name = "system", "sft_wick.workflow.system"
+            else:
+                short, module_name = "specs", "sft_wick.workflow.specs"
             if vars(module).get(class_name) is not cls:
                 return False
             nodes = [
@@ -360,7 +364,7 @@ def _origins_native() -> bool:
                 if not _source_function(
                     fns[0],
                     module_name,
-                    base / (short + ".py"),
+                    (base / (short + ".py")).resolve(),
                     node,
                     class_name + "." + name,
                 ):
@@ -403,7 +407,7 @@ def _origins_native() -> bool:
                 or not _native_function_metadata(fn)
                 or len(nodes) != 1
                 or not _source_function(
-                    fn, module_name, base / filename, nodes[0], name
+                    fn, module_name, (base / filename).resolve(), nodes[0], name
                 )
             ):
                 return False

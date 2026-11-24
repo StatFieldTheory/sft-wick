@@ -14,7 +14,7 @@ fixed, whose ``why`` names the commit and the CHANGELOG heading, and
 ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     (
         "historical-generated-names-take-observable-labels",
-        "indices.py",
+        "_core/indices.py",
         "            labels.add(op.component_index)\n"
         "    return frozenset(labels)\n",
         "            labels.add(op.component_index)\n"
@@ -28,7 +28,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-equal-point-r-kept",
-        "propagators.py",
+        "_core/propagators.py",
         "    if r_vanishes([(phi_op.spatial_arg, psi_op.spatial_arg)]):\n"
         "        return None\n",
         "    if False:\n"

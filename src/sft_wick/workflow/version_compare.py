@@ -16,6 +16,7 @@ from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
+from ._release_algorithms import REVIEWED_ALGORITHMS, attested_sites
 from ._version_reference import reference_check, validate_references
 from ._version_worker import _coordinate, _key, _normalize_rows, _row_key
 from .resource_compare import (
@@ -73,7 +74,7 @@ def _load_cases(path, parsed_hashes):
         if not isinstance(declared_inputs, list):
             raise ValueError(f"{name}: inputs must be a list")
         inputs.update(_file(path.parent, item, name) for item in declared_inputs)
-        keys = set(entry) - {"id", "inputs"}
+        keys = set(entry) - {"id", "inputs", "route"}
         if keys == {"config"}:
             config = _file(path.parent, entry["config"], f"{name} config")
             raw = _read_mapping(config, f"{name} config", parsed_hashes)
@@ -99,6 +100,13 @@ def _load_cases(path, parsed_hashes):
             inputs.add(driver)
         else:
             raise ValueError(f"{name}: specify config, or driver and method")
+        if "route" in entry:
+            route = entry["route"]
+            parts = route.split(":") if isinstance(route, str) else []
+            if (len(parts) != 2 or parts[0].split(".")[0] != "sft_wick"
+                    or not all(p.isidentifier() for side in parts for p in side.split("."))):
+                raise ValueError(f"{name}: route must name a sft_wick module:qualified_function")
+            cases[name]["route"] = route
     return cases, inputs
 
 
@@ -329,25 +337,95 @@ def _apply_reference_gate(result, refs, matches, gate):
     return failures
 
 
-def _execution_input(case):
-    """Content of the entry point and its named inputs, independent of checkout location."""
-    if "driver" in case:
-        # The driver's method label annotates its result; the worker runs the file.
-        return ("driver", _hash(Path(case["driver"])))
+def _probe_rows(root, case, other, measured, timeout, directory, *, same_install=True):
+    """Show which physical rows depend on this producer in repeatable runs."""
+    declared = case["route"]
+    selected = REVIEWED_ALGORITHMS[declared]
+    algorithm = selected.algorithm
+    other_algorithm = REVIEWED_ALGORITHMS[other].algorithm
+    observed = attested_sites(root, algorithm)
+    candidates = {site: observed[site] for site in selected.definitions if site in observed}
+    forbidden = attested_sites(root, other_algorithm)
+    evidence = {"route": declared, "algorithm": algorithm, "other_route": other,
+                "other_algorithm": other_algorithm}
+    # A historical declaration can refer to a relocated implementation.
+    # If several variants exist here, require an explicit choice.
+    if declared in candidates:
+        route = declared
+    elif len(candidates) == 1:
+        route = next(iter(candidates))
+    else:
+        return evidence, {}, f"no unambiguous reviewed implementation for {declared} in this installation"
+    evidence.update(observed_route=route, source_sha256=candidates[route],
+                    excluded_routes=sorted(forbidden))
+    operations = {site: REVIEWED_ALGORITHMS[site].operation for site in (route, *forbidden)}
+    evidence["operation"] = operations[route]
+    controls = {}
+    for mode in ("control", "varied"):
+        probe = {"operations": operations, "change": route if mode == "varied" else None}
+        response = _run_case(root, {**case, "route_probe": probe}, timeout, directory)
+        if not response["ok"]:
+            return evidence, {}, f"{mode} replay failed: {response['failure']}"
+        calls = response["operation_hits"]
+        evidence[f"{mode}_hits"] = calls
+        if not calls[route] or any(calls[site] for site in forbidden):
+            return evidence, {}, f"{mode} replay must execute {algorithm} exclusively of {other_algorithm}"
+        controls[mode] = {_row_key(r["coordinates"]): r for r in response["rows"]}
+    keys = {_row_key(row["coordinates"]) for row in measured["rows"]}
+    if any(table.keys() != keys for table in controls.values()):
+        return evidence, {}, "route replay changed the physical coordinates"
+    values = {}
+    for row in measured["rows"]:
+        key = _row_key(row["coordinates"])
+        control, varied = (controls[mode][key] for mode in ("control", "varied"))
+        # For the retained historical route on the candidate, the two
+        # observations come from different releases. Their coordinates stay
+        # fixed, and the candidate's intervention is compared to its own control.
+        if (not same_install or control == row) and varied["value"] != control["value"]:
+            values[key] = (control["value"], varied["value"])
+    return evidence, values, None
 
-    base = Path(case["base_dir"])
 
-    def contents(value, key=None):
-        if isinstance(value, dict):
-            return {k: contents(v, k) for k, v in value.items()}
-        if isinstance(value, list):
-            return [contents(item) for item in value]
-        if isinstance(value, str):
-            for file in _known_files({key: value}, base):
-                return ("module", _hash(file) if file.is_file() else None)
-        return value
-
-    return ("config", contents(case["config"]))
+def _check_routes(result, artifacts, cases, measured, timeout, directory):
+    """Both selected producers must affect every measured row independently."""
+    routes = [case.get("route") for case in cases]
+    reason = None
+    varied = {}
+    if not all(routes) or routes[0] == routes[1]:
+        reason = "deprecation requires two distinct numerical route declarations"
+    elif any(route not in REVIEWED_ALGORITHMS for route in routes):
+        reason = "deprecation requires release-reviewed numerical implementations for both routes"
+    elif REVIEWED_ALGORITHMS[routes[0]].algorithm == REVIEWED_ALGORITHMS[routes[1]].algorithm:
+        reason = "both routes identify the same reviewed numerical algorithm"
+    elif all(item["ok"] for item in measured):
+        for i, side in enumerate(("baseline", "candidate")):
+            proof, values, reason = _probe_rows(
+                artifacts[i][0], cases[i], routes[1-i], measured[i], timeout, directory)
+            result[side]["route_evidence"] = proof
+            if reason:
+                break
+            varied[side] = values
+        # A pure relocation can produce different function names across
+        # releases. Both manifests must also exercise distinct working
+        # producers when run against the installation that proposes removal.
+        if reason is None and artifacts[0][0] != artifacts[1][0]:
+            proof, values, reason = _probe_rows(
+                artifacts[1][0], cases[0], routes[1], measured[0], timeout, directory,
+                same_install=False)
+            result["retained_route_evidence"] = proof
+            varied["retained_on_candidate"] = values
+    else:
+        return  # The normal run has already failed.
+    for row in result["rows"]:
+        key = _row_key(row["coordinates"])
+        if reason or not all(key in table for table in varied.values()):
+            message = reason or "a route perturbation did not change this repeatable physical row"
+            row.update(ok=False, replacement_failure=message)
+            result.update(ok=False, failure=message)
+        else:
+            row["route_perturbed_values"] = {side: table[key][1] for side, table in varied.items()}
+            if "retained_on_candidate" in varied:
+                row["retained_control_value"] = varied["retained_on_candidate"][key][0]
 
 
 def _input_hashes(paths):
@@ -430,13 +508,10 @@ def compare_versions(
             _prepare_install(path, directory / side)
             for path, side in ((baseline, "baseline"), (candidate, "candidate"))
         ]
-        same_package = False
         if gate == "deprecation":
-            # Compare loaded code across source, installed and wheel layouts.
-            # The artifact hashes also include packaging metadata for provenance.
+            # Preserve the package-only fingerprint alongside artifact metadata.
             for root, identity in artifacts:
                 identity["package_sha256"] = _tree_fingerprint(root, package_only=True)
-            same_package = artifacts[0][1]["package_sha256"] == artifacts[1][1]["package_sha256"]
         for name, case in cases.items():
             old = _run_case(artifacts[0][0], case, timeout, directory)
             new = _run_case(artifacts[1][0], candidate_cases[name], timeout, directory)
@@ -446,12 +521,11 @@ def compare_versions(
             result = _compare_case(name, old, new, declarations, used, extended=extended)
             if extended:
                 failures.extend(_apply_reference_gate(result, refs, reference_matches, gate))
-            if same_package and _execution_input(case) == _execution_input(candidate_cases[name]):
-                reason = "same package code and execution input on both sides of deprecation"
-                failures.append(f"{name}: {reason}")
-                result.update(ok=False, failure=reason)
-                for row in result["rows"]:
-                    row.update(ok=False, replacement_failure=reason)
+            if gate == "deprecation":
+                _check_routes(result, artifacts, (case, candidate_cases[name]), (old, new),
+                              timeout, directory)
+                if "failure" in result:
+                    failures.append(f"{name}: {result['failure']}")
             comparisons.append(result)
         for (root, identity), install in zip(artifacts, (baseline, candidate)):
             current = _hash(install) if identity["kind"] == "wheel" else _tree_fingerprint(root)
