@@ -1128,38 +1128,13 @@ class System:
         cache, progress and certificate rules of :meth:`expand`. To access
         the certificate record or the raw symbolic result, use :meth:`expand`.
         """
-        from sft_wick.perturbation import _iter_multiplicity_terms, validate_routing
-        from .expansion import _is_integer
+        from ..ext.diagram_iteration import iter_diagrams
 
-        where = "System.iter_diagrams"
-        if not _is_integer(order):
-            raise TypeError(f"{where}: order must be an integer.")
-        order = int(order)
-        if order < 0:
-            raise ValueError(f"{where}: order must be nonnegative.")
-        selected = _diagram_indices(indices)
-        certify = _flag(certify, "certify", where)
-        validate_routing(routing)
-        if certify or cache_path is not None or routing == "enumerate" or self._has_initial_mean:
-            expansion = self.expand(
-                observable, order, response_phase=response_phase,
-                collect_topology=collect_topology, iso_R=iso_R, diag_R=diag_R,
-                diag_C=diag_C, iso_C=iso_C, cache_path=cache_path, progress=progress,
-                target=target, certify=certify, routing=routing,
-            )
-            terms = expansion.dts_by_order[order]
-            if selected is None:
-                return (term for term in terms)
-            return (terms[i] for i in selected if i < len(terms))
-
-        phase = _flag(response_phase, "response_phase", where)
-        collect = _flag(collect_topology, "collect_topology", where)
-        flags = self._expansion_diagonals(diag_R, diag_C, iso_R, iso_C, where)
-        operators, _ = self._expansion_observable(
-            observable, order, target, collect, flags
-        )
-        return _iter_multiplicity_terms(
-            operators, self.build_action(), order, target, flags, phase, indices=selected
+        return iter_diagrams(
+            self, observable, order=order, indices=indices, response_phase=response_phase,
+            collect_topology=collect_topology, iso_R=iso_R, diag_R=diag_R, diag_C=diag_C,
+            iso_C=iso_C, cache_path=cache_path, progress=progress, target=target,
+            certify=certify, routing=routing,
         )
 
     def iter_batches(
@@ -1171,14 +1146,9 @@ class System:
         shorter. An empty order produces no batches. Release each batch after
         consuming it to bound the number of live diagram terms.
         """
-        from .expansion import _is_integer
+        from ..ext.diagram_iteration import iter_batches
 
-        if not _is_integer(batch_size):
-            raise TypeError("System.iter_batches: batch_size must be an integer.")
-        if batch_size < 1:
-            raise ValueError("System.iter_batches: batch_size must be positive.")
-        terms = self.iter_diagrams(observable, order=order, **options)
-        return _diagram_batches(terms, int(batch_size))
+        return iter_batches(self, observable, order=order, batch_size=batch_size, **options)
 
     def propagators(
         self,
@@ -1350,37 +1320,6 @@ class System:
 # =========================================================================
 # Helpers
 # =========================================================================
-
-
-def _diagram_indices(indices):
-    from .expansion import _is_integer
-
-    if indices is None:
-        return None
-    if isinstance(indices, (str, bytes)):
-        raise TypeError("indices must be an iterable of nonnegative integers.")
-    selected = set()
-    for i in indices:
-        if not _is_integer(i):
-            raise TypeError("diagram indices must be integers.")
-        if i < 0:
-            raise ValueError("diagram indices must be nonnegative.")
-        selected.add(int(i))
-    return tuple(sorted(selected))
-
-
-def _diagram_batches(terms, size):
-    batch = []
-    try:
-        for term in terms:
-            batch.append(term)
-            if len(batch) == size:
-                yield tuple(batch)
-                batch.clear()
-        if batch:
-            yield tuple(batch)
-    finally:
-        terms.close()
 
 
 def _parse_observable(observable, system: System, _max_order: int = 1):

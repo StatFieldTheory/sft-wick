@@ -193,10 +193,14 @@ def test_closing_after_the_first_diagram_avoids_building_the_tail(
 def test_free_response_partners_leave_capacity_for_later_labels(demo1_system, monkeypatch):
     from sft_wick import wick
 
-    # Every response x needs a physical y. Giving even one y to an early z
-    # leaves a dead branch with many permutations of the same labelled legs.
-    k = 6
-    observable = ["phi_a(y)"] * k + ["phi_a(x)"] * k + ["psi_a(z)"] * k + ["psi_a(x)"] * k
+    # Once a physical b supplies a response a, the reverse edge is forbidden.
+    # All c slots are then needed for b. Trying permutations of the remaining
+    # slots cannot rescue a prefix in which a has taken even one of those c's.
+    k = 7
+    observable = (
+        ["phi_a(b)"] * (k - 1) + ["phi_a(c)"] * k + ["phi_a(b)"] + ["phi_a(a)"] * k
+        + ["psi_a(a)"] * k + ["psi_a(b)"] * k + ["psi_a(d)"] * k
+    )
     original = wick.r_vanishes
     checks = 0
 
@@ -209,7 +213,7 @@ def test_free_response_partners_leave_capacity_for_later_labels(demo1_system, mo
     monkeypatch.setattr(wick, "r_vanishes", counted)
     first = next(demo1_system.iter_diagrams(observable, order=0))
     assert [(p.spatial_left, p.spatial_right) for p in first.propagators] == (
-        [("x", "z")] * k + [("y", "x")] * k
+        [("b", "a")] * k + [("c", "b")] * k + [("a", "d")] * k
     )
 
 

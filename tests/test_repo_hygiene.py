@@ -556,9 +556,12 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    ext ext.qmc
+    ext ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity
 """.split())
 LAZY_ADAPTERS = {
+    ("perturbation", "_multiplicity_expansion", "ext.multiplicity"),
+    ("workflow.system", "System.iter_diagrams", "ext.diagram_iteration"),
+    ("workflow.system", "System.iter_batches", "ext.diagram_iteration"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "diagrams"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "drawing"),
     ("_plotting_api", "DiagramDrawing.to_feynman_diagram", "diagrams"),
