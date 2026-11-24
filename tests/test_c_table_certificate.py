@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
+from typing import get_type_hints
 
 import joblib
 import numpy as np
@@ -292,3 +293,53 @@ def test_interrupted_disk_cache_dump_preserves_last_complete_data(tmp_path, monk
         load_or_compute(path, {"key": 1}, lambda: 3, refresh=True)
     assert path.read_bytes() == original
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_warm_lazy_table_observes_rebound_key_precision(monkeypatch):
+    def covariance(x1, t1, x2, t2):
+        return np.array([[min(t1, t2) / (1.0 + abs(x1 - x2))]])
+
+    cache = PropagatorCache(_system().build_propagator_model(), c_value_fn=covariance)
+    cache.precompute_C_table_translation(1.0, n_grid_t=6)
+    first = cache.C_value(0.0, 0.5, 1.0, 0.5)
+    # At two significant digits both radii map to the already warm key 1.0.
+    monkeypatch.setattr(ev, "LAZY_KEY_DIGITS", 2)
+    np.testing.assert_array_equal(cache.C_value(0.0, 0.5, 1.04, 0.5), first)
+    monkeypatch.setattr(ev, "LAZY_KEY_DIGITS", 3)
+    np.testing.assert_allclose(
+        cache.C_value(0.0, 0.5, 1.04, 0.5), covariance(0.0, 0.5, 1.04, 0.5),
+        rtol=1e-13, atol=0.0,
+    )
+
+
+def test_table_helpers_use_the_evaluate_bindings(monkeypatch):
+    sentinel = object()
+    monkeypatch.setattr(ev, "_separation", lambda x1, x2: 7.0)
+    monkeypatch.setattr(ev, "_DiagLineSpline", lambda ts, values: sentinel)
+    assert ev._lazy_key_separation(0.0, 1.0) == 7.0
+    assert ev._diag_line_interp([0.0, 1.0], [0.0, 1.0]) is sentinel
+
+
+def test_table_helpers_resolve_the_cache_type():
+    assert get_type_hints(ev._C_value_direct_on_copies)["cache"] is PropagatorCache
+    assert get_type_hints(ev._LazyTimeSplineCache.__init__)["parent"] is PropagatorCache
+
+
+def test_full_table_resolves_interpolator_after_sampling(monkeypatch):
+    constructed = []
+
+    class RecordingInterp(ev._MinLagInterp):
+        def __init__(self, later_first, earlier_first):
+            super().__init__(later_first, earlier_first)
+            constructed.append(self)
+
+    class Cache(PropagatorCache):
+        def _tabulate(self, *args, **kwargs):
+            grids = super()._tabulate(*args, **kwargs)
+            monkeypatch.setattr(ev, "_MinLagInterp", RecordingInterp)
+            return grids
+
+    cache = Cache(_system().build_propagator_model(), c_value_fn=_exact_c)
+    cache.precompute_C_table_translation(1.0, n_grid_t=6, r_max=1.0, n_grid_r=2)
+    assert len(constructed) == 1
+    np.testing.assert_allclose(cache.C_value(0.0, 0.5, 0.0, 0.5), [[0.5]])

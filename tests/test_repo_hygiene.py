@@ -16,10 +16,14 @@ before they leave the machine, for example
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
 import subprocess
+import sys
+from collections.abc import Iterator
+from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -353,6 +357,234 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
     assert not decoy.exists()
 
 
+#: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
+#: bound whenever another cohesive block is extracted; never raise it.
+EVALUATE_MAX_LINES = 10412
+
+#: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
+#: acyclic (never import ``sft_wick.evaluate``).
+EXTRACTED_EVALUATE_HELPERS: tuple[str, ...] = (
+    "src/sft_wick/_c_tables.py",
+)
+
+
+def _import_targets(source: str, package: str) -> Iterator[str]:
+    """Module or member names used by imports anywhere in this source."""
+    nodes = list(ast.walk(ast.parse(source)))
+    attributes = {node.value: node.attr for node in nodes if isinstance(node, ast.Attribute)}
+    loaders = {"__import__"}
+    roots = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                # An unaliased dotted import binds the first component. An
+                # aliased import binds the complete module to its alias.
+                bound_module = name.name if name.asname else name.name.split(".", 1)[0]
+                local = name.asname or bound_module
+                if bound_module == "importlib":
+                    loaders.add(local + ".import_module")
+                if bound_module == "sft_wick":
+                    roots.add(local)
+                yield name.name
+        elif isinstance(node, ast.ImportFrom):
+            module = resolve_name("." * node.level + (node.module or ""), package)
+            for name in node.names:
+                if module == "importlib" and name.name == "import_module":
+                    loaders.add(name.asname or name.name)
+                yield f"{module}.{name.name}"
+
+    for node in nodes:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id in roots:
+                yield "sft_wick." + node.attr
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in loaders:
+            args = {kw.arg: kw.value for kw in node.keywords}
+            name = node.args[0] if node.args else args.get("name")
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                anchor = node.args[1] if len(node.args) > 1 else args.get("package")
+                relative_to = anchor.value if isinstance(anchor, ast.Constant) else package
+                if ast.unparse(node.func) == "__import__":
+                    level = node.args[4] if len(node.args) > 4 else args.get("level")
+                    dots = level.value if isinstance(level, ast.Constant) else 0
+                    target = resolve_name("." * dots + name.value, package)
+                    members = node.args[3] if len(node.args) > 3 else args.get("fromlist")
+                    if isinstance(members, (ast.Tuple, ast.List)):
+                        for member in members.elts:
+                            if isinstance(member, ast.Constant) and isinstance(member.value, str):
+                                yield f"{target}.{member.value}"
+                else:
+                    target = resolve_name(name.value, relative_to)
+                yield target
+                if target == "sft_wick" and node in attributes:
+                    yield f"{target}.{attributes[node]}"
+
+
+def _evaluate_dependency(module: str, source: str) -> list[str]:
+    """Return a local import chain from the proposed helper to evaluate."""
+    src = ROOT / "src"
+    package = "sft_wick"
+    init = (src / package / "__init__.py").read_text(encoding="utf-8")
+    # A root re-export depends on its defining module. This distinguishes
+    # PropagatorCache (evaluate) from Field (fields) and from submodule imports.
+    exports = {
+        name.asname or name.name: resolve_name("." * node.level + node.module, package)
+        for node in ast.parse(init).body
+        if isinstance(node, ast.ImportFrom) and node.module
+        for name in node.names
+    }
+    pending = [(source, module.rpartition(".")[0], [module])]
+    visited = {module}
+    while pending:
+        text, anchor, chain = pending.pop()
+        for target in _import_targets(text, anchor):
+            if not target.startswith(package + "."):
+                continue
+            if target == "sft_wick.*":
+                return [*chain, "sft_wick.*", "sft_wick.evaluate"]
+            head, _, tail = target[len(package) + 1:].partition(".")
+            if head in exports:
+                target = exports[head] + ("." + tail if tail else "")
+            # For "from mod import attr", attr can itself be a submodule.
+            # Importing a nested module also executes its parent package initializers.
+            while target.startswith(package + "."):
+                path = src.joinpath(*target.split("."))
+                is_package = path.is_dir()
+                file = path / "__init__.py" if is_package else path.with_suffix(".py")
+                if file.is_file():
+                    if target == "sft_wick.evaluate":
+                        return [*chain, target]
+                    if target not in visited:
+                        visited.add(target)
+                        parent = target if is_package else target.rpartition(".")[0]
+                        pending.append((
+                            file.read_text(encoding="utf-8"), parent, [*chain, target],
+                        ))
+                target = target.rpartition(".")[0]
+    return []
+
+
 def test_RH9_no_development_task_ids_in_tracked_paths():
     bad = [name for name in _tracked_files() if development_name(name)]
     assert bad == [], f"tracked paths that name development work: {bad}"
+
+
+def _check_evaluate_history(repo: Path, ceiling: int, base: str | None) -> None:
+    """Compare the candidate with its integration base and recorded ceilings."""
+    # A branch creation push has no previous tip. A manual run has no base.
+    if base == "0" * 40:
+        base = None
+    if base:
+        # Before the first extraction there was no explicit ceiling. Since
+        # then the physical line count and ceiling have been kept equal.
+        source = _git("show", f"{base}:src/sft_wick/evaluate.py", cwd=repo)
+        limit = len(source.splitlines())
+        assert ceiling <= limit, f"evaluate.py ceiling was raised from {limit} to {ceiling}"
+    elif shutil.which("git") is None or not (repo / ".git").exists():
+        return
+
+    # A merge can reuse a second parent's version and hide a lower ceiling on
+    # the first parent under Git's default path-history simplification.
+    history = _git("log", "--no-color", "--full-history", "-m", "-p", "-U0", "-G",
+                   "^EVALUATE_MAX_LINES = ", "--format=", "--", "tests/test_repo_hygiene.py",
+                   cwd=repo)
+    recorded = re.findall(r"^[-+]EVALUATE_MAX_LINES = (\d+)$", history, re.MULTILINE)
+    if recorded:
+        limit = min(map(int, recorded))
+        assert ceiling <= limit, f"evaluate.py ceiling was raised from {limit} to {ceiling}"
+
+
+def test_RH10_evaluate_line_count_does_not_grow():
+    path = ROOT / "src" / "sft_wick" / "evaluate.py"
+    line_count = len(path.read_text(encoding="utf-8").splitlines())
+    assert line_count == EVALUATE_MAX_LINES, (
+        f"evaluate.py has {line_count} lines; keep it within {EVALUATE_MAX_LINES} "
+        "and lower EVALUATE_MAX_LINES after a reduction"
+    )
+    _check_evaluate_history(ROOT, EVALUATE_MAX_LINES, os.environ.get("SFT_WICK_EVALUATE_BASE"))
+
+
+def test_RH10_ceiling_survives_merge_and_shallow_history(tmp_path, monkeypatch):
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    for name in tuple(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+    env = _isolated_git_env()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        return _git(*args, cwd=repo, env=env).strip()
+
+    def snapshot(lines: int) -> str:
+        (repo / "src/sft_wick/evaluate.py").write_text("pass\n" * lines)
+        (repo / "tests/test_repo_hygiene.py").write_text(f"EVALUATE_MAX_LINES = {lines}\n")
+        git("add", ".")
+        git("commit", "-qm", f"Set ceiling to {lines}")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    (repo / "src/sft_wick").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    common = snapshot(4)
+    git("branch", "topic")
+    trunk = git("symbolic-ref", "--short", "HEAD")
+    lower = snapshot(2)
+    git("checkout", "-q", "topic")
+    snapshot(3)
+    git("checkout", "-q", trunk)
+    git("merge", "--no-ff", "-X", "theirs", "-m", "Merge topic", "topic")
+    git("config", "color.ui", "always")
+
+    with pytest.raises(AssertionError, match="raised from 2 to 3"):
+        _check_evaluate_history(repo, 3, None)
+    with pytest.raises(AssertionError, match="raised from 2 to 3"):
+        _check_evaluate_history(repo, 3, lower)
+    _check_evaluate_history(repo, 2, common)
+
+    shallow = tmp_path / "shallow"
+    git("clone", "-q", "--depth=1", repo.as_uri(), str(shallow))
+    # A local shallow clone can check its visible tip. CI must also read the
+    # supplied target commit; a missing object must never turn into a pass.
+    _check_evaluate_history(shallow, 3, None)
+    with pytest.raises(subprocess.CalledProcessError):
+        _check_evaluate_history(shallow, 3, lower)
+    _git("fetch", "-q", "--depth=1", "origin", lower, cwd=shallow, env=env)
+    with pytest.raises(AssertionError, match="raised from 2 to 3"):
+        _check_evaluate_history(shallow, 3, lower)
+    _check_evaluate_history(shallow, 2, lower)
+
+
+def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
+    for relpath in EXTRACTED_EVALUATE_HELPERS:
+        path = ROOT / relpath
+        module = ".".join(path.relative_to(ROOT / "src").with_suffix("").parts)
+        chain = _evaluate_dependency(module, path.read_text(encoding="utf-8"))
+        assert not chain, " -> ".join(chain)
+
+    module = "sft_wick._c_tables"
+    for source in (
+        "from .evaluate import PropagatorCache", "from . import evaluate",
+        "import sft_wick.evaluate", "from sft_wick import PropagatorCache",
+        "import sft_wick as sw\ndef cache(): return sw.PropagatorCache",
+        "import sft_wick.progress\ndef cache(): return sft_wick.PropagatorCache",
+        "def lazy():\n    from .spectral import SpectralPropagatorCache",
+        "def lazy():\n    from .workflow.cache import hash_spec",
+        "from importlib import import_module\nimport_module('sft_wick').PropagatorCache",
+        "from importlib import import_module as load\nload('.evaluate', __package__)",
+        "import importlib as il\nil.import_module(name='sft_wick.evaluate')",
+        "import importlib.util\ndef cache(): return importlib.import_module('sft_wick.evaluate')",
+        "__import__('sft_wick.evaluate')",
+        "__import__('sft_wick', fromlist=['PropagatorCache'])",
+    ):
+        assert _evaluate_dependency(module, source), source
+    assert not _evaluate_dependency(module, "from sft_wick import Field\nfrom . import progress")
+
+    # Exercise real package initialization without pytest's populated sys.modules.
+    subprocess.run(
+        [sys.executable, "-B", "-c",
+         "from pathlib import Path; import sys, sft_wick; "
+         "assert Path(sft_wick.__file__).resolve() == Path(sys.argv[1]).resolve()",
+         str(ROOT / "src/sft_wick/__init__.py")],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, check=True,
+    )

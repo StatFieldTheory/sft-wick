@@ -595,8 +595,10 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_c_table_certificate.py": (
         "Propagator numerics",
-        "C-table time, space and node probes with atomic memory and disk publication",
-        "analytic covariances; independent refined quadrature; failure injection",
+        "C-table time, space and node probes, atomic publication, and compatibility of "
+        "lazy cache keys and helper bindings",
+        "analytic covariances; independent refined quadrature; failure injection; "
+        "warm lookups, runtime type hints and interpolator binding after sampling",
         "declared threshold and rollback invariants",
     ),
     "tests/test_evaluate_interpolation_accuracy.py": (
@@ -1692,8 +1694,11 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Workflow and YAML",
         "tracked files hold no agent working files, development records, "
         "local absolute paths or task IDs; file names and commit messages "
-        "hold no task IDs",
-        "git ls-files and git log; positive and negative pattern controls; "
+        "hold no task IDs; evaluate.py respects its line ceiling and the extracted "
+        "helpers are checked for imports back to it",
+        "git ls-files and git log; physical line counts at the proposed revision "
+        "and its baseline, static local import paths and a "
+        "fresh interpreter; positive and negative pattern controls; "
         "a scratch repository whose flagged commits sit behind a merge's "
         "second parent and are deleted again",
         "exact",

@@ -27,6 +27,8 @@ jobs:
         python-version: ['3.10', '3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -54,6 +56,7 @@ jobs:
         # pynauty does not import.
         env:
           SFT_WICK_REQUIRE_PYNAUTY: "1"
+          SFT_WICK_EVALUATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: pytest tests/ -v -m "not slow" -n auto --dist worksteal --durations=25
 
   # compute_moment_numerical without the nauty extra: canonical="auto" takes

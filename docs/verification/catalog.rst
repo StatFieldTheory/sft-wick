@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9615 tests** in 178 files (parametrised
+The suite has **9622 tests** in 178 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -259,7 +259,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1648 tests in 20 files.*
+*1652 tests in 20 files.*
 
 .. list-table::
    :header-rows: 1
@@ -280,11 +280,11 @@ Propagator numerics
      - 35
      - 0
    * - ``test_c_table_certificate.py``
-     - C-table time, space and node probes with atomic memory and disk publication
-     - analytic covariances; independent refined quadrature; failure injection
+     - C-table time, space and node probes, atomic publication, and compatibility of lazy cache keys and helper bindings
+     - analytic covariances; independent refined quadrature; failure injection; warm lookups, runtime type hints and interpolator binding after sampling
      - exact analytic
      - declared threshold and rollback invariants
-     - 18
+     - 22
      - 0
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -916,7 +916,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2775 tests in 50 files.*
+*2778 tests in 50 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1154,11 +1154,11 @@ Workflow and YAML
      - 9
      - 0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs
-     - git ls-files and git log; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it
+     - git ls-files and git log; physical line counts at the proposed revision and its baseline, static local import paths and a fresh interpreter; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
      - none
      - exact
-     - 45
+     - 48
      - 0
    * - ``test_resource_compare.py``
      - strict resource variants, complete ordered result/stability gates, input protection (duplicate keys, also in merged mappings, compared as the document read them; a document read as plain YAML reads it, each key once; a value holding itself), fresh serial measurement and failure receipts
@@ -1566,7 +1566,7 @@ Files with no reference
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it
    * - ``test_resource_controls.py``
      - pure configuration resource scopes and conditional/bypass statuses; connected dry-run target
    * - ``test_validate_run_parity.py``
