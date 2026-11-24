@@ -193,3 +193,78 @@ def test_weighted_routes_keep_vertex_types_and_both_response_slots():
             if row.vertices == ("F", "F", "M"))
     assert fg.classes == fg.orbit_sum == 12
     assert ffm.term_weight == ffm.counter == 564
+
+
+@pytest.mark.parametrize(("n", "partitions"), [(6, 11), (8, 22)])
+def test_cycle_components_have_the_point_orbit_weight(n, partitions):
+    # A two-regular C multigraph consists of cycles, including single
+    # loops and doubled edges. Its classes are integer partitions of n.
+    from math import factorial, prod
+
+    from sft_wick._canonical import BUILTIN_METHOD, SequenceLayout, make_keyer
+    from sft_wick._multiplicity import weighted_topologies
+
+    phi = Field("phi", "physical")
+    vertex = Vertex([phi, phi], "D")
+    points = [f"u{i}" for i in range(n)]
+    layout = SequenceLayout.from_plain([], [(p, vertex) for p in points], [], 0, n)
+    operators = [phi(p) for p in points for _ in range(2)]
+    total = 0
+    classes = set()
+    keyer = make_keyer(layout, BUILTIN_METHOD)
+    for props, _, routes, copies in weighted_topologies(operators, layout, keyer, None):
+        key = keyer.key(props)
+        assert key not in classes
+        classes.add(key)
+        assert copies * layout.point_automorphism_order(props) == factorial(n)
+        total += routes * copies
+    assert len(classes) == partitions
+    assert total == prod(range(1, 2 * n, 2))
+
+
+def test_one_wide_response_bundle_uses_one_topology():
+    import sys
+    from math import factorial
+
+    from sft_wick._canonical import BUILTIN_METHOD, SequenceLayout, make_keyer
+    from sft_wick._multiplicity import weighted_topologies
+
+    phi, psi = Field("phi", "physical"), Field("psi", "response")
+    n = sys.getrecursionlimit() + 5
+    operators = [phi("x")] * n + [psi("y")] * n
+    layout = SequenceLayout.from_plain(["x", "y"], [], [], n, 0)
+    result, = weighted_topologies(operators, layout, make_keyer(layout, BUILTIN_METHOD), None)
+    props, pairing, routes, copies = result
+    assert len(props) == len(pairing) == n
+    assert copies == 1 and routes == factorial(n)
+
+
+def test_empty_vertices_cancel_from_active_point_orbits():
+    from sft_wick._canonical import BUILTIN_METHOD, SequenceLayout, make_keyer
+    from sft_wick._multiplicity import weighted_topologies
+
+    phi = Field("phi", "physical")
+    local, nonlocal_ = Vertex([], "E"), Vertex([], "K", local=False)
+    leaf = Vertex([phi], "L")
+    points = [(f"u{i}", local) for i in range(1005)] + [("a", leaf), ("b", leaf)]
+    layout = SequenceLayout.from_plain(["x", "y"], points, [(nonlocal_, ())] * 1005, 0, 2)
+    operators = [phi(x) for x in ("x", "y", "a", "b")]
+    rows = weighted_topologies(operators, layout, make_keyer(layout, BUILTIN_METHOD), None)
+    assert sorted((routes, copies) for _, _, routes, copies in rows) == [(1, 1), (1, 2)]
+
+
+def test_interchangeable_response_branches_have_one_orbit():
+    from math import factorial
+
+    from sft_wick._canonical import BUILTIN_METHOD, SequenceLayout, make_keyer
+    from sft_wick._multiplicity import weighted_topologies
+
+    phi, psi = Field("phi", "physical"), Field("psi", "response")
+    n = 15
+    leaf, hub = Vertex([psi], "L"), Vertex([psi] + [phi] * n, "H")
+    leaves = [f"a{i}" for i in range(n)]
+    points = [(p, leaf) for p in leaves] + [("h", hub)]
+    operators = [psi(p) for p in leaves] + [psi("h"), phi("x")] + [phi("h")] * n
+    layout = SequenceLayout.from_plain(["x"], points, [], n + 1, 0)
+    row, = weighted_topologies(operators, layout, make_keyer(layout, BUILTIN_METHOD), None)
+    assert row[2:] == (factorial(n), 1)

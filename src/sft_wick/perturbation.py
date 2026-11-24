@@ -731,108 +731,43 @@ def compute_moment(
        \sum_{n=0}^{N} \frac{(-1)^n}{n!}\,
          \langle \mathcal{O}\, S_{\mathrm{int}}^{\,n} \rangle_{S_0}
 
-    up to the requested perturbative order. For a normalized causal Itô
-    MSR action, the vacuum partition function is one and this is the
-    normalized moment. Generic raw actions need not have that property;
-    the moment target does not insert a denominator. The connected target
-    instead selects formal linked-cluster source contributions as described
-    by the ``target`` argument and the connected-target guide.
-
-    The expansion is Itô: :func:`~sft_wick.wick.r_vanishes` drops the
-    equal-point :math:`R(x,x)` and every causal loop of R.  A Stratonovich
-    SDE is computed in its Itô form (at L1,
-    ``MultiplicativeImpulse(interpretation='stratonovich')``).  Setting
-    :math:`\Theta(0)=\tfrac{1}{2}` without also emitting the Jacobian
-    counter-term adds a spurious :math:`-k\,C(T,T)\,T/2` for a linear
-    vertex (``test_F15_linear_vertex_reaches_the_stationary_value`` checks
-    the value computed here).
+    through order *N*. A normalized causal Itô MSR action has unit vacuum
+    partition function. See :doc:`/user_guide/perturbative_expansion` for the
+    response convention and :doc:`/user_guide/connected_targets` for source cumulants.
 
     Args:
-        observable: List of field operators defining the observable
-            :math:`\mathcal{O}`.  A component label that is a numeric
-            literal counts from 1 (``phi('1', 'x')`` is component 0); one
-            outside ``1..n_components`` raises ``ValueError`` even when a
-            later ``fixed_indices`` would pin it
-            (:func:`check_literal_component_labels`).
-        action: The interaction action :math:`S_{\mathrm{int}}`.
-        order: Maximum perturbative order *N* to compute.
-        response_phase: Whether the symbolic display shows the phase
-            :math:`(-\mathrm{i})^n`, with *n* the number of response
-            propagators of a term, the convention
-            :math:`\langle\phi\,\psi\rangle = -\mathrm{i}\,R`.  It
-            decides ``order_terms``, ``total`` and the LaTeX of each
-            :class:`DiagramTerm`.  Numerical evaluation always applies the
-            phase, since it is part of the value: this flag changes no
-            number.
-        collect_topology: If ``True``, group terms that share the
-            same propagator spatial structure and factor out the
-            propagators, summing the coupling coefficients with
-            appropriately permuted indices.  If ``False``, build the
-            expression pairing by pairing, with no
-            :class:`DiagramTerm` above order 0;
-            :meth:`~sft_wick.workflow.system.System.expand` refuses
-            that, since it evaluates diagrams.
-        diag_R: If ``True``, enforce diagonal response propagators
-            :math:`R_{ij} = \delta_{ij} R`, eliminating one summation
-            index per R propagator.
-        diag_C: If ``True``, enforce diagonal correlation propagators
-            :math:`C_{ij} = \delta_{ij} C`, eliminating one summation
-            index per C propagator.
-        iso_R: If ``True`` (implies ``diag_R``), further assume all
-            diagonal R entries are equal, :math:`R_{ii} = R`.  The
-            component index is dropped from R propagators entirely.
-        iso_C: If ``True`` (implies ``diag_C``), the same for C.
-        target: ``'moment'`` (default) keeps the legacy unnormalized
-            expansion. ``'connected'`` keeps only diagrams connected through
-            propagators and complete vertex instances, including nonlocal
-            input-cumulant vertices. Each observable occurrence is a separate
-            source insertion even at coincident coordinates. Under the
-            linked-cluster assumptions this is the normalized formal source
-            correlator; for a normalized causal Itô MSR action and physical
-            insertions it is the joint cumulant. Generic raw actions need not
-            have partition function one. This does not group composite
-            observables or prove convergence/realizability of a probability law.
-        routing: ``'enumerate'`` (default) expands each component routing.
-            ``'multiplicity'`` averages same-role legs at local vertices and
-            uses one weighted representative per typed topology class.
-            At interacting orders, requires ``collect_topology=True``.
-            Diagram records in this mode describe weighted representatives.
-        certify: If ``True``, compare for every vertex sequence of every
-            order the number of operator pairings the output stands for
-            (the summed weight of its :class:`DiagramTerm` records and, on
-            the enumeration path, the number of its :class:`DiagramInfo`
-            records) with
-            :func:`sft_wick._certify.count_valid_pairings`, which imports
-            nothing from the package; check that
-            :func:`~sft_wick.wick.r_classes` yields each R class once, that
-            each class of labelled topologies has ``|G| / |Aut_V|``
-            members, and that the multinomial coefficients of order ``n``
-            add up to ``len(action.vertices) ** n``.  With
-            ``collect_topology=False``, orders above 0 compare the number
-            of DiagramInfo records only and have no class fields.  The
-            record is :attr:`PerturbativeResult.certificate`, a
-            :class:`~sft_wick.CountCertificate` with one row per sequence.
-            With emitted terms and at most 14 operators per sequence,
-            ``value_checks`` also compares synthetic contractions against an
-            independent pairing sum. ``value_skip`` explains count-only rows.
-            Its ``classes`` are the typed classes of the labelled
-            topologies, which ``compute_moment_numerical`` emits;
-            ``compute_moment`` groups its terms by another form, so its
-            number of terms differs. The extra work depends on the number of
-            eligible sequences and labelled pairings.
-            The default is ``False``.
+        observable: Ordered field insertions. Literal component labels count
+            from 1 and must lie within the field dimension, even if pinned later.
+        action: The interaction action.
+        order: Maximum perturbative order, inclusive.
+        response_phase: Include :math:`(-i)^n` for *n* response propagators in
+            the symbolic display. Numerical evaluation always includes this phase.
+        collect_topology: Group spatial propagators and sum their routed couplings.
+            Turning this off records each pairing as a :class:`DiagramInfo`. Positive
+            orders then have no :class:`DiagramTerm`. :meth:`~sft_wick.workflow.system.System.expand`
+            requires diagrams.
+        diag_R: Enforce diagonal response and eliminate one index per R.
+        diag_C: Enforce diagonal covariance and eliminate one index per C.
+        iso_R: Imply diagonal response and drop its remaining component index.
+        iso_C: Apply the same isotropic convention to covariance.
+        target: ``'moment'`` gives the raw series. ``'connected'`` keeps graphs
+            joining all source insertions and complete vertex instances.
+        routing: ``'enumerate'`` expands component routings. ``'multiplicity'``
+            averages same-role local legs and emits one weighted representative per
+            typed class. Positive orders require ``collect_topology=True`` in this mode.
+        certify: Check independent operator pairings, typed orbit sizes, R classes
+            and the multinomial sum per order. With emitted terms and at most 14
+            operators per sequence, also check contraction values. Without collected
+            topologies, positive orders check the DiagramInfo count alone.
 
     Returns:
-        A :class:`PerturbativeResult` containing order-by-order
-        expressions, a combined total, and Feynman diagram information.
+        Order expressions, total and diagram records in a :class:`PerturbativeResult`.
+        Its optional certificate reports typed topology counts, which can differ
+        from the symbolic term count, and explains skipped value checks.
 
     Raises:
-        CertificateError: With ``certify=True``, after the last order, when
-            a check failed; its ``certificate`` holds every row and its
-            ``failures`` one message per failed check.
-        ValueError: With ``certify=True`` and an empty observable: the
-            engines give the contraction of no operator the value 0, where
-            the number of pairings is 1.
+        CertificateError: A check failed. The exception carries all rows and failures.
+        ValueError: Invalid target, routing, component or observable for the selected mode.
         TypeError: If ``certify`` is not a bool.
     """
     validate_target(target, observable)
@@ -1174,90 +1109,41 @@ def compute_moment_numerical(
     certify: bool = False,
     routing: str = "enumerate",
 ) -> dict[int, list[DiagramTerm]]:
-    r"""Compute diagram terms, grouping topologies by a canonical key.
+    """Expand through the requested order and return its numerical diagram terms.
 
-    A faster alternative to :func:`compute_moment` that groups the labelled
-    topologies of each vertex sequence by a graph canonical key
-    (:mod:`sft_wick._canonical`) in place of the :math:`k!` search over
-    relabellings, which makes order 6 feasible.  Two topologies share a
-    key when a relabelling of the integrated points maps one onto the
-    other while it keeps every vertex: points of one local vertex permute
-    among themselves, and instances of one non-local vertex permute as
-    whole leg tuples, leg by leg.  The terms are emitted class by class,
-    one per component routing.
+    With ``routing="enumerate"``, group labelled topologies by a canonical key
+    and emit each component routing. With ``routing="multiplicity"``, generate
+    one representative per typed class and weight its leg-symmetrized coupling.
+    Both routes fix external points and preserve vertex types and the ordered
+    legs of each non-local instance.
 
-    Optionally parallelizes the canonical keys and component routing steps
-    with ``joblib``, which is installed with the package.
+    The observable, action, order, diagonal/isotropic flags, and the moment
+    and connected targets have the conventions of :func:`compute_moment`.
+    Connected enumeration uses occurrence incidence for disjoint labels and
+    filters individual routings when owners share labels.
 
     Args:
-        observable: Field operators defining the observable.  A numeric
-            literal component label counts from 1, as in
-            :func:`compute_moment`.
-        action: The interaction action.
-        order: Maximum perturbative order.
-        diag_R: Enforce diagonal R propagators.
-        diag_C: Enforce diagonal C propagators.
-        iso_R: Isotropic R (implies ``diag_R``).
-        iso_C: Isotropic C (implies ``diag_C``).
-        n_jobs: Number of parallel workers for the canonical keys and
-            component routing.  ``1`` = sequential (default),
-            ``-1`` = use all CPU cores.  Requires ``joblib``.
-        target: ``'moment'`` (default) or ``'connected'``; the latter selects
-            occurrence/vertex incidence before expensive canonicalization
-            and routing when labels have distinct owners. Labels shared by
-            different owners use exact per-routing filtering. The normalized
-            formal source-correlator interpretation and its assumptions are
-            described in :func:`compute_moment`.
-        canonical: The method of the canonical keys.  ``'auto'`` (default)
-            uses pynauty when it is installed (``pip install
-            "sft-wick[nauty]"``) and the built-in method otherwise;
-            ``'builtin'`` and ``'pynauty'`` select one.  Both give the same
-            classes, so the same terms in the same order.  An installed
-            pynauty that fails to import or is older than 2.8.8 gives a
-            ``RuntimeWarning`` under ``'auto'`` and the built-in method.
-            The method is chosen once per call; workers under ``n_jobs``
-            use it as well.
-        routing: ``'enumerate'`` (default) or ``'multiplicity'``.
-            Multiplicity uses the leg averages and weighted representatives
-            of :func:`compute_moment`` and runs serially.
-        certify: If ``True``, check the counts and values of the output as
-            :func:`compute_moment` does: the summed term weight of every
-            vertex sequence against the standalone counter, the R classes,
-            and the size of every class of the canonical grouping. Value
-            checks use synthetic matrices keyed by role and, on the
-            enumeration path, individual point, for sequences of at most
-            14 operators. The point-dependent fixture is not invariant
-            under the dummy-point relabellings of multiplicity routing. The
-            certificates of the two key methods compare equal; their
-            uncompared field ``canonical`` names the method and, for
-            pynauty, its build.
+        n_jobs: Workers for enumeration and canonical keys (1 for serial,
+            -1 for all CPUs via joblib). Multiplicity runs serially.
+        canonical: Select ``"auto"``, ``"builtin"`` or ``"pynauty"`` for the
+            keys. Auto selects usable pynauty >= 2.8.8, with a warning for a
+            broken installation. Explicit pynauty requires the nauty extra.
+        certify: Check independent pairing counts, orbit sizes, R classes
+            and small-sequence values (up to 14 operators). The certificate
+            records the key method. See :func:`compute_moment` for its checks.
 
     Returns:
-        ``{order_n: [DiagramTerm, ...]}`` for each order with
-        non-zero contributions.  Use :meth:`DiagramTerm.build_integrand`
-        for numerical evaluation.  With ``certify=True`` the dict is a
-        ``dict`` subclass whose attribute ``certificate`` is the
-        :class:`~sft_wick.CountCertificate`; ``dict(result)`` drops it.
+        A mapping from order to :class:`DiagramTerm` lists. Certified results
+        also have a ``certificate`` attribute, which a plain dict copy drops.
 
     Raises:
-        ValueError: If two external operators share a spatial label at
-            an interacting order.  This engine drives the same
-            label-keyed :func:`sft_wick.wick.wick_contract_spatial` as
-            :func:`compute_moment`, so it inherits the same collapse and
-            must refuse the same spelling; see
-            :func:`check_distinct_external_labels`.  Also if a numeric
-            literal component label lies outside ``1..n_components``
-            (:func:`check_literal_component_labels`), and if
-            ``canonical`` is not ``'auto'``, ``'builtin'`` or
-            ``'pynauty'``.  Also with ``certify=True`` and an empty
-            observable: the engines give the contraction of no operator
-            the value 0, where the number of pairings is 1.
-        ImportError: If ``canonical='pynauty'`` and pynauty cannot be
-            imported or is older than 2.8.8.
-        CertificateError: With ``certify=True``, after the last order, when
-            a check failed; its ``certificate`` holds every row and its
-            ``failures`` one message per failed check.
+        ValueError: For a bad target, routing or canonical selector, repeated
+            external labels at positive order, out-of-range literal components,
+            or an empty observable under certification.
         TypeError: If ``certify`` is not a bool.
+        ImportError: If the explicitly selected pynauty backend is unavailable.
+        CertificateError: A completed check failed; the exception carries
+            the certificate and its failures.
     """
     validate_target(target, observable)
     check_distinct_external_labels(observable, order)

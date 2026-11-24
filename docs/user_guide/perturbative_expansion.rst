@@ -30,6 +30,18 @@ This computes:
      \langle \mathcal{O}\, S_{\mathrm{int}}^{\,n} \rangle_{S_0}
 
 
+This is the raw moment series. For a normalized causal Itô MSR action the
+vacuum partition function is one. For generic actions the moment target
+supplies the numerator of the normalized moment. See :doc:`connected_targets`
+for connected source insertions and the assumptions for cumulants.
+
+The engine drops :math:`R(x,x)` and directed response cycles, following the
+Itô convention. Convert Stratonovich dynamics to Itô form first, for example
+with ``MultiplicativeImpulse(interpretation='stratonovich')``. Using
+:math:`\Theta(0)=1/2` alone would introduce a spurious
+:math:`-k C(T,T)T/2` for a linear vertex without the Jacobian counterterm.
+
+
 The ``PerturbativeResult`` Object
 ----------------------------------
 
@@ -77,6 +89,14 @@ this uses one representative per typed spatial topology class. Each
 representative is weighted by its number of labelled topologies and the
 number of operator pairings of each labelled topology.
 
+The generator builds response edges first and fills the remaining physical
+legs with covariance edges. At each step it retains a partial graph only
+when its ordered edges form the canonical prefix under the allowed point
+relabellings. For a completed graph the labelled multiplicity is the order
+of the vertex relabelling group divided by the order of the subgroup that
+fixes the graph. Parallel-edge permutations and covariance-loop flips enter
+the separate count of leg routings. External points remain distinguished.
+
 The coupling at a local vertex is averaged over separate permutations of
 its physical and response legs, including for a time-dependent coupling.
 A non-local vertex keeps its leg order by default. Its ``leg_symmetry``
@@ -120,7 +140,8 @@ For each order *n* from 0 to the requested maximum:
    ``collect_topology=False``, the operator-level engine
    :func:`~sft_wick.wick.wick_contract` is used instead, enumerating
    all non-vanishing pairings explicitly.  That path builds the
-   expression and no diagrams above order 0, so
+   expression and individual ``DiagramInfo`` records. Positive orders have no
+   ``DiagramTerm`` objects, so
    :meth:`~sft_wick.workflow.system.System.expand` and the YAML field
    ``expand.collect_topology`` refuse it there.
 

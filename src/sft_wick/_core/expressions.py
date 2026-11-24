@@ -6,11 +6,12 @@ Uses exact rational arithmetic via fractions.Fraction.
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from abc import ABC, abstractmethod, get_cache_token
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from math import gcd
-from typing import Iterable, Sequence
+from typing import Iterable, Sequence, TypeGuard, TypeVar
 
 
 class Expr(ABC):
@@ -445,6 +446,25 @@ class ImaginaryUnit(Expr):
 
 I = ImaginaryUnit()
 """Module-level constant for the imaginary unit."""
+
+
+_NODE_CLASSES = (Rational, Symbol, Propagator, Product, Sum, IntegralOver, SumOverIndex,
+                 KroneckerDelta, DiracDelta, TimeDelta, ImaginaryUnit)
+_NodeT = TypeVar("_NodeT", bound=Expr)
+
+
+@lru_cache(maxsize=1)
+def _native_kinds(abc_token: object) -> set[type[Expr]]:
+    # A native class can itself be registered as another node's virtual
+    # subclass. Only unambiguous natives may bypass the ordered ABC checks.
+    return {cls for cls in _NODE_CLASSES
+            if all(cls is other or not issubclass(cls, other) for other in _NODE_CLASSES)}
+
+
+def _is_node(node: Expr, cls: type[_NodeT]) -> TypeGuard[_NodeT]:
+    kind = type(node)
+    return kind is cls or (kind not in _native_kinds(get_cache_token()) and isinstance(node, cls))
+
 
 
 # ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ from itertools import product
 from typing import NamedTuple
 
 from .expressions import (
+    _is_node,
     DiracDelta,
     Expr,
     IntegralOver,
@@ -125,9 +126,9 @@ def _has_structure(expr: Expr) -> bool:
     """True when ``expr`` holds a propagator, a sum or an integral."""
     if isinstance(expr, (Propagator, SumOverIndex, IntegralOver)):
         return True
-    if isinstance(expr, Sum):
+    if _is_node(expr, Sum):
         return any(_has_structure(t) for t in expr.terms)
-    if isinstance(expr, Product):
+    if _is_node(expr, Product):
         return any(_has_structure(f) for f in expr.factors)
     return False
 
@@ -143,9 +144,10 @@ def _refuse_rebinding(names: set[str]) -> None:
 
 def _multiply_terms(left: _DiagTerm, right: _DiagTerm) -> _DiagTerm:
     """Product of two terms, with their sums and integrals pulled out."""
-    _refuse_rebinding(
-        (left.bound() & right.labels()) | (right.bound() & left.labels())
-    )
+    conflicts = left.bound() & right.labels() if left.sums or left.integrals else set()
+    if right.sums or right.integrals:
+        conflicts.update(right.bound() & left.labels())
+    _refuse_rebinding(conflicts)
     return _DiagTerm(
         left.sums + right.sums,
         left.integrals + right.integrals,
@@ -246,26 +248,22 @@ def _canonical_expr_indices(expr: Expr) -> Expr:
     or point spelled ``i_0``, say), which would otherwise be captured by
     the renamed sum.
     """
-    seen: list[str] = []
-    seen_set: set[str] = set()
-
-    def _collect(e: Expr) -> None:
-        if isinstance(e, SumOverIndex):
-            if e.index_name not in seen_set:
-                seen.append(e.index_name)
-                seen_set.add(e.index_name)
-            _collect(e.body)
-        elif isinstance(e, IntegralOver):
-            _collect(e.body)
-        elif isinstance(e, Product):
-            for child in e.factors:
-                _collect(child)
-        elif isinstance(e, Sum):
-            for child in e.terms:
-                _collect(child)
-
-    _collect(expr)
-    targets = fresh_names("i", len(seen), expr_labels(expr) - seen_set)
+    seen: dict[str, None] = {}
+    pending = [expr]
+    while pending:
+        node = pending.pop()
+        if _is_node(node, SumOverIndex):
+            seen[node.index_name] = None
+            pending.append(node.body)
+        elif _is_node(node, IntegralOver):
+            pending.append(node.body)
+        elif _is_node(node, Product):
+            pending.extend(reversed(node.factors))
+        elif _is_node(node, Sum):
+            pending.extend(reversed(node.terms))
+    if not seen:
+        return expr
+    targets = fresh_names("i", len(seen), expr_labels(expr) - seen.keys())
     rename = {old: new for old, new in zip(seen, targets) if old != new}
     if not rename:
         return expr
@@ -279,31 +277,31 @@ def expr_labels(expr: Expr) -> set[str]:
     out: set[str] = set()
 
     def _walk(e: Expr) -> None:
-        if isinstance(e, Propagator):
+        if _is_node(e, Propagator):
             out.update(
                 n
                 for n in (e.index_left, e.index_right, e.spatial_left, e.spatial_right)
                 if n is not None
             )
-        elif isinstance(e, Symbol):
+        elif _is_node(e, Symbol):
             out.update(e.indices)
             out.update(e.spatial_args)
-        elif isinstance(e, KroneckerDelta):
+        elif _is_node(e, KroneckerDelta):
             out.update((e.index1, e.index2))
         elif isinstance(e, TimeDelta):
             out.update((e.point, e.anchor))
-        elif isinstance(e, DiracDelta):
+        elif _is_node(e, DiracDelta):
             out.update((e.arg1, e.arg2))
-        elif isinstance(e, SumOverIndex):
+        elif _is_node(e, SumOverIndex):
             out.add(e.index_name)
             _walk(e.body)
-        elif isinstance(e, IntegralOver):
+        elif _is_node(e, IntegralOver):
             out.add(e.variable)
             _walk(e.body)
-        elif isinstance(e, Product):
+        elif _is_node(e, Product):
             for child in e.factors:
                 _walk(child)
-        elif isinstance(e, Sum):
+        elif _is_node(e, Sum):
             for child in e.terms:
                 _walk(child)
 
@@ -320,38 +318,54 @@ def _apply_index_sub(expr: Expr, sub: dict[str, str]) -> Expr:
     """
     if not sub:
         return expr
-    if isinstance(expr, Symbol):
+    # A common substitution spans an entire sum of routings. Its monomials
+    # repeatedly reference equal symbols; reuse their immutable renamed leaves.
+    return _substitute(expr, sub, {} if type(expr) in (Sum, SumOverIndex, IntegralOver) else None)
+
+
+def _substitute(expr: Expr, sub: dict[str, str],
+                symbols: dict[tuple[str, tuple[str, ...], tuple[str, ...], bool], Symbol] | None) -> Expr:
+    if _is_node(expr, Symbol):
+        key = None
+        if (symbols is not None and type(expr) is Symbol and type(expr.name) is str
+                and type(expr.indices) is tuple and type(expr.spatial_args) is tuple
+                and type(expr.local) is bool
+                and all(type(s) is str for s in (*expr.indices, *expr.spatial_args))):
+            # Non-native labels can compare equal but render differently.
+            key = (expr.name, expr.indices, expr.spatial_args, expr.local)
+            if key in symbols:
+                return symbols[key]
         new_indices = tuple(sub.get(i, i) for i in expr.indices)
         new_spatial = tuple(sub.get(s, s) for s in expr.spatial_args)
-        if new_indices == expr.indices and new_spatial == expr.spatial_args:
-            return expr
-        # ``local`` suppresses the single point of a local coupling when
-        # rendering.
-        return Symbol(expr.name, new_indices, new_spatial, expr.local)
-    if isinstance(expr, Product):
-        return Product(tuple(_apply_index_sub(f, sub) for f in expr.factors))
-    if isinstance(expr, Sum):
-        return Sum(tuple(_apply_index_sub(t, sub) for t in expr.terms))
-    if isinstance(expr, Propagator):
+        result = (expr if new_indices == expr.indices and new_spatial == expr.spatial_args
+                  else Symbol(expr.name, new_indices, new_spatial, expr.local))
+        if key is not None and symbols is not None:
+            symbols[key] = result
+        return result
+    if _is_node(expr, Product):
+        return Product(tuple(_substitute(f, sub, symbols) for f in expr.factors))
+    if _is_node(expr, Sum):
+        return Sum(tuple(_substitute(t, sub, symbols) for t in expr.terms))
+    if _is_node(expr, Propagator):
         il = sub.get(expr.index_left, expr.index_left) if expr.index_left else expr.index_left
         ir = sub.get(expr.index_right, expr.index_right) if expr.index_right else expr.index_right
         if il == expr.index_left and ir == expr.index_right:
             return expr
         return Propagator(expr.kind, il, ir, expr.spatial_left, expr.spatial_right)
-    if isinstance(expr, KroneckerDelta):
+    if _is_node(expr, KroneckerDelta):
         i1 = sub.get(expr.index1, expr.index1)
         i2 = sub.get(expr.index2, expr.index2)
         if i1 == expr.index1 and i2 == expr.index2:
             return expr
         return KroneckerDelta(i1, i2)
-    if isinstance(expr, SumOverIndex):
+    if _is_node(expr, SumOverIndex):
         new_name = sub.get(expr.index_name, expr.index_name)
-        new_body = _apply_index_sub(expr.body, sub)
+        new_body = _substitute(expr.body, sub, symbols)
         if new_name == expr.index_name and new_body is expr.body:
             return expr
         return SumOverIndex(new_name, expr.dimension, new_body)
-    if isinstance(expr, IntegralOver):
-        new_body = _apply_index_sub(expr.body, sub)
+    if _is_node(expr, IntegralOver):
+        new_body = _substitute(expr.body, sub, symbols)
         if new_body is expr.body:
             return expr
         return IntegralOver(expr.variable, new_body)

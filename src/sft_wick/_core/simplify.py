@@ -12,6 +12,7 @@ Pipeline:
 from __future__ import annotations
 
 import math as math
+from abc import get_cache_token
 from collections import Counter as Counter, defaultdict
 from collections.abc import Collection as Collection, Iterable as Iterable, Mapping
 from fractions import Fraction
@@ -33,6 +34,8 @@ from .expressions import (
     SumOverIndex,
     Symbol,
     canonical_edge,
+    _is_node,
+    _native_kinds,
 )
 from .indices import fresh_names as fresh_names
 
@@ -69,52 +72,48 @@ from .index_substitution import (
 
 def simplify(expr: Expr) -> Expr:
     """Main simplification entry point."""
-    expr = _flatten(expr)
-    expr = _absorb_rationals(expr)
-    expr = _eliminate_zeros(expr)
-    expr = _collect_terms(expr)
-    return expr
+    return _collect_terms(_eliminate_zeros(_absorb_rationals(_flatten(expr))))
+
+
+def _plain_monomial(expr: Product) -> bool:
+    # All three passes leave a flat product of two or more bare symbols intact.
+    return (type(expr) is Product and len(expr.factors) > 1
+            and Symbol in _native_kinds(get_cache_token())
+            and all(type(f) is Symbol for f in expr.factors))
 
 
 def _flatten(expr: Expr) -> Expr:
     """Recursively flatten nested Sum and Product."""
-    if isinstance(expr, Sum):
-        flat_terms: list[Expr] = []
-        for t in expr.terms:
-            t = _flatten(t)
-            if isinstance(t, Sum):
-                flat_terms.extend(t.terms)
-            else:
-                flat_terms.append(t)
-        return Sum(tuple(flat_terms))
-
-    if isinstance(expr, Product):
-        flat_factors: list[Expr] = []
-        for f in expr.factors:
-            f = _flatten(f)
-            if isinstance(f, Product):
-                flat_factors.extend(f.factors)
-            else:
-                flat_factors.append(f)
-        return Product(tuple(flat_factors))
-
-    if isinstance(expr, IntegralOver):
+    build: type[Sum] | type[Product]
+    if _is_node(expr, Sum):
+        children, build = expr.terms, Sum
+    elif _is_node(expr, Product):
+        if _plain_monomial(expr):
+            return expr
+        children, build = expr.factors, Product
+    elif _is_node(expr, IntegralOver):
         return IntegralOver(expr.variable, _flatten(expr.body))
-
-    if isinstance(expr, SumOverIndex):
+    elif _is_node(expr, SumOverIndex):
         return SumOverIndex(expr.index_name, expr.dimension, _flatten(expr.body))
-
-    return expr
+    else:
+        return expr
+    # A generator here would keep an extra frame open at every level.
+    items = []
+    for child in children:
+        items.append(_flatten(child))
+    return build(tuple(items))
 
 
 def _absorb_rationals(expr: Expr) -> Expr:
     """In a Product, multiply all Rational factors into a single prefactor."""
-    if isinstance(expr, Product):
+    if _is_node(expr, Product):
+        if _plain_monomial(expr):
+            return expr
         coeff = Fraction(1)
         other_factors: list[Expr] = []
         for f in expr.factors:
             f = _absorb_rationals(f)
-            if isinstance(f, Rational):
+            if _is_node(f, Rational):
                 coeff *= f.to_fraction()
             else:
                 other_factors.append(f)
@@ -124,20 +123,18 @@ def _absorb_rationals(expr: Expr) -> Expr:
         if not other_factors:
             return Rational(coeff.numerator, coeff.denominator)
         if coeff == 1:
-            if len(other_factors) == 1:
-                return other_factors[0]
-            return Product(tuple(other_factors))
+            return other_factors[0] if len(other_factors) == 1 else Product(tuple(other_factors))
         return Product(
             (Rational(coeff.numerator, coeff.denominator), *other_factors)
         )
 
-    if isinstance(expr, Sum):
+    if _is_node(expr, Sum):
         return Sum(tuple(_absorb_rationals(t) for t in expr.terms))
 
-    if isinstance(expr, IntegralOver):
+    if _is_node(expr, IntegralOver):
         return IntegralOver(expr.variable, _absorb_rationals(expr.body))
 
-    if isinstance(expr, SumOverIndex):
+    if _is_node(expr, SumOverIndex):
         return SumOverIndex(
             expr.index_name, expr.dimension, _absorb_rationals(expr.body)
         )
@@ -147,7 +144,7 @@ def _absorb_rationals(expr: Expr) -> Expr:
 
 def _eliminate_zeros(expr: Expr) -> Expr:
     """Remove zero terms from sums; collapse products containing zero."""
-    if isinstance(expr, Sum):
+    if _is_node(expr, Sum):
         terms = [_eliminate_zeros(t) for t in expr.terms]
         terms = [t for t in terms if not _is_zero(t)]
         if not terms:
@@ -156,7 +153,9 @@ def _eliminate_zeros(expr: Expr) -> Expr:
             return terms[0]
         return Sum(tuple(terms))
 
-    if isinstance(expr, Product):
+    if _is_node(expr, Product):
+        if _plain_monomial(expr):
+            return expr
         factors = [_eliminate_zeros(f) for f in expr.factors]
         if any(_is_zero(f) for f in factors):
             return ZERO
@@ -167,27 +166,22 @@ def _eliminate_zeros(expr: Expr) -> Expr:
             return factors[0]
         return Product(tuple(factors))
 
-    if isinstance(expr, IntegralOver):
+    if _is_node(expr, IntegralOver):
         body = _eliminate_zeros(expr.body)
-        if _is_zero(body):
-            return ZERO
-        return IntegralOver(expr.variable, body)
-
-    if isinstance(expr, SumOverIndex):
+        return ZERO if _is_zero(body) else IntegralOver(expr.variable, body)
+    if _is_node(expr, SumOverIndex):
         body = _eliminate_zeros(expr.body)
-        if _is_zero(body):
-            return ZERO
-        return SumOverIndex(expr.index_name, expr.dimension, body)
+        return ZERO if _is_zero(body) else SumOverIndex(expr.index_name, expr.dimension, body)
 
     return expr
 
 
 def _is_zero(expr: Expr) -> bool:
-    return isinstance(expr, Rational) and expr.is_zero
+    return _is_node(expr, Rational) and expr.is_zero
 
 
 def _is_one(expr: Expr) -> bool:
-    return isinstance(expr, Rational) and expr.is_one
+    return _is_node(expr, Rational) and expr.is_one
 
 
 def _propagator_key(p: Propagator) -> tuple:
@@ -300,25 +294,11 @@ def _collect_terms(expr: Expr) -> Expr:
 def collect_by_diagram(expr: Expr) -> Expr:
     """Collect terms whose Feynman diagrams are isomorphic.
 
-    Groups terms that represent the same Feynman diagram under
-    relabeling of dummy integration variables and summation indices.
-    Factors out canonical propagators and sums coupling coefficients
-    with appropriately permuted indices.
-
-    This correctly handles:
-
-    - **Spatial variable relabeling**: integration variables can be
-      freely permuted (e.g. ``y_0 ↔ y_1`` at second order).
-    - **C propagator symmetry**: ``C(x, y) = C(y, x)``.
-    - **Coupling permutation**: index permutations are applied to the
-      outer coupling symbols, producing a sum of permuted couplings.
-
-    Only bound labels are dummies: an index summed by an enclosing
-    :class:`~sft_wick.expressions.SumOverIndex`, and only onto an index
-    summed over the same range, and a point integrated by an enclosing
-    :class:`~sft_wick.expressions.IntegralOver`.  A free index is fixed.
-    A renaming reaches every factor of the term, including factors outside
-    the inner sum that carry a dummy, such as a Kronecker delta.
+    Factor out canonical propagators, respecting C-edge symmetry, and add
+    the permuted coupling coefficients. Free labels stay fixed. A summed
+    index may move to another bound index of equal range; an integrated
+    point may move to another bound point. Rename dummies in every factor,
+    including Kronecker deltas outside the inner sum.
 
     Example::
 
@@ -557,29 +537,12 @@ def diagonal_propagators(
 ) -> Expr:
     r"""Enforce diagonal and/or isotropic propagator constraints.
 
-    When ``diag_R=True``, response propagators are diagonal:
-    :math:`R_{ij}(x,y) = \delta_{ij}\,R(x,y)`.  This substitutes the
-    constraint :math:`i = j` into couplings and propagators, eliminating
-    one summation index per constrained propagator.
-
-    When ``diag_C=True``, the same is done for correlation propagators.
-
-    When ``iso_R=True`` (implies ``diag_R=True``), all diagonal R entries
-    are further assumed equal: :math:`R_{ii}(x,y) = R(x,y)`.  The
-    remaining component index is dropped from R propagators entirely.
-
-    When ``iso_C=True`` (implies ``diag_C=True``), the same for C.
-
-    Args:
-        expr: Expression to simplify.
-        diag_R: Enforce diagonal response propagators.
-        diag_C: Enforce diagonal correlation propagators.
-        iso_R: Enforce isotropic (index-free) response propagators.
-        iso_C: Enforce isotropic (index-free) correlation propagators.
-
-    Returns:
-        Simplified expression with the requested constraints applied.  A
-        product of sums comes back expanded into additive terms.
+    For ``diag_R`` or ``diag_C``, impose :math:`i=j` on the component
+    indices of the chosen propagators in every additive term and eliminate
+    the corresponding sum. For ``iso_R`` or ``iso_C``, the diagonal entries
+    are equal, so the remaining propagator index drops out too. Either
+    isotropy flag implies the corresponding diagonal flag. The result
+    expands products of sums into additive terms.
 
     Raises:
         ValueError: if a summed index or integrated point is bound twice in

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9840 tests** in 185 files (parametrised
+The suite has **9849 tests** in 185 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*621 tests in 15 files.*
+*625 tests in 15 files.*
 
 .. list-table::
    :header-rows: 1
@@ -159,7 +159,7 @@ Symbolic engine
      - hand-simplified forms; idempotence
      - exact analytic
      - exact
-     - 69
+     - 73
      - 3
    * - ``test_wick.py``
      - operator-level and spatial-level Wick contraction of small products
@@ -179,7 +179,7 @@ Symbolic engine
 Multiplicities and canonical forms
 ----------------------------------
 
-*576 tests in 9 files.*
+*581 tests in 9 files.*
 
 .. list-table::
    :header-rows: 1
@@ -253,7 +253,7 @@ Multiplicities and canonical forms
      - independent labelled Wick pair enumeration with MSR weights and an analytic single-response contraction
      - exact analytic
      - 1e-12 relative, exact count and budget status
-     - 12
+     - 17
      - 0
 
 Propagator numerics
