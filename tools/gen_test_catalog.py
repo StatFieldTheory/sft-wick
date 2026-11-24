@@ -1504,9 +1504,9 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     "tests/test_workflow.py": (
         "Workflow and YAML",
         "System / Expansion / Propagators / SweepResult surface; end-to-end "
-        "vs the raw API; two-time sweeps",
-        "raw L0 pipeline (validate_phase5); closed forms",
-        "1e-6",
+        "vs the raw API; two-time sweeps; ordered, selective and batched diagrams",
+        "raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings",
+        "1e-6 for numerical values; exact diagram order and counts",
     ),
     "tests/test_sweep_component_tuples.py": (
         "Workflow and YAML",

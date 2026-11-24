@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9849 tests** in 185 files (parametrised
+The suite has **9878 tests** in 185 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -958,7 +958,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2810 tests in 51 files.*
+*2839 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1273,11 +1273,11 @@ Workflow and YAML
      - 30
      - 0
    * - ``test_workflow.py``
-     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps
-     - raw L0 pipeline (validate_phase5); closed forms
+     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams
+     - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
      - exact analytic
-     - 1e-6
-     - 51
+     - 1e-6 for numerical values; exact diagram order and counts
+     - 80
      - 3
    * - ``test_workflow_cli.py``
      - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types

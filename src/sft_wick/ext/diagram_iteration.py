@@ -80,7 +80,9 @@ def _diagram_indices(indices):
     if indices is None:
         return None
     if isinstance(indices, (str, bytes, bytearray, memoryview)):
-        raise TypeError("indices must be an iterable of nonnegative integers.")
+        raise TypeError(
+            f"Unsupported indices type {type(indices).__name__}. Pass a list of nonnegative integers."
+        )
     selected = set()
     for i in indices:
         if not _is_integer(i):

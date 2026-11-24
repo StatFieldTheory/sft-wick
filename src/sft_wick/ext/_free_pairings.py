@@ -1,9 +1,27 @@
 """Lazy free-field pairings in the operator order used by wick_contract."""
 
 from collections import Counter
+from heapq import heapify, heappop, heappush
 from itertools import combinations
 
 from .. import wick
+
+
+def _reachable(order, rank, demand, capacity, following, degrees, stock):
+    """Can every job run if all losses are free, keeping precedence and demand?"""
+    pending = degrees.copy()
+    ready = [(demand[k], rank[k], k) for k in order if not pending[k]]
+    heapify(ready)
+    visited = 0
+    while ready and ready[0][0] <= stock:
+        need, _, label = heappop(ready)
+        stock += max(0, capacity[label] - need)
+        visited += 1
+        for child in following[label]:
+            pending[child] -= 1
+            if not pending[child]:
+                heappush(ready, (demand[child], rank[child], child))
+    return visited == len(order)
 
 
 def _can_supply(demand, capacity, edges=(), *, mandatory=None):
@@ -121,18 +139,29 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     ):
         return False
 
-    # Labels in the irreducible core with identical counts and incident edges
-    # are interchangeable in every linear extension; chaining each twin class
-    # collapses symmetric subsets without changing feasibility.
+    # Relax losses on the DAG in each direction. Every genuinely feasible
+    # schedule can still run with the extra stock. If even the relaxation
+    # cannot reach a gain behind an unaffordable predecessor, reject the
+    # whole prefix before enumerating subsets of unrelated jobs.
+    if any(following.values()) and (
+        not _reachable(order, rank, demand, capacity, following, in_deg, available)
+        or not _reachable(order, rank, capacity, demand, incoming, out_deg, back_slack)
+    ):
+        return False
+
+    # For labels with identical incident edges, consider an inverted pair
+    # separated by a block of other labels. The block is one scalar job:
+    # it needs its minimum initial stock and returns that stock plus its net
+    # gain. In the priority order it belongs before the first label or after
+    # the second. Exchange it to that side, then exchange the inverted pair.
+    # Neither exchange raises the required stock or crosses a fixed edge.
+    # With mandatory slots a second stock constraint applies: only jobs
+    # identical in both resources may be exchanged without this argument.
     twins = {}
     for label in order:
-        key = (
-            demand[label],
-            capacity[label],
-            need_back_m(label),
-            frozenset(following[label]),
-            frozenset(incoming[label]),
-        )
+        key = (frozenset(following[label]), frozenset(incoming[label]))
+        if mandatory is not None:
+            key += (demand[label], capacity[label], mandatory[label])
         previous = twins.get(key)
         if previous is not None:
             following[previous].append(label)
@@ -183,6 +212,9 @@ def _partner_sets(phi, psi, labels):
         yield from combinations(phi, len(psi))
         return
     if not _can_supply(demand, supply):
+        return
+    if len(psi) == len(phi):
+        yield tuple(phi)
         return
     chosen = []
     mandatory = Counter()

@@ -143,6 +143,8 @@ A consumer can release each tuple after processing it.
            process(term)
 
 Both methods accept ``indices``, a finite iterable of nonnegative integers.
+They reject ``str``, ``bytes``, ``bytearray``, and ``memoryview`` as index
+collections. To use an integer buffer, pass its values as a list.
 Positions start at zero within the specified order and routing. For example,
 ``indices=[100, 2, 2]`` yields positions 2 and 100 in diagram order if both
 exist. Repeated positions yield once, and positions past the end are skipped.

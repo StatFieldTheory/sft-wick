@@ -264,6 +264,73 @@ def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
     assert len(first_m.propagators) == len(obs_mandatory) // 2
 
 
+def test_free_first_term_with_a_gain_behind_a_fixed_response(demo1_system, monkeypatch):
+    from collections import Counter
+    from contextlib import closing
+    from graphlib import TopologicalSorter
+
+    from sft_wick import wick
+
+    # Trying g -> h first leaves g needing one more slot than s provides.
+    # Only h can increase the stock, and every x costs one slot. A live
+    # alternative orders s, h, the x's in reverse, then g and q.
+    losses = 16
+    stock = 3 * losses + 10
+    physical = ["g"] + ["s"] * stock + ["h"] * (losses + 3) + ["g"] * (losses + 1)
+    response = ["h"] + ["g"] * (stock + 1)
+    for i in range(1, losses + 1):
+        slots = losses + i + 4
+        physical.extend([f"x{i}"] * slots)
+        response.extend([f"x{i}"] * (slots + 1))
+    response.extend(["q"] * (losses + 3))
+    observable = [f"phi_a({label})" for label in physical] + [
+        f"psi_a({label})" for label in response
+    ]
+
+    # Count every search choice until delivery, including later prefixes.
+    # Even visiting every subset of the x's once would exhaust this budget.
+    walk = wick._walk
+    choices = 0
+
+    def counted_walk(depth, steps):
+        def counted_steps(level):
+            nonlocal choices
+            for choice in steps(level):
+                choices += 1
+                assert choices < 2**losses, "exhausted a power set before yielding the first term"
+                yield choice
+
+        return walk(depth, counted_steps)
+
+    monkeypatch.setattr(wick, "_walk", counted_walk)
+    with closing(demo1_system.iter_diagrams(observable, order=0)) as stream:
+        term = next(stream)
+    assert term.rational_prefactor == sw.Rational(1)
+    assert all(prop.kind == "R" for prop in term.propagators)
+    sources = [prop.spatial_left for prop in term.propagators]
+    targets = [prop.spatial_right for prop in term.propagators]
+    assert sources[0] == "s" and targets == response
+    assert Counter(sources) == Counter(physical)
+    causal_order = TopologicalSorter()
+    for source, target in zip(sources, targets):
+        causal_order.add(target, source)
+    causal_order.prepare()  # Raises CycleError on a closed response loop.
+
+
+def test_free_partner_selection_preserves_required_response_slots(demo1_system):
+    # Selecting c for the first response b requires both remaining responses
+    # at c to use separate a slots. The two b slots then form the covariance.
+    observable = [f"phi_a({point})" for point in "caabb"] + [
+        f"psi_a({point})" for point in "bcc"
+    ]
+    terms = list(demo1_system.iter_diagrams(observable, order=0))
+    expected = demo1_system.expand(observable, orders=0, routing="multiplicity").diagrams(0)
+    assert len(terms) == 14
+    assert terms == expected
+    first = [(p.kind, p.spatial_left, p.spatial_right) for p in terms[0].propagators]
+    assert first == [("R", "c", "b"), ("R", "a", "c"), ("R", "a", "c"), ("C", "b", "b")]
+
+
 @pytest.mark.parametrize("order,n_fields", [(0, 8), (4, 2)])
 def test_sparse_diagram_iteration_constructs_only_the_selected_terms(
     demo1_system, order, n_fields, monkeypatch,
