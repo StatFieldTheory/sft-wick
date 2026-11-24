@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9726 tests** in 182 files (parametrised
+The suite has **9730 tests** in 182 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -416,7 +416,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3036 tests in 73 files.*
+*3040 tests in 73 files.*
 
 .. list-table::
    :header-rows: 1
@@ -630,7 +630,7 @@ Integrators
      - specification
      - self consistency
      - exact
-     - 6
+     - 10
      - 1
    * - ``test_exact_ou_integrator.py``
      - ordered exponential integrals, finite-start cancellation in the OU mean, the stationary scalar mean, and covariance eligibility

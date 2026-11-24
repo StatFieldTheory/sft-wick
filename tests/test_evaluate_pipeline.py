@@ -32,6 +32,60 @@ def test_evaluate_reexports_causal_helpers():
     assert shifted_values is _shifted_times.shifted_values
 
 
+def test_evaluate_reexports_guard_helpers():
+    from sft_wick import _eval_guards, evaluate
+
+    for name in (
+        "_full_grid_limits",
+        "_own_copy",
+        "_positions_per_sample",
+        "_qmc_couplings_in_chunks",
+        "_qmc_std_error",
+        "_read_integrate_over_once",
+        "_read_only_view",
+        "_resolve_integrate_over",
+        "_rotation_cos",
+        "_select_C_batch",
+        "_unique_time_pairs",
+        "_unit_vector",
+        "_validate_gl_chunk_size",
+        "_validate_gl_error",
+        "_validate_qmc_coupling_chunk_size",
+        "_validate_qmc_replicas",
+    ):
+        assert getattr(evaluate, name) is getattr(_eval_guards, name)
+
+
+@pytest.mark.parametrize(("setting", "raw"), [
+    ("_REALITY_TOL", 1 + 1e-3j),
+    ("_REALITY_FLOOR", 1e-3j),
+])
+def test_reality_projections_use_the_current_tolerance(monkeypatch, setting, raw):
+    from sft_wick import evaluate
+
+    values = np.array([raw])
+    accumulator = evaluate._BatchRealityAccumulator()
+    accumulator.project(values, 0, "", ())
+    with pytest.raises(ValueError, match="imaginary part"):
+        accumulator.validate()
+
+    monkeypatch.setattr(evaluate, setting, 1e-2)
+    assert evaluate._real_or_raise(raw) == raw.real
+    np.testing.assert_array_equal(evaluate._real_batch_or_raise(values), values.real)
+    accumulator.validate()
+
+
+def test_default_gl_chunk_size_has_public_api_documentation():
+    import inspect
+    import re
+
+    from sft_wick import evaluate
+
+    # Autodoc reads the attribute comment at the public module's assignment.
+    documented_default = r"^#: [^\n]+\nDEFAULT_GL_CHUNK_SIZE(?:\s*:[^=\n]+)? *="
+    assert re.search(documented_default, inspect.getsource(evaluate), re.MULTILINE)
+
+
 @pytest.fixture(autouse=True)
 def _reset_uid():
     reset_uid_counter()
