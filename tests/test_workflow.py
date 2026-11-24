@@ -230,16 +230,17 @@ def test_diagram_batches_validate_arguments_even_at_empty_orders(demo1_system, o
 
 
 def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
-    # Fixed-edge path with distinct non-twin loss labels (exercises subset memoization).
-    m = 10
+    # Fixed-edge path with distinct non-twin loss labels (exercises bidirectional
+    # dominance reduction and subset memoization; both O(m!) and naive O(2^m) stall).
+    m = 16
     obs_edges = (
         ["phi_a(s)"]
         + ["phi_a(x1)"] * 2
         + [f"phi_a(x{i})" for i in range(2, m + 1) for _ in range(i)]
-        + ["phi_a(s)"] * (m + 12)
-        + ["phi_a(t)"] * (m + 10)
+        + ["phi_a(s)"] * (m + 18)
+        + ["phi_a(t)"] * (m + 16)
         + ["psi_a(z)"]
-        + ["psi_a(t)"] * (m + 13)
+        + ["psi_a(t)"] * (m + 19)
         + [f"psi_a(x{i})" for i in range(1, m + 1) for _ in range(i + 1)]
     )
     it = demo1_system.iter_diagrams(obs_edges, order=0)
@@ -247,7 +248,7 @@ def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
     it.close()
     assert len(first.propagators) == len(obs_edges) // 2
 
-    # Mandatory-slot path with symmetric loss labels (exercises twin chaining).
+    # Mandatory-slot path with loss labels (exercises backward dominance and twin chaining).
     obs_mandatory = (
         ["phi_a(z)"] * (2 * m + 1)
         + ["phi_a(s)"] * (2 * m + 2)

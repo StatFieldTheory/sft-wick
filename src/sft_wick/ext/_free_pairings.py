@@ -46,30 +46,90 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
         else:
             return True
 
-    # Extend the fixed DAG one label at a time. Search only the linear
-    # extensions that can pay the next demand; operator permutations play
-    # no part in this existence check.
+    # Extend the fixed DAG from both ends using exact forward-backward duality.
+    # A ready source with c >= d and m >= d improves both prefix slacks and can
+    # always be placed at the front; dually, a ready sink with d >= c and d >= m
+    # improves both suffix slacks and can always be placed at the back.
     following = {label: [] for label in order}
     incoming = {label: [] for label in order}
-    pending = Counter()
+    in_deg = Counter()
+    out_deg = Counter()
     for source, target in set(edges):
         following[source].append(target)
         incoming[target].append(source)
-        pending[target] += 1
-    # A zero-capacity sink can move to the end of any feasible order.
-    # Doing so delays its consumption and leaves more later demand for
-    # mandatory earlier slots. All such sinks fit there in any order
-    # since the total capacity covers the total demand.
-    order = [label for label in order if capacity[label] or following[label]]
-    # Labels with identical counts and incident edges are interchangeable in
-    # every linear extension; chaining each twin class collapses symmetric
-    # subsets without changing feasibility.
+        in_deg[target] += 1
+        out_deg[source] += 1
+
+    def need_back_m(label):
+        return mandatory[label] if mandatory is not None else 0
+
+    available = 0
+    # Remaining demand minus all still-mandatory supplies in the suffix.
+    spare = sum(demand.values()) - (sum(mandatory.values()) if mandatory is not None else 0)
+    # Dual suffix slacks: total surplus and accumulated later demand.
+    back_slack = sum(capacity.values()) - sum(demand.values())
+    later_demand = 0
+    remaining = set(order)
+
+    progressed = True
+    while progressed and remaining:
+        progressed = False
+        for label in list(order):
+            if label not in remaining:
+                continue
+            need = demand[label]
+            give = capacity[label]
+            req = need_back_m(label)
+            if (
+                in_deg[label] == 0
+                and give >= need
+                and need <= available
+                and (mandatory is None or (req >= need and need <= spare))
+            ):
+                remaining.remove(label)
+                available += give - need
+                spare += req - need
+                for target in following[label]:
+                    in_deg[target] -= 1
+                progressed = True
+            elif out_deg[label] == 0 and need >= give and need >= req and give <= back_slack and req <= later_demand:
+                remaining.remove(label)
+                back_slack += need - give
+                later_demand += need - req
+                for source in incoming[label]:
+                    out_deg[source] -= 1
+                progressed = True
+
+    if not remaining:
+        return True
+
+    order = [label for label in order if label in remaining]
+    following = {label: [t for t in following[label] if t in remaining] for label in order}
+    incoming = {label: [s for s in incoming[label] if s in remaining] for label in order}
+    pending = Counter({label: in_deg[label] for label in order})
+
+    # Necessity gate: the reduced core must have at least one affordable source
+    # and at least one affordable sink.
+    if not any(
+        pending[label] == 0 and demand[label] <= available and demand[label] <= spare
+        for label in order
+    ):
+        return False
+    if not any(
+        out_deg[label] == 0 and capacity[label] <= back_slack and need_back_m(label) <= later_demand
+        for label in order
+    ):
+        return False
+
+    # Labels in the irreducible core with identical counts and incident edges
+    # are interchangeable in every linear extension; chaining each twin class
+    # collapses symmetric subsets without changing feasibility.
     twins = {}
     for label in order:
         key = (
             demand[label],
             capacity[label],
-            mandatory[label] if mandatory is not None else 0,
+            need_back_m(label),
             frozenset(following[label]),
             frozenset(incoming[label]),
         )
@@ -78,12 +138,10 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
             following[previous].append(label)
             pending[label] += 1
         twins[key] = label
+
     bit = {label: 1 << i for i, label in enumerate(order)}
     mask = 0
     failed = set()
-    available = 0
-    # Remaining demand minus all still-mandatory supplies in the suffix.
-    spare = sum(demand.values()) - (sum(mandatory.values()) if mandatory is not None else 0)
 
     def place(_level):
         nonlocal available, spare, mask
@@ -96,7 +154,7 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
             if nxt in failed:
                 continue
             gain = capacity[label] - need
-            suffix_gain = (mandatory[label] if mandatory is not None else 0) - need
+            suffix_gain = need_back_m(label) - need
             mask = nxt
             available += gain
             spare += suffix_gain
