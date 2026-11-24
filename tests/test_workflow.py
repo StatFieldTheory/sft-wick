@@ -264,13 +264,48 @@ def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
     assert len(first_m.propagators) == len(obs_mandatory) // 2
 
 
-def test_free_first_term_with_a_gain_behind_a_fixed_response(demo1_system, monkeypatch):
+def _first_free_response_sources(system, monkeypatch, physical, response, choice_limit):
     from collections import Counter
     from contextlib import closing
     from graphlib import TopologicalSorter
 
     from sft_wick import wick
 
+    observable = [f"phi_a({label})" for label in physical] + [
+        f"psi_a({label})" for label in response
+    ]
+
+    # Count every search choice until delivery, including later prefixes.
+    walk = wick._walk
+    choices = 0
+
+    def counted_walk(depth, steps):
+        def counted_steps(level):
+            nonlocal choices
+            for choice in steps(level):
+                choices += 1
+                assert choices < choice_limit, "explored too many choices before yielding the first term"
+                yield choice
+
+        return walk(depth, counted_steps)
+
+    monkeypatch.setattr(wick, "_walk", counted_walk)
+    with closing(system.iter_diagrams(observable, order=0)) as stream:
+        term = next(stream)
+    assert term.rational_prefactor == sw.Rational(1)
+    assert all(prop.kind == "R" for prop in term.propagators)
+    sources = [prop.spatial_left for prop in term.propagators]
+    targets = [prop.spatial_right for prop in term.propagators]
+    assert targets == response
+    assert Counter(sources) == Counter(physical)
+    causal_order = TopologicalSorter()
+    for source, target in zip(sources, targets):
+        causal_order.add(target, source)
+    causal_order.prepare()  # Raises CycleError on a closed response loop.
+    return sources
+
+
+def test_free_first_term_with_a_gain_behind_a_fixed_response(demo1_system, monkeypatch):
     # Trying g -> h first leaves g needing one more slot than s provides.
     # Only h can increase the stock, and every x costs one slot. A live
     # alternative orders s, h, the x's in reverse, then g and q.
@@ -283,38 +318,24 @@ def test_free_first_term_with_a_gain_behind_a_fixed_response(demo1_system, monke
         physical.extend([f"x{i}"] * slots)
         response.extend([f"x{i}"] * (slots + 1))
     response.extend(["q"] * (losses + 3))
-    observable = [f"phi_a({label})" for label in physical] + [
-        f"psi_a({label})" for label in response
-    ]
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**losses)
+    assert sources[0] == "s"
 
-    # Count every search choice until delivery, including later prefixes.
-    # Even visiting every subset of the x's once would exhaust this budget.
-    walk = wick._walk
-    choices = 0
 
-    def counted_walk(depth, steps):
-        def counted_steps(level):
-            nonlocal choices
-            for choice in steps(level):
-                choices += 1
-                assert choices < 2**losses, "exhausted a power set before yielding the first term"
-                yield choice
-
-        return walk(depth, counted_steps)
-
-    monkeypatch.setattr(wick, "_walk", counted_walk)
-    with closing(demo1_system.iter_diagrams(observable, order=0)) as stream:
-        term = next(stream)
-    assert term.rational_prefactor == sw.Rational(1)
-    assert all(prop.kind == "R" for prop in term.propagators)
-    sources = [prop.spatial_left for prop in term.propagators]
-    targets = [prop.spatial_right for prop in term.propagators]
-    assert sources[0] == "s" and targets == response
-    assert Counter(sources) == Counter(physical)
-    causal_order = TopologicalSorter()
-    for source, target in zip(sources, targets):
-        causal_order.add(target, source)
-    causal_order.prepare()  # Raises CycleError on a closed response loop.
+def test_free_first_term_with_required_predecessor_losses(demo1_system, monkeypatch):
+    # In the attempted prefix x -> y -> g -> h, every x spends a slot
+    # before g. Then g cannot afford its demand until h releases its gain.
+    losses = 12
+    stock = losses + 3
+    gain = losses + 2
+    xs = [f"x{i}" for i in range(losses)]
+    ys = [f"y{i}" for i in range(losses)]
+    physical = xs + ys + ["g"] + ["s"] * stock + ["h"] * gain + ["g"] * stock + ys
+    response = ys + ["g"] * losses + ["h"] + ["g"] * stock + ["q"] * (stock + gain - losses)
+    for x, y in zip(xs, ys):
+        response.extend([x, y])
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**16)
+    assert sources[:2 * losses + 1] == xs + ys + ["s"]
 
 
 def test_free_partner_selection_preserves_required_response_slots(demo1_system):

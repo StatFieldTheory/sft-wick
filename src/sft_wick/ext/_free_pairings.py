@@ -1,10 +1,141 @@
 """Lazy free-field pairings in the operator order used by wick_contract."""
 
 from collections import Counter
+from graphlib import CycleError, TopologicalSorter
 from heapq import heapify, heappop, heappush
 from itertools import combinations
 
 from .. import wick
+
+
+def _priority(need, give):
+    return (0, need) if give >= need else (1, -give)
+
+
+def _cover_graph(order, edges):
+    """Remove redundant edges so that reductions depend only on precedence."""
+    parents = {label: set() for label in order}
+    children = {label: set() for label in order}
+    for source, target in edges:
+        parents[target].add(source)
+        children[source].add(target)
+    try:
+        topo = tuple(TopologicalSorter(parents).static_order())
+    except CycleError:
+        return None
+    if any(len(targets) > 1 for targets in children.values()):
+        index = {label: i for i, label in enumerate(topo)}
+        users = {label: len(parents[label]) for label in topo}
+        descendants = {}
+        for source in reversed(topo):
+            reached = 0
+            for target in sorted(children[source], key=index.__getitem__):
+                bit = 1 << index[target]
+                if reached & bit:
+                    children[source].remove(target)
+                    parents[target].remove(source)
+                else:
+                    reached |= bit | descendants[target]
+                users[target] -= 1
+                if not users[target]:
+                    del descendants[target]
+            if users[source]:
+                descendants[source] = reached
+    return children, parents
+
+
+def _contract_series(demand, capacity, children, parents):
+    """Compose inverted consecutive jobs when no other edge can separate them."""
+    demand, capacity = demand.copy(), capacity.copy()
+    pending = list(children)
+    while pending:
+        u = pending.pop()
+        if u not in children or len(children[u]) != 1:
+            continue
+        v, = children[u]
+        if len(parents[v]) != 1:
+            continue
+        if _priority(demand[u], capacity[u]) < _priority(demand[v], capacity[v]):
+            continue
+        # In any schedule u M v, M is independent of both endpoints. As a
+        # scalar job M precedes u or follows v in priority order, so move M
+        # to that side without raising the required stock. The consecutive
+        # pair needs enough to run u and then v, and releases their net gain.
+        gain_u = capacity[u] - demand[u]
+        need = max(demand[u], demand[v] - gain_u)
+        capacity[u] = need + gain_u + capacity[v] - demand[v]
+        demand[u] = need
+        demand.pop(v, None)
+        capacity.pop(v, None)
+        children[u] = children.pop(v)
+        del parents[v]
+        for target in children[u]:
+            parents[target].remove(v)
+            parents[target].add(u)
+        pending.append(u)
+        pending.extend(parents[u])
+    return demand, capacity
+
+
+def _closure(labels, neighbors):
+    reached = set(labels)
+    pending = list(reached)
+    while pending:
+        for other in neighbors[pending.pop()]:
+            if other not in reached:
+                reached.add(other)
+                pending.append(other)
+    return reached
+
+
+def _cut_loss(optional, delta, parents):
+    """Minimum missed gain plus paid loss over closed subsets of optional jobs."""
+    import networkx as nx
+
+    network = nx.DiGraph()
+    source, sink = 0, 1
+    node = {k: i for i, k in enumerate(optional, start=2)}
+    network.add_nodes_from((source, sink))
+    for k in optional:
+        if delta[k] > 0:
+            network.add_edge(source, node[k], capacity=delta[k])
+        elif delta[k] < 0:
+            network.add_edge(node[k], sink, capacity=-delta[k])
+        for pred in parents[k]:
+            if pred in optional:
+                # An uncapacitated arc forces every accepted job to take its predecessor.
+                network.add_edge(node[k], node[pred])
+    return nx.minimum_cut_value(network, source, sink)
+
+
+def _can_fund(order, demand, release, children, parents, stock):
+    """Can some predecessor-closed set fund each job, ignoring its own execution order?"""
+    delta = {label: release[label] - demand[label] for label in order}
+    gains = {k for k in order if delta[k] > 0}
+    minimum = stock + sum(min(0, change) for change in delta.values())
+    for label in order:
+        need = demand[label]
+        if minimum >= need:
+            continue
+        before = _closure(parents[label], parents)
+        fixed = stock + sum(delta[k] for k in before)
+        if fixed >= need:
+            continue
+        # All ancestors are compulsory. The job itself and its descendants
+        # must still be absent. Other positive jobs may help only if their
+        # own predecessors are present as well.
+        eligible = gains - before - _closure([label], children)
+        upper = fixed + sum(delta[k] for k in eligible)
+        if upper < need:
+            return False
+        optional = _closure(eligible, parents) - before
+        if fixed + sum(delta[k] for k in optional) >= need:
+            continue
+        # Some gains require losses that outweigh them. Find the best closed
+        # subset when including all gains did not exhibit sufficient stock.
+        if upper - _cut_loss(optional, delta, parents) < need:
+            return False
+    return True
 
 
 def _reachable(order, rank, demand, capacity, following, degrees, stock):
@@ -41,8 +172,7 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     consuming its demand and adding any supply in [mandatory, capacity].
     """
     def priority(label):
-        need, give = demand[label], capacity[label]
-        return (0, need) if give >= need else (1, -give)
+        return _priority(demand[label], capacity[label])
 
     order = sorted(dict.fromkeys((*demand, *capacity)), key=priority)
     available = 0
@@ -53,6 +183,7 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     if mandatory is not None and not _can_supply(mandatory, demand):
         return False
     rank = {label: i for i, label in enumerate(order)}
+    edges = set(edges)
     if all(rank[source] < rank[target] for source, target in edges):
         if mandatory is None:
             return True
@@ -64,19 +195,20 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
         else:
             return True
 
-    # Extend the fixed DAG from both ends using exact forward-backward duality.
-    # A ready source with c >= d and m >= d improves both prefix slacks and can
-    # always be placed at the front; dually, a ready sink with d >= c and d >= m
-    # improves both suffix slacks and can always be placed at the back.
-    following = {label: [] for label in order}
-    incoming = {label: [] for label in order}
-    in_deg = Counter()
-    out_deg = Counter()
-    for source, target in set(edges):
-        following[source].append(target)
-        incoming[target].append(source)
-        in_deg[target] += 1
-        out_deg[source] += 1
+    graph = _cover_graph(order, edges)
+    if graph is None:
+        return False
+    following, incoming = graph
+    if mandatory is None:
+        demand, capacity = _contract_series(demand, capacity, following, incoming)
+        order = sorted(following, key=priority)
+    return _schedule(order, demand, capacity, mandatory, following, incoming)
+
+
+def _schedule(order, demand, capacity, mandatory, following, incoming):
+    """Peel resource-dominant endpoints before solving the residual problem."""
+    in_deg = {k: len(incoming[k]) for k in order}
+    out_deg = {k: len(following[k]) for k in order}
 
     def need_back_m(label):
         return mandatory[label] if mandatory is not None else 0
@@ -89,10 +221,13 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     later_demand = 0
     remaining = set(order)
 
+    # A ready source with c >= d and m >= d improves both prefix slacks and
+    # can be placed first. Dually, a sink with d >= c and d >= m improves both
+    # suffix slacks and can be placed last when the suffix can afford it.
     progressed = True
     while progressed and remaining:
         progressed = False
-        for label in list(order):
+        for label in order:
             if label not in remaining:
                 continue
             need = demand[label]
@@ -124,12 +259,10 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     order = [label for label in order if label in remaining]
     following = {label: [t for t in following[label] if t in remaining] for label in order}
     incoming = {label: [s for s in incoming[label] if s in remaining] for label in order}
-    pending = Counter({label: in_deg[label] for label in order})
-
     # Necessity gate: the reduced core must have at least one affordable source
     # and at least one affordable sink.
     if not any(
-        pending[label] == 0 and demand[label] <= available and demand[label] <= spare
+        in_deg[label] == 0 and demand[label] <= available and demand[label] <= spare
         for label in order
     ):
         return False
@@ -143,12 +276,22 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     # schedule can still run with the extra stock. If even the relaxation
     # cannot reach a gain behind an unaffordable predecessor, reject the
     # whole prefix before enumerating subsets of unrelated jobs.
-    if any(following.values()) and (
-        not _reachable(order, rank, demand, capacity, following, in_deg, available)
-        or not _reachable(order, rank, capacity, demand, incoming, out_deg, back_slack)
-    ):
-        return False
+    if any(following.values()):
+        rank = {label: i for i, label in enumerate(order)}
+        if not _reachable(order, rank, demand, capacity, following, in_deg, available):
+            return False
+        if not _reachable(order, rank, capacity, demand, incoming, out_deg, back_slack):
+            return False
+        if not _can_fund(order, demand, capacity, following, incoming, available):
+            return False
+        if mandatory is not None and not _can_fund(order, demand, mandatory, following, incoming, spare):
+            return False
+    return _search(order, demand, capacity, mandatory, following, incoming, available, spare)
 
+
+def _search(order, demand, capacity, mandatory, following, incoming, available, spare):
+    """Search remaining topological orders subject to both prefix budgets."""
+    pending = {k: len(incoming[k]) for k in order}
     # For labels with identical incident edges, consider an inverted pair
     # separated by a block of other labels. The block is one scalar job:
     # it needs its minimum initial stock and returns that stock plus its net
@@ -183,7 +326,7 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
             if nxt in failed:
                 continue
             gain = capacity[label] - need
-            suffix_gain = need_back_m(label) - need
+            suffix_gain = (mandatory[label] if mandatory is not None else 0) - need
             mask = nxt
             available += gain
             spare += suffix_gain
