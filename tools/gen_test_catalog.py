@@ -361,10 +361,26 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "exponential cumulant integral and response expansion",
         "2e-12 exponential / 3e-13 polynomial; explicit absolute near-zero bound",
     ),
+    "tests/test_adaptive_gl.py": (
+        "Integrators",
+        "per-diagram node selection, time rescaling, resolution of interior and "
+        "boundary structure, and work limits across kink partitions",
+        "analytic integrals of exponential, Gaussian and oscillatory covariances",
+        "actual error within the estimate and the requested relative tolerance",
+    ),
+    "tests/test_undeclared_kinks.py": (
+        "Integrators",
+        "detection of time-coincidence planes with pinned, swept and delayed "
+        "legs, reachable orderings and chunked tensor probes",
+        "piecewise polynomial and exponential integrals and a localized covariance",
+        "relative error up to 3e-14 on elementary integrals, 1e-5 absolute on the "
+        "localized covariance and equality with the declared split",
+    ),
     "tests/test_gl_refinement_errors.py": (
         "Integrators",
         "Gauss-Legendre refinement differences on the same domain, "
-        "signed sums, enhanced arithmetic budgets, YAML propagation and NPZ output",
+        "signed sums, enhanced arithmetic budgets, YAML propagation, NPZ output "
+        "and grouped error plots",
         "explicit coarse, middle and refined integrations; algebraic cancellation",
         "exact decisions and native sums",
     ),
@@ -633,8 +649,8 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_c_table_certificate.py": (
         "Propagator numerics",
-        "C-table time, space and node probes, atomic publication, and compatibility of "
-        "lazy cache keys and helper bindings",
+        "C-table time, space and node probes, atomic publication, lazy cache keys, "
+        "helper bindings, spatial-unit changes and diagonal table storage",
         "analytic covariances; independent refined quadrature; failure injection; "
         "warm lookups, runtime type hints and interpolator binding after sampling",
         "declared threshold and rollback invariants",
@@ -2005,6 +2021,8 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_generated_kills.py": "none",
     "tests/test_gl_chunked_integration.py": "exact_analytic",
     "tests/test_gl_chunking.py": "exact_analytic",
+    "tests/test_adaptive_gl.py": "exact_analytic",
+    "tests/test_undeclared_kinks.py": "exact_analytic",
     "tests/test_gl_refinement_errors.py": "exact_analytic",
     "tests/test_gl_external_cuts.py": "exact_analytic",
     "tests/test_gl_white_noise_kinks.py": "exact_analytic",

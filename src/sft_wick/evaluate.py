@@ -84,6 +84,8 @@ from ._core.kink_geometry import (
     _coupling_kink_candidates as _coupling_kink_candidates,
     _declared, _declares as _declares,
 )
+from ._coupling_samples import sample_coupling
+from ._kink_probes import covariance_slices, derivative_jump, probed_coupling_pairs, resolved_rungs
 from ._cache_accessors import (
     _package_batch_methods,
     _package_c_lookups,
@@ -94,6 +96,7 @@ from ._shifted_times import (
     normalize_lags as normalize_lags,
 )
 from ._shifted_times import shifted_values as shifted_values
+from ._adaptive_gl import AutoGaussLegendre, _AutoGL, _integration_methods, resolve_gl_order
 from ._gl_error import _GLRefinement, _GLRoundoff
 from ._qmc_diagnostics import (
     _TailDiagnostics,
@@ -118,6 +121,7 @@ from ._c_tables import (
     _MinLagSpline,
     _MinLagTable as _MinLagTable,
     _diag_line_eval,
+    _spatial_row_groups,
 )
 from ._causal_times import (
     _TimeBound as _TimeBound,
@@ -132,6 +136,7 @@ from ._causal_times import (
     _resolve_external_times as _resolve_external_times,
     _swept_external_order as _swept_external_order,
 )
+from ._core.closed_forms import _UnrepresentableSeparation, _separation as _spatial_distance
 from ._eval_guards import (
     _full_grid_limits as _full_grid_limits,
     _own_copy,
@@ -248,11 +253,7 @@ def _c_has_diagonal_kink(
       ``(x1, x2)`` of ``positions`` as well, since a kernel can be smooth or
       vanish at the origin.
 
-    The quadrature tables interpolate C rather than reproducing it, but the
-    kink is in the tabulated values and the split still pays: demo 8
-    measured order-2 ``⟨φ_0 φ_1⟩`` on a table at 1.4e-05 / 1.7e-06 (12 / 20
-    nodes) with a damped-cosine κ² and 9.5e-07 / 1.5e-07 with the kink
-    declared, where QMC sits at 1.9e-07.
+    Interpolated C tables inherit the same split decision.
     """
     declared = _declared_c_kink(cache)
     if declared is not None:
@@ -322,17 +323,6 @@ def _kappa2_kinks_c(
 #: in late.
 _C_KINK_PROBE_TIMES = (0.05, 0.15, 0.37, 0.71, 0.93)
 _C_KINK_PROBE_STEPS = tuple(0.02 * 4.0**-k for k in range(12))
-#: ``(p, weights on C(t, t + k h), k = -2..2)``: the difference that isolates
-#: a jump in the ``p``-th derivative of C across ``h = 0``.  It is ``O(h^p)``
-#: on such a jump and ``O(h^(p+1))`` on a smooth function.
-_C_KINK_STENCILS = (
-    (1, (0.0, 1.0, -2.0, 1.0, 0.0)),
-    (2, (-1.0, 2.0, 0.0, -2.0, 1.0)),
-    (3, (1.0, -4.0, 6.0, -4.0, 1.0)),
-)
-#: A rung pair counts as level when the ratio lies in this band; it would be
-#: 1 on a jump, 1/4 on a smooth function and above 1 once rounding dominates.
-_C_KINK_LEVEL_BAND = (0.6, 1.7)
 #: Nodes per piece of the rule in :func:`_cut_moves_c_integral`, and the
 #: relative change of the integral that counts: above rounding and above the
 #: noise of a C computed by quadrature to the usual tolerances.
@@ -343,14 +333,9 @@ _C_KINK_MEMO_SIZE = 1024
 
 
 def _closed_form_c_kinks(
-    cache: Any, times: tuple[float, float] | None, positions: tuple
+    cache: Any, times: tuple[float, float] | None, positions: tuple, pin=None,
 ) -> bool:
-    """:func:`_probe_c_diagonal_kink` over ``positions``, once per range and
-    pair of positions on one cache object.  A range and a pair have their own
-    answer, because a feature can lie past a shorter range: a sweep pays per
-    ``t_final`` and pair, and a sweep with ``n_jobs > 1`` per grid point,
-    since each task unpickles its own cache.  A callable that declares
-    ``has_diagonal_kink`` is not probed."""
+    """Memoize an undeclared covariance probe for its spatial and temporal slice."""
     if times is None:
         t_min = float(getattr(getattr(cache, "model", None), "t_min", 0.0))
         times = (t_min, t_min + 3.0)
@@ -364,52 +349,38 @@ def _closed_form_c_kinks(
         key = (
             float(times[0]),
             float(times[1]),
-            np.asarray(x1, dtype=float).tobytes(),
-            np.asarray(x2, dtype=float).tobytes(),
+            pin,
+            (np.shape(x1), np.asarray(x1, dtype=float).tobytes()),
+            (np.shape(x2), np.asarray(x2, dtype=float).tobytes()),
         )
         if key not in memo:
-            memo[key] = _probe_c_diagonal_kink(cache, times, x1, x2)
+            memo[key] = _probe_c_diagonal_kink(cache, times, x1, x2, pin)
+            if memo[key]:
+                fn = _closed_form_c(cache)
+                name = getattr(fn, "__qualname__", type(fn).__qualname__)
+                warnings.warn(f"Undeclared closed-form C {name} needs a split at t1 = t2 on the "
+                              "diagonal probe. Declare has_diagonal_kink to specify its behaviour.",
+                              UserWarning, stacklevel=3)
         if memo[key]:
             return True
     return False
 
 
 def _probe_c_diagonal_kink(
-    cache: Any, times: tuple[float, float], x1: Any, x2: Any
+    cache: Any, times: tuple[float, float], x1: Any, x2: Any, pin=None,
 ) -> bool:
     """Numerically decide whether a closed-form C jumps in a derivative of
     order 1, 2 or 3 across ``t1 = t2``.
 
-    Order 1 is a ``|t1 − t2|`` cusp, the white-noise case.  Order 3 is what
-    a κ² cusp leaves (:func:`_kappa2_kinks_c`), so a hand-written C of an
-    exponential kernel is found too.
+    White noise kinks the first derivative. A cusped κ² kinks the third.
+    The split-versus-unsplit line integral also catches narrow ridges or
+    values confined to the diagonal. Highly oscillatory smooth functions
+    can trigger that test when the unsplit rule is underresolved.
 
-    A smooth C that is narrower across the diagonal than a Gauss-Legendre
-    rule can resolve integrates like a kinked one, so it counts as well, at
-    any width, and so does a value that differs only at ``t1 = t2``
-    (:func:`_cut_moves_c_integral`).  So does a C with no feature on the
-    diagonal that varies too fast for the probe's nodes:
-    ``1 / ((1 + t1)(1 + t2))`` from ``T = 30``, and
-    ``0.1 e^{-(t1+t2)} cosh((t1-t2)/2) + 0.01`` from ``T = 155`` to ``579``.
-    There the split costs accuracy at a fixed node count.
-
-    The jump test follows :func:`_probe_diagonal_cusp`, which reads the same
-    jump off κ² from two steps, but ranges over the steps
-    :data:`_C_KINK_PROBE_STEPS`, because a C has no known time scale.  For
-    each component and each stencil of :data:`_C_KINK_STENCILS`,
-    ``|Δ_p(h)| / h^p`` is level in ``h`` on a jump and falls as ``h`` on a
-    smooth function.  An entry has a jump at a time when two consecutive
-    ratios are level and no finer rung falls again.  A rung whose
-    difference is within rounding of its terms is
-    skipped.  One entry must show the jump at two of the times: a C
-    computed with noise above rounding gives ratios that are level by
-    chance.
-
-    Components are compared one by one, so a weak cusp in one entry is not
-    judged against the scale of another.  A C that raises, or returns a
-    value that is not finite, is treated as kinked (the safe side, as in
-    :func:`_probe_diagonal_cusp`): at the same nodes a split on a C with no
-    kink loses little, and one that is missed can lose a lot.
+    The centred differences at successive step sizes test each tensor entry
+    independently. An unresolved time stencil, nonfinite sample or callback
+    exception conservatively requests a cut. See the user guide for the
+    sampling and declaration contract.
 
     Limits: a cusp below about 1e-6 of the size of C, relative to C's
     curvature over the range, is not seen.  A pulse of noise narrower than
@@ -421,35 +392,33 @@ def _probe_c_diagonal_kink(
     span = t_hi - t_lo
     if not span > 0.0:
         return False
-    steps = span * np.asarray(_C_KINK_PROBE_STEPS)
+    centres = t_lo + span * np.asarray(_C_KINK_PROBE_TIMES) if pin is None else np.array([pin[0]])
+    margin = min(np.min(centres - t_lo), np.min(t_hi - centres))
+    steps = min(span, margin / (2 * _C_KINK_PROBE_STEPS[0])) * np.asarray(_C_KINK_PROBE_STEPS)
     offsets = np.arange(-2, 3, dtype=float)
-    centres = t_lo + span * np.asarray(_C_KINK_PROBE_TIMES)
-    t1 = np.repeat(centres, steps.size * offsets.size)
-    t2 = t1 + np.tile(np.outer(steps, offsets).ravel(), centres.size)
+    grid = centres[:, None, None] + np.outer(steps, offsets)
     try:
+        steps = steps[:resolved_rungs(grid, steps)]
+        t1 = np.repeat(centres, steps.size * offsets.size)
+        t2 = grid[:, :steps.size].ravel()
+        if pin and pin[1]:
+            t1, t2 = t2, t1
         vals = _closed_form_samples(cache, t1, t2, x1, x2)
     except Exception:  # noqa: BLE001 (a user callable; see the docstring)
         return True
     if not np.all(np.isfinite(vals)):
         return True
     vals = vals.reshape(centres.size, steps.size, offsets.size, -1)
-    for order, weights in _C_KINK_STENCILS:
-        w = np.asarray(weights)
-        diff = np.abs(np.einsum("k,abkc->abc", w, vals))
-        terms = np.einsum("k,abkc->abc", np.abs(w), np.abs(vals))
-        usable = diff > 8.0 * np.finfo(float).eps * terms
-        scaled = diff / (steps**order)[None, :, None]
-        hits = _level_at_finest_rungs(scaled, usable)
-        if np.any(np.sum(hits, axis=0) >= 2):
-            return True
+    if derivative_jump(vals, steps, required_centres=min(2, len(centres))):
+        return True
     try:
-        return _cut_moves_c_integral(cache, t_lo, t_hi, centres, x1, x2)
+        return _cut_moves_c_integral(cache, t_lo, t_hi, centres, x1, x2, pin)
     except Exception:  # noqa: BLE001 (a user callable; see the docstring)
         return True
 
 
 def _cut_moves_c_integral(
-    cache: Any, t_lo: float, t_hi: float, centres: np.ndarray, x1: Any, x2: Any
+    cache: Any, t_lo: float, t_hi: float, centres: np.ndarray, x1: Any, x2: Any, pin=None,
 ) -> bool:
     """Whether a cut at ``s = t`` is worth having in ``∫ C(t, s) ds`` over the
     range, in any entry of C at any time ``t`` of ``centres``.
@@ -474,7 +443,8 @@ def _cut_moves_c_integral(
 
     nodes, weights = leggauss(_C_CUT_PROBE_NODES)
     grid = 0.5 * (t_hi + t_lo) + 0.5 * (t_hi - t_lo) * nodes
-    centres = grid[np.abs(grid[:, None] - centres).argmin(axis=0)]
+    if pin is None:
+        centres = grid[np.abs(grid[:, None] - centres).argmin(axis=0)]
     pieces = [(np.full(centres.shape, t_lo), np.full(centres.shape, t_hi))]
     pieces += [(np.full(centres.shape, t_lo), centres)]
     pieces += [(centres, np.full(centres.shape, t_hi))]
@@ -487,6 +457,8 @@ def _cut_moves_c_integral(
         axis=1,
     )
     t = np.broadcast_to(centres[:, None, None], s.shape)
+    if pin and pin[1]:
+        t, s = s, t
     vals = _closed_form_samples(cache, t.ravel(), s.ravel(), x1, x2)
     if not np.all(np.isfinite(vals)):
         return True
@@ -497,23 +469,6 @@ def _cut_moves_c_integral(
     whole, cut = signed[:, 0], signed[:, 1] + signed[:, 2]
     floor = 8.0 * np.finfo(float).eps * (sizes[:, 0] + sizes[:, 1] + sizes[:, 2])
     return bool(np.any(np.abs(whole - cut) > _C_CUT_PROBE_TOL * np.abs(cut) + floor))
-
-
-def _level_at_finest_rungs(scaled: np.ndarray, usable: np.ndarray) -> np.ndarray:
-    """For ``scaled`` of shape ``(times, rungs, entries)``, coarse to fine:
-    whether two consecutive rung ratios are level with no fall after them.
-    Returns ``(times, entries)``."""
-    both = usable[:, :-1] & usable[:, 1:]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = np.where(both, scaled[:, 1:] / scaled[:, :-1], np.nan)
-    lo, hi = _C_KINK_LEVEL_BAND
-    level = (ratio > lo) & (ratio < hi)
-    falling = ratio <= lo
-    # falling_after[:, i] : a ratio finer than rung pair i falls.
-    falling_after = np.logical_or.accumulate(falling[:, ::-1], axis=1)[:, ::-1]
-    runs = level[:, :-1] & level[:, 1:]
-    runs[:, :-1] &= ~falling_after[:, 2:]
-    return np.any(runs, axis=1)
 
 
 def _closed_form_samples(
@@ -766,10 +721,11 @@ class _LazyTimeSplineCache:
         #: cores.
         self.n_jobs = n_jobs
 
-    def get_splines(self, x1_val, x2_val) -> list:
+    def get_splines(self, x1_val, x2_val, key=None) -> list:
         """Return the list of per-component 2-D splines for this
         (x1, x2) pair.  Builds and memoizes on first call."""
-        key = self._make_key(x1_val, x2_val)
+        if key is None:
+            key = self._make_key(x1_val, x2_val)
         with self.parent._table_lock:
             if key in self._splines_by_key:
                 return self._splines_by_key[key]
@@ -813,10 +769,13 @@ class _LazyTimeSplineCache:
                 _lazy_key_separation(u1, u2),
                 _lazy_key_separation(u1, -u2),
             )
-        # general: keep both endpoints
-        a = tuple(_lazy_key_value(v) for v in np.ravel(x1_val).tolist())
-        b = tuple(_lazy_key_value(v) for v in np.ravel(x2_val).tolist())
-        return ("xx", a, b, _lazy_key_separation(x1_val, x2_val))
+        # General C depends on its endpoints even when their distance overflows.
+        a, b = (tuple(np.ravel(x).tolist()) for x in (x1_val, x2_val))
+        try:
+            distance = _lazy_key_separation(x1_val, x2_val)
+        except _UnrepresentableSeparation:
+            return ("exact endpoints", a, b)
+        return ("xx", tuple(map(_lazy_key_value, a)), tuple(map(_lazy_key_value, b)), distance)
 
     def _build(self, x1_val, x2_val) -> list:
         """Build 2-D ``(t1, t2)`` splines at this specific parameter value.
@@ -898,47 +857,26 @@ class _LazyTimeSplineCache:
         extends their values for the rectangular spline.  No physical
         kernel is called beyond ``t_max``.
         """
-        from .progress import progress_map
-
         parent = self.parent
-        entries = parent._c_table_entries()
         layout = _MinLagGrid(self.ts)
-        need_E = self.parent._need_earlier_first(self.mode)
-
-        tasks = []
+        need_E = parent._need_earlier_first(self.mode)
+        cells = []
         for i, (later, earlier) in enumerate(layout.points):
-            tasks.append((0, i, later, earlier))
-            # At ``later == earlier`` both halves hold the same cell.
+            cells.append(((0, i), x1_arr, later, x2_arr, earlier))
             if need_E and later != earlier:
-                tasks.append((1, i, earlier, later))
+                cells.append(((1, i), x1_arr, earlier, x2_arr, later))
 
-        direct_kwargs = parent._table_kwargs(x1_arr, x2_arr, self.t_max)
-
-        def _point(args):
-            kind, i, t1, t2 = args
-            C_mat = np.asarray(
-                _C_value_direct_on_copies(
-                    parent, x1_arr, t1, x2_arr, t2, **direct_kwargs
-                )
-            )
-            return kind, i, np.array([C_mat[a, b] for a, b in entries])
-
-        label = parent._c_source_label()
-        results = progress_map(
-            _point,
-            tasks,
-            f"C table ({label})",
-            n_jobs=self.n_jobs,
-            unit="cell",
+        # A lazy build shares one spatial pair and its quadrature rule.
+        # The full-grid sampler already batches vectorized C at physical knots.
+        fixed_rule = parent._table_kwargs(x1_arr, x2_arr, self.t_max)
+        halves = parent._sample_table_cells(
+            (2 if need_E else 1, len(layout.points)), cells, self.t_max,
+            f"C table ({parent._c_source_label()})", self.n_jobs,
+            fixed_rule=fixed_rule,
         )
         self.n_grid_builds += 1
-
-        grids = [np.empty(len(layout.points)) for _ in entries]
-        egrids = [np.empty(len(layout.points)) for _ in entries] if need_E else None
-        for kind, i, cvec in results:
-            target = grids if kind == 0 else egrids
-            for k, _e in enumerate(entries):
-                target[k][i] = cvec[k]
+        grids = [half[0] for half in halves]
+        egrids = [half[1] for half in halves] if need_E else None
         diagonal = [i for i, (later, earlier) in enumerate(layout.points)
                     if later == earlier]
         for e, g in zip(egrids or (), grids):
@@ -1878,25 +1816,20 @@ def _refuse_past_table(
 
 def _separation(x1: Any, x2: Any) -> float:
     """``|x1 - x2|`` of two scalar or vector positions."""
-    diff = np.asarray(x1, dtype=float) - np.asarray(x2, dtype=float)
-    return float(abs(diff)) if diff.ndim == 0 else float(np.linalg.norm(diff))
+    return float(_spatial_distance(np.asarray(x1, dtype=float), np.asarray(x2, dtype=float),
+                                   batched=False))
 
 
 def _lazy_key_value(value: float) -> float:
     """``value`` to :data:`LAZY_KEY_DIGITS` significant digits."""
-    return float(f"{value:.{LAZY_KEY_DIGITS - 1}e}")
+    rounded = float(f"{value:.{LAZY_KEY_DIGITS - 1}e}")
+    return rounded if np.isfinite(rounded) else value
 
 
 def _lazy_key_separation(x1: Any, x2: Any) -> float:
     """``|x1 - x2|`` as a key, by :func:`_lazy_key_value`.  It has no floor
     tied to the size of the positions, which would move with the origin."""
     return _lazy_key_value(_separation(x1, x2))
-
-
-def _separation_batch(x1: np.ndarray, x2: np.ndarray) -> np.ndarray:
-    """``|x1 - x2|`` per sample, of ``(n,)`` scalars or ``(n, d)`` vectors."""
-    diff = x1 - x2
-    return np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=-1)
 
 
 _LAZY_TABLE_ATTRS = ("_lazy_translation", "_lazy_rotation", "_lazy_general")
@@ -3500,48 +3433,59 @@ class PropagatorCache:
         desc: str,
         n_jobs: int,
     ) -> list:
-        """Evaluate ``_C_value_direct`` at ``cells``; one grid of ``shape``
-        per stored entry.
+        """One grid per stored entry, using each position pair's rule at ``t_max``."""
+        return self._sample_table_cells(shape, cells, t_max, desc, n_jobs)
 
-        Args:
-            cells: ``(index, x1, t1, x2, t2)`` per evaluated cell.
-            t_max: The table's horizon, for the rule of each pair
-                (:meth:`_table_kwargs`).
-        """
+    def _sample_table_cells(self, shape, cells, t_max, desc, n_jobs, fixed_rule=None):
+        """Fill each stored component, preserving scalar-only hooks and overrides."""
+        from ._core.closed_forms import ClosedFormC
         from .progress import progress_map
 
         entries = self._c_table_entries()
         c_fn = _closed_form_c(self)
+        # Full grids already accept batched C and boundary terms. Lazy tables
+        # historically call once per knot: only batch the native exponential
+        # formula, whose arithmetic is elementwise, with no boundary hook.
+        lazy_batch = (
+            type(c_fn) is ClosedFormC and c_fn.temporal_kind == "exponential"
+            and not c_fn.ou_cse and self.model.c_initial is None
+        )
+        if (c_fn is not None and self._closed_form_vectorized
+                and (fixed_rule is None or lazy_batch)
+                and not _overrides(self, PropagatorCache._C_value_direct,
+                                   PropagatorCache._C_driver_value_direct)):
+            count = self.model.n_components
+            # One dense work array per worker is at most 4 MiB, or one knot.
+            batch_size = min(4096, max(1, (4 << 20) // (8 * count**2)))
+            rows, cols = np.asarray(entries).T
 
-        if c_fn is not None and self._closed_form_vectorized and not self._direct_is_overridden():
             def batch(points):
                 indices, x1, t1, x2, t2 = zip(*points)
-                values = np.array(c_fn(
-                    np.array(x1), np.array(t1), np.array(x2), np.array(t2),
-                ), dtype=float, copy=True)
-                count = self.model.n_components
+                value = c_fn(np.array(x1), np.array(t1), np.array(x2), np.array(t2))
+                values = _closed_form_value(value, t1, t2).copy()
                 if values.shape != (len(indices), count, count):
                     raise ValueError(
                         "a vectorized closed-form C must return (n, N, N) "
                         "on a batch of table knots"
                     )
-                return (
-                    tuple(np.asarray(indices, dtype=int).T),
-                    self._with_initial_covariance(values, t1, t2),
-                )
+                values = self._with_initial_covariance(values, t1, t2)
+                # Advanced indexing copies only the stored components into the
+                # result collected by progress_map, releasing the dense batch.
+                return tuple(np.asarray(indices, dtype=int).T), values[:, rows, cols]
 
-            batches = [cells[start:start + 4096] for start in range(0, len(cells), 4096)]
+            batches = [cells[i:i + batch_size] for i in range(0, len(cells), batch_size)]
             grids = [np.zeros(shape) for _ in entries]
             for target, values in progress_map(batch, batches, desc, n_jobs=n_jobs, unit="batch"):
-                for grid, (a, b) in zip(grids, entries):
-                    grid[target] = values[:, a, b]
+                for grid, column in zip(grids, values.T):
+                    grid[target] = column
             return grids
 
         def _point(args):
             idx, x1, t1, x2, t2 = args
+            rule = self._table_kwargs(x1, x2, t_max) if fixed_rule is None else fixed_rule
             C_mat = np.asarray(
                 _C_value_direct_on_copies(
-                    self, x1, t1, x2, t2, **self._table_kwargs(x1, x2, t_max)
+                    self, x1, t1, x2, t2, **rule
                 )
             )
             return idx, np.array([C_mat[a, b] for a, b in entries])
@@ -3645,6 +3589,18 @@ class PropagatorCache:
     # Spatial-aware extension: (t, x) coordinates via homogeneity modes
     # ------------------------------------------------------------------ #
 
+    def _start_spatial_table(self, mode, t_max):
+        if self.homogeneity != mode:
+            raise RuntimeError(
+                f"precompute_C_table_{mode} requires homogeneity={mode!r}, "
+                f"got {self.homogeneity!r}"
+            )
+        # The build and its quadrature selector must share a numeric horizon.
+        t_max = float(t_max)
+        self._c_table_range = (self.model.t_min, t_max)
+        self._table_certificate = None
+        return t_max
+
     @_stage_c_table
     def precompute_C_table_translation(
         self,
@@ -3656,125 +3612,46 @@ class PropagatorCache:
         c_method: str | None = None,
         n_gauss: int | None = None,
     ) -> None:
-        """Enable spatial support under the translation-invariance
-        assumption:
+        """Build a covariance table for noise even in the separation.
 
-            ``C(t1, t2; x1, x2)`` depends only on ``|x1 − x2|``.
+        With both ``r_max`` and ``n_grid_r``, interpolate on the full time grid
+        and on separations from zero to ``r_max``. A query beyond that range
+        is refused. Otherwise build a time spline on first use of each
+        spatial key. Fixed external positions typically need few such keys.
+        The first coordinate pair for a key supplies its physical separation.
 
-        Two operating modes depending on whether ``r_max`` and
-        ``n_grid_r`` are supplied:
+        All three spatial table builders share these options.
 
-        **Lazy mode (default, recommended for fixed-point moments)**
-            ``r_max=None`` and ``n_grid_r=None``.  No r-grid is
-            pre-computed.  When :meth:`C_at_batch` encounters a new
-            ``r = |x1−x2|`` value it builds and caches a 2-D
-            ``(t1, t2)`` spline on demand.  For a moment calculation
-            at fixed external points ``(x_1, …, x_n)`` there are at
-            most ``O(n²)`` distinct r-values, so lazy mode does far
-            less work than a densely-sampled r-grid, particularly when
-            the underlying ``_C_value_direct`` is
-            ``scipy.integrate.dblquad`` (expensive).
+        * ``t_max`` and ``n_grid_t`` set the horizon and knots per time axis.
+        * ``n_jobs`` sets the workers per build (1 for serial, −1 for all cores).
+        * ``c_method=None`` uses the cache's quadrature selection at this
+          horizon. An explicit method overrides it for this build.
+        * ``n_gauss`` sets the nodes per dimension for an explicit
+          Gauss–Legendre rule. Automatic selection refines its own count.
 
-        **Full-grid mode (right for sweeping r curves)**
-            Both ``r_max`` and ``n_grid_r`` provided.  A 3-D
-            ``(t1, t2, r)`` spline is built up-front over the full
-            range, giving O(1) evaluation per query, faster once
-            ``n_distinct_r >> n_grid_r``.  Appropriate when the user
-            will plot ``C`` or a derived observable as a function of
-            r over a continuous range.
-
-        Args:
-            t_max: upper bound of the (t1, t2) time grid.
-            n_grid_t: grid size along each time axis.
-            r_max: upper bound of the r = ``|x1-x2|`` grid
-                (full-grid mode); :meth:`C_at_batch` refuses a separation
-                past it.  ``None`` ⇒ lazy mode.
-            n_grid_r: grid size along r (full-grid mode).
-                ``None`` ⇒ lazy mode.
-            n_jobs: parallel workers for grid-point ``_C_value_direct``
-                evaluations.  ``1`` serial, ``-1`` all cores via
-                :mod:`joblib` (``loky`` backend).  Applies in **both**
-                full-grid mode (fans out across the 3-D ``(t1, t2, r)``
-                grid) **and** lazy mode (fans out across each on-demand
-                2-D ``(t1, t2)`` build; each new r pays a ~1 s worker
-                startup cost).
-            c_method: Quadrature method passed to
-                :meth:`_C_value_direct` for every grid-point
-                evaluation, in both full-grid and lazy mode.  ``None``
-                (default) uses the cache instance's setting, resolving
-                ``'auto'`` for this ``t_max`` (see
-                :meth:`resolve_c_method`); ``'dblquad'`` /
-                ``'gauss_legendre'`` override it for this build.
-            n_gauss: Per-dimension GL node count for an explicit
-                ``'gauss_legendre'``; ``None`` uses the instance's value.
-                Not used under ``'auto'``, where the count is the
-                converged one.
-
-        Requires ``self.homogeneity == 'translation'``.
-
-        Side effect: sets either ``_c_translation_splines`` (full)
-        or ``_lazy_translation`` (lazy).
-
-        Raises:
-            ValueError: if the noise is not even in ``x1 − x2`` at a
-                separation the table reads, full or lazy; see
-                :meth:`_require_even_separation`.
+        Requires translation homogeneity. Both build modes check that the
+        noise is even at the separations they read. See
+        :meth:`_require_even_separation` and :meth:`resolve_c_method`.
         """
-        if self.homogeneity != "translation":
-            raise RuntimeError(
-                f"precompute_C_table_translation requires "
-                f"homogeneity='translation', got {self.homogeneity!r}"
-            )
-
-        # A float, not the caller's object: the table keeps it as its range
-        # and the method probe hands it to R_time (select_gl_node_count).
-        t_max = float(t_max)
-        m = self.model
-        t_min = m.t_min
-        self._c_table_range = (t_min, t_max)
+        t_max = self._start_spatial_table("translation", t_max)
         self._c_translation_splines = None
         self._c_translation_r_range = None
         self._lazy_translation = None
-        self._table_certificate = None
-        if r_max is not None and n_grid_r is not None:
-            self._require_even_separation(
-                [(0.0, r) for r in np.linspace(0.0, float(r_max), n_grid_r)]
-            )
-        self._resolve_build_method(
-            c_method,
-            n_gauss,
-            t_max,
-            None
-            if r_max is None or n_grid_r is None
-            else [
-                (np.asarray(0.0), np.asarray(r))
-                for r in np.linspace(0.0, float(r_max), n_grid_r)
-            ],
-            n_jobs,
-        )
-
-        # Lazy mode: defer per-r spline construction to first query.
         if r_max is None or n_grid_r is None:
+            self._resolve_build_method(c_method, n_gauss, t_max, None, n_jobs)
             self._lazy_translation = _LazyTimeSplineCache(
-                self,
-                t_max,
-                n_grid_t,
-                mode="translation",
-                n_jobs=n_jobs,
+                self, t_max, n_grid_t, mode="translation", n_jobs=n_jobs,
             )
             return
 
-        # Full-grid mode: build the 3-D (t1, t2, r) spline now.
-        rs = np.linspace(0.0, r_max, n_grid_r)
-        # TODO(d-dim): replace scalar r with np.ndarray x_diff
+        rs = np.linspace(0.0, float(r_max), n_grid_r)
+        self._require_even_separation([(0.0, r) for r in rs])
+        self._resolve_build_method(
+            c_method, n_gauss, t_max, [(np.asarray(0.0), np.asarray(r)) for r in rs], n_jobs,
+        )
         self._c_translation_splines = self._full_table(
-            t_max,
-            n_grid_t,
-            (rs,),
-            lambda k: (np.asarray(0.0), np.asarray(rs[k[0]])),
-            "translation",
-            "r",
-            n_jobs,
+            t_max, n_grid_t, (rs,), lambda k: (np.asarray(0.0), np.asarray(rs[k[0]])),
+            "translation", "r", n_jobs,
         )
         self._c_translation_r_range = (0.0, r_max)
         self._table_certificate = self._certify_full_table(
@@ -3792,100 +3669,38 @@ class PropagatorCache:
         c_method: str | None = None,
         n_gauss: int | None = None,
     ) -> None:
-        """Enable spatial support under the rotation-invariance
-        assumption:
+        """Build a covariance table for directions related by rotations.
 
-            ``C(t1, t2; x1, x2)`` depends only on ``x1 · x2``, so it is even
-            under swapping the points.  This is not checked: a kernel with a
-            term in the signed angle takes one value for both orientations,
-            and on a lazy table the orientation read first.
+        The covariance must depend only on the cosine of the angle and be
+        invariant under exchanging the directions. The builder assumes this
+        symmetry. A signed-angle kernel needs general homogeneity.
 
-        Appropriate when ``x`` is a unit direction vector (e.g. on
-        the sphere).  The effective spatial parameter is
-        ``cos θ ∈ [−1, 1]``.
-
-        Two modes, analogous to
-        :meth:`precompute_C_table_translation`:
-
-        - Lazy (``n_grid_cos=None``): 2-D ``(t1, t2)`` splines built
-          on demand per distinct ``cos θ`` value.  Best when only
-          a few ``cos θ`` values arise (e.g. a fixed-set moment
-          calculation).
-        - Full-grid (``n_grid_cos`` integer): 3-D
-          ``(t1, t2, cos)`` spline over the whole ``cos ∈ [−1, 1]``
-          range.  Best for angular-correlation sweeps.
-
-        Under the hood, the reference evaluation at a specific
-        ``cos θ`` uses two representative unit vectors
-        ``e_1 = (1, 0, …)`` and ``e_2`` chosen so that
-        ``e_1 · e_2 = cos θ`` (a 2-D rotation of ``e_1``).
-
-        Args:
-            n_jobs: parallel workers for grid-point
-                ``_C_value_direct`` evaluations; applies in **both**
-                full-grid (fans out across the 3-D ``(t1, t2, cos)``
-                grid) and lazy mode (fans out across each on-demand
-                2-D build).  ``1`` serial, ``-1`` all cores via
-                :mod:`joblib`.
-            c_method: ``None`` (default, the instance's setting),
-                ``'dblquad'`` or ``'gauss_legendre'``, forwarded to
-                :meth:`_C_value_direct` for every full-grid point.  See
-                :meth:`precompute_C_table_translation` for details.
-            n_gauss: Per-dim GL node count for an explicit
-                ``c_method='gauss_legendre'``; ``None`` uses the
-                instance's value.  Not used under ``'auto'``.
-
-        Requires ``self.homogeneity == 'rotation'``.
+        With ``n_grid_cos=None``, build one time spline per angular key on
+        demand. Otherwise tabulate the cosine on [−1, 1] using two unit
+        vectors in a plane as representatives. Requires rotation homogeneity.
+        See :meth:`precompute_C_table_translation` for time-grid, quadrature
+        and worker options.
         """
-        if self.homogeneity != "rotation":
-            raise RuntimeError(
-                f"precompute_C_table_rotation requires "
-                f"homogeneity='rotation', got {self.homogeneity!r}"
-            )
-
-        t_max = float(t_max)  # see precompute_C_table_translation
-        m = self.model
-        t_min = m.t_min
-        self._c_table_range = (t_min, t_max)
+        t_max = self._start_spatial_table("rotation", t_max)
         self._c_rotation_splines = None
         self._lazy_rotation = None
-        self._table_certificate = None
 
         def _rep_vectors(cos_val):
-            """Return a pair of unit vectors with dot product cos_val.
-
-            We use the 2-D representation ``e_1 = (1, 0)`` and
-            ``e_2 = (cos, sin)`` where ``sin = √(1 − cos²)``.  This
-            is sufficient when ``kappa2`` depends only on ``x1·x2``
-            (rotation invariance makes the ambient dimension
-            irrelevant).
-            """
+            """Return two unit vectors with the given dot product."""
             c = float(cos_val)
             c = max(-1.0, min(1.0, c))
             s = float(np.sqrt(max(0.0, 1.0 - c * c)))
             return np.array([1.0, 0.0]), np.array([c, s])
 
-        self._resolve_build_method(
-            c_method,
-            n_gauss,
-            t_max,
-            None
-            if n_grid_cos is None
-            else [_rep_vectors(c) for c in np.linspace(-1.0, 1.0, n_grid_cos)],
-            n_jobs,
-        )
-
         if n_grid_cos is None:
+            self._resolve_build_method(c_method, n_gauss, t_max, None, n_jobs)
             self._lazy_rotation = _LazyTimeSplineCache(
-                self,
-                t_max,
-                n_grid_t,
-                mode="rotation",
-                n_jobs=n_jobs,
+                self, t_max, n_grid_t, mode="rotation", n_jobs=n_jobs,
             )
             return
 
         coses = np.linspace(-1.0, 1.0, n_grid_cos)
+        self._resolve_build_method(c_method, n_gauss, t_max, [_rep_vectors(c) for c in coses], n_jobs)
         reps = [_rep_vectors(c) for c in coses]
         self._c_rotation_splines = self._full_table(
             t_max,
@@ -3912,76 +3727,33 @@ class PropagatorCache:
         c_method: str | None = None,
         n_gauss: int | None = None,
     ) -> None:
-        """Pre-compute C with no spatial symmetry assumed.
+        """Build a covariance table for ordered position pairs.
 
-        Two modes:
-
-        - Lazy (``x_max=None`` or ``n_grid_x=None``): 2-D
-          ``(t1, t2)`` splines built on demand per distinct
-          ``(x1, x2)`` pair.  Best for fixed-point moments where
-          only a handful of pairs occur.
-        - Full-grid: 4-D ``(t1, t2, x1, x2)`` interpolator over the
-          pre-allocated grid.  Build cost is
-          ``n_grid_t² · n_grid_x²`` independent ``_C_value_direct``
-          calls; strongly consider ``n_jobs=-1``.  :meth:`C_at_batch`
-          refuses a position past ``x_max`` on either side.
-
-        Args:
-            n_jobs: parallel workers for ``_C_value_direct``
-                evaluations; applies in **both** full-grid (fans out
-                across the 4-D grid) and lazy mode (fans out across
-                each on-demand 2-D build).  ``1`` serial, ``-1`` all
-                cores via :mod:`joblib`.
-            c_method: ``None`` (default, the instance's setting),
-                ``'dblquad'`` or ``'gauss_legendre'``, forwarded to
-                :meth:`_C_value_direct` for every full-grid point.  See
-                :meth:`precompute_C_table_translation` for details.
-            n_gauss: Per-dim GL node count for an explicit
-                ``c_method='gauss_legendre'``; ``None`` uses the
-                instance's value.  Not used under ``'auto'``.
-
-        Requires ``self.homogeneity == 'general'``.
+        With ``x_max`` and ``n_grid_x``, sample the square
+        ``[-x_max, x_max]²`` and both time axes. The build cost scales as
+        ``n_grid_t² × n_grid_x²``. Queries outside the spatial range are
+        refused. If either spatial argument is omitted, each observed
+        position pair gets its own time spline on demand. Requires general
+        homogeneity. See :meth:`precompute_C_table_translation` for time-grid,
+        quadrature and worker options.
         """
-        if self.homogeneity != "general":
-            raise RuntimeError(
-                f"precompute_C_table_general requires "
-                f"homogeneity='general', got {self.homogeneity!r}"
-            )
-
-        t_max = float(t_max)  # see precompute_C_table_translation
-        m = self.model
-        t_min = m.t_min
-        self._c_table_range = (t_min, t_max)
+        t_max = self._start_spatial_table("general", t_max)
+        t_min = self.model.t_min
         self._c_general_interpolators = None
         self._c_general_axes = None
         self._lazy_general = None
-        self._table_certificate = None
-        self._resolve_build_method(
-            c_method,
-            n_gauss,
-            t_max,
-            None
-            if x_max is None or n_grid_x is None
-            else [
-                (np.asarray(a), np.asarray(b))
-                for a in np.linspace(-float(x_max), float(x_max), n_grid_x)
-                for b in np.linspace(-float(x_max), float(x_max), n_grid_x)
-            ],
-            n_jobs,
-        )
-
         if x_max is None or n_grid_x is None:
+            self._resolve_build_method(c_method, n_gauss, t_max, None, n_jobs)
             self._lazy_general = _LazyTimeSplineCache(
-                self,
-                t_max,
-                n_grid_t,
-                mode="general",
-                n_jobs=n_jobs,
+                self, t_max, n_grid_t, mode="general", n_jobs=n_jobs,
             )
             return
 
-        xs = np.linspace(-x_max, x_max, n_grid_x)
-        # TODO(d-dim): x1, x2 would be vectors
+        xs = np.linspace(-float(x_max), float(x_max), n_grid_x)
+        self._resolve_build_method(
+            c_method, n_gauss, t_max,
+            [(np.asarray(a), np.asarray(b)) for a in xs for b in xs], n_jobs,
+        )
         self._c_general_interpolators = self._full_table(
             t_max,
             n_grid_t,
@@ -4333,7 +4105,7 @@ class PropagatorCache:
         if self.homogeneity == "translation":
             # Full-grid 3-D (t1, t2, r) spline takes precedence.
             if self._c_translation_splines is not None:
-                r = _separation_batch(x1_b, x2_b)
+                r = _spatial_distance(x1_b, x2_b)
                 if self._c_translation_r_range is not None:
                     _refuse_past_table(
                         "r",
@@ -4507,28 +4279,11 @@ class PropagatorCache:
         triggers at most one spline build.  ``(n, N)`` under ``diag_C``,
         ``(n, N, N)`` otherwise (see :meth:`_assemble_C`)."""
         n = len(t1)
+        if len(x1) != n or len(x2) != n:
+            raise ValueError("a lazy C lookup requires one position pair per time pair")
         columns = [np.empty(n) for _ in self._c_table_entries()]
-        if n == 1:
-            splines = lazy.get_splines(x1[0], x2[0])
-            for e, col in enumerate(columns):
-                col[0] = splines[e](t1, t2, grid=False)[0]
-            return self._assemble_C(columns, n)
-        _, firsts, inverse, counts = np.unique(
-            np.column_stack((x1, x2)),
-            axis=0,
-            return_index=True,
-            return_inverse=True,
-            return_counts=True,
-        )
-        order = np.argsort(np.asarray(inverse).reshape(-1), kind="stable")
-        samples = np.split(order, np.cumsum(counts)[:-1])
-        seen: dict = {}
-        for k, at_pair in zip(firsts, samples):
-            key = lazy._make_key(x1[k], x2[k])
-            seen.setdefault(key, (k, []))[1].append(at_pair)
-        for rep_k, parts in seen.values():
-            splines = lazy.get_splines(x1[rep_k], x2[rep_k])
-            sel = np.concatenate(parts)
+        for key, rep_k, sel in _spatial_row_groups(x1, x2, lazy._make_key):
+            splines = lazy.get_splines(x1[rep_k], x2[rep_k], key)
             t1_sel = t1[sel]
             t2_sel = t2[sel]
             for e, col in enumerate(columns):
@@ -4543,53 +4298,16 @@ class PropagatorCache:
 
 @dataclass(frozen=True)
 class DynamicCouplingPromise:
-    """Defers coupling-tensor materialisation to QMC-sample time.
+    """Resolve each dynamic symbol at its own ordered tuple of vertex legs.
 
-    When any entry in ``coupling_values`` is a callable (e.g. a
-    spacetime-dependent non-local vertex such as demo2's
-    ``κ^{(3)}(x₁,t₁; x₂,t₂; x₃,t₃)``), the usual pre-QMC
-    :meth:`DiagramTerm.evaluate_coupling` path doesn't apply, since
-    the callable's output changes with each sample's QMC time
-    coordinates.  This class packages everything needed for the
-    per-sample path:
-
-    - the list of static (``ndarray``) symbol values,
-    - the dynamic (callable) values, keyed by **leg order**: each
-      distinct ``(name, spatial_args)`` occurrence of a callable symbol
-      in the ``coupling_sum`` has its own key (``K@0``, ``K@1``, ...;
-      see :func:`~sft_wick.perturbation._split_callable_occurrences`),
-    - for each key, the ψ-leg spatial labels in that occurrence's leg
-      order, so we can look up each leg's time and position per sample,
-    - the parent :class:`DiagramTerm` with its ``coupling_sum``
-      rewritten to those keys, so that every term reads the tensor
-      evaluated at its own legs.
-
-    The per-sample evaluator :meth:`evaluate_at` materialises the
-    dynamic tensors using the sample's ``(times, positions)`` and
-    then delegates to the static-path
-    :meth:`DiagramTerm.evaluate_coupling` with a fully-numeric
-    ``coupling_values`` dict, so the contraction code stays the
-    same.
+    The rewritten diagram uses a distinct key per (symbol, leg tuple);
+    static tensors and component pins are common to every sample.
     """
 
-    #: The parent :class:`DiagramTerm`, with each callable symbol in its
-    #: ``coupling_sum`` renamed to its per-leg-order key (see
-    #: :meth:`DiagramTerm.build_integrand`).
     diagram_term: Any
-
-    #: Static coupling values: already materialised arrays.
     static_values: dict
-
-    #: Dynamic coupling values: a mapping ``key -> callable(n_list,
-    #: t_list)`` returning an ``ndarray``.  One callable appears under
-    #: one key per leg order at which its symbol occurs.
     dynamic_values: dict
-
-    #: Per-key tuple of ψ-leg spatial labels, in the leg order of that
-    #: occurrence in the diagram's ``coupling_sum``.
     spatial_args_by_name: dict
-
-    #: Component-index pins forwarded from ``build_integrand``.
     fixed_indices: dict
 
     def evaluate_at(
@@ -4612,17 +4330,7 @@ class DynamicCouplingPromise:
             t_list = np.array([times[s] for s in legs], dtype=float)
             n_list = np.array([positions[s] for s in legs], dtype=float)
             if getattr(fn, "vectorized", False):
-                # A callable declared under the BATCHED contract expects
-                # ``(m_legs, n_samples)`` and returns
-                # ``(n_samples,) + kappa_shape``.  Calling it with the
-                # per-sample ``(m_legs,)`` arrays instead would hand it the
-                # wrong contract silently, and some such callables
-                # broadcast and return a plausible wrong shape rather
-                # than raising.  Run it
-                # as a batch of one and unwrap.  ``np.array`` copies, here
-                # and below: the tensors of every symbol stay alive until
-                # the contraction, so a callable that fills and returns one
-                # buffer would give every symbol the last one's values.
+                # Use a batch of one and own tensors until every symbol has run.
                 stacked = np.array(fn(n_list[:, None], t_list[:, None]))
                 if stacked.shape[0] != 1:
                     raise ValueError(
@@ -4662,128 +4370,23 @@ class DynamicCouplingPromise:
         label_x: dict,
         n_samples: int,
     ) -> np.ndarray:
-        """Vectorised batch evaluator, returning the per-sample
-        coupling as a complex array of shape ``(n_samples,) +
-        prop_shape``, where ``prop_shape`` is the shape of the
-        diagram's surviving :attr:`DiagramTerm.propagator_indices`
-        (so ``(n_samples,)`` when the contraction is fully scalar).
+        """Contract at each sample, retaining the surviving propagator axes.
 
-        ``label_t`` and ``label_x`` map every spatial label appearing
-        in any dynamic symbol's legs to a ``(n_samples,)`` time
-        array / position respectively. Each ``label_x`` entry may be:
-
-        * a scalar (the historical / 1-D translation case), which produces
-          a per-leg broadcast of shape ``(n_samples,)``;
-        * a ``(d,)`` vector (e.g. a 3-D unit vector under
-          ``homogeneity='rotation'``), which produces a per-leg broadcast
-          of shape ``(n_samples, d)``.
-
-        The user callable then sees per-leg slices of shape ``(m,)`` or
-        ``(m, d)`` respectively (or, in the vectorised contract below,
-        ``(m, n_samples)`` / ``(m, n_samples, d)``). All legs of one
-        symbol must have the same position shape; mixing scalar and
-        vector legs raises from ``np.stack``.
-
-        Per-symbol fast path: when the user marks a callable
-        ``vectorized=True`` (e.g. via
-        :class:`~sft_wick.workflow.specs.NonLocalVertex(coupling_vectorized=True)`
-        or by setting ``fn.vectorized = True``), the wrapped
-        callable receives ``(m_legs, n_samples)`` arrays (or
-        ``(m_legs, n_samples, d)`` for d-dim positions) in a single
-        call and returns a tensor of shape
-        ``(n_samples,) + (N,)*order``. Otherwise the callable is
-        called directly, once per sample: ``n_samples`` calls per leg
-        order, whether or not the contraction falls back to the
-        per-sample loop described next.
-
-        Either way, the symbolic contraction itself runs once over
-        the whole sample axis via
-        :meth:`DiagramTerm.evaluate_coupling_batched`, falling back
-        to a per-sample :meth:`DiagramTerm.evaluate_coupling` loop
-        when the batched evaluator meets a node type it cannot
-        handle.
-
-        **Propagator-indexed output.**  When the contraction does not
-        collapse to a scalar (a κ leg index survives onto a C
-        propagator, as in demo2's order-4 F³κ³ diagrams), the
-        returned array keeps those axes.  Callers must then contract
-        it against the C-propagator product one index assignment at a
-        time, exactly as the static branch does; see
-        :meth:`DiagramIntegrand._dynamic_values`.  Before 0.4.0 this
-        case raised ``NotImplementedError``; the static-vs-dynamic
-        agreement that replaced it is locked by ``DC1`` in
-        ``tests/test_dynamic_coupling.py``.
+        Each occurrence sees its own leg order. Its times have shape
+        (legs, samples), and its fixed positions have shape (legs,) or
+        (legs, spatial_dimension). Vectorised callables receive an additional
+        sample axis on positions. Other callables receive one sample at a time.
         """
-        # Pre-build (m, n_samples) leg arrays once per symbol, so the
-        # per-sample loop only does scalar slicing.
-        per_symbol_legs: dict = {}
+        # Resolve all leg inputs before executing any user callback.
+        leg_inputs = {}
         for name in self.dynamic_values:
             legs = self.spatial_args_by_name[name]
-            t_2d = np.stack(
-                [np.asarray(label_t[s], dtype=float) for s in legs],
-                axis=0,
-            )  # shape (m, n_samples)
-            leg_x_arrs = []
-            for s in legs:
-                x_val = np.asarray(label_x[s], dtype=float)
-                # Positions per leg are *fixed* across samples (they
-                # are the integration's external coordinates), so we
-                # broadcast a leading sample axis of length n_samples.
-                #
-                # Two regimes:
-                # * scalar position (x_val.ndim == 0): broadcast to
-                #   (n_samples,), the historical case; produces a
-                #   final n_arr of shape (m, n_samples) and a per-
-                #   sample slice of shape (m,) for the user callable.
-                # * d-dim vector position (x_val.ndim >= 1): broadcast
-                #   to (n_samples, *x_val.shape); produces a final
-                #   n_arr of shape (m, n_samples, *vec_shape) and a
-                #   per-sample slice of shape (m, *vec_shape) for the
-                #   user callable.  The user callable is responsible
-                #   for handling its own per-leg position shape.
-                if x_val.ndim == 0:
-                    leg_x_arrs.append(np.full((n_samples,), float(x_val)))
-                else:
-                    leg_x_arrs.append(
-                        np.broadcast_to(x_val[None, ...], (n_samples,) + x_val.shape)
-                    )
-            # Mixing scalar and vector legs (or different vector dims
-            # across legs) makes ``np.stack`` raise, a clear shape
-            # error that is more useful than a silent broadcast.
-            n_arr = np.stack(leg_x_arrs, axis=0)
-            # scalar legs -> (m, n_samples)
-            # d-dim legs  -> (m, n_samples, *vec_shape)
-            per_symbol_legs[name] = (n_arr, t_2d)
-
-        # Build each dynamic symbol's per-sample tensors once, as a stack
-        # of shape (n_samples, *kappa_shape): one call for a vectorised
-        # callable, one call per sample for any other.  The sample-0
-        # probe, the batched contraction and the per-sample fallback
-        # loop below all read these stacks, so no sample is evaluated
-        # twice.
-        per_sample_tensors: dict = {}
-        for name, fn in self.dynamic_values.items():
-            n_arr, t_2d = per_symbol_legs[name]
-            if getattr(fn, "vectorized", False):
-                # A copy, as in :meth:`evaluate_at`: every stack stays alive
-                # until the contraction.
-                stacked = np.array(fn(n_arr, t_2d))
-                if stacked.shape[0] != n_samples:
-                    raise ValueError(
-                        f"vectorized callable {name!r} returned shape "
-                        f"{stacked.shape}; expected leading axis of "
-                        f"length n_samples={n_samples}."
-                    )
-            else:
-                sample0 = np.asarray(fn(n_arr[:, 0], t_2d[:, 0]))
-                stacked = np.empty(
-                    (n_samples,) + sample0.shape,
-                    dtype=sample0.dtype,
-                )
-                stacked[0] = sample0
-                for s in range(1, n_samples):
-                    stacked[s] = np.asarray(fn(n_arr[:, s], t_2d[:, s]))
-            per_sample_tensors[name] = stacked
+            leg_inputs[name] = (np.stack([np.asarray(label_x[s], dtype=float) for s in legs]),
+                                np.stack([np.asarray(label_t[s], dtype=float) for s in legs]))
+        per_sample_tensors = {
+            name: sample_coupling(name, fn, *leg_inputs[name])
+            for name, fn in self.dynamic_values.items()
+        }
 
         # Keep scalar-first errors unless native shape/index/arithmetic checks
         # prove sample zero succeeds. No tensor callbacks are repeated.
@@ -4811,21 +4414,7 @@ class DynamicCouplingPromise:
             prop_shape = coup0.shape
         out_shape = (n_samples,) + prop_shape
 
-        # ------------------------------------------------------------
-        # Vectorised fast path (default).
-        # ------------------------------------------------------------
-        # Contract the stacks with one call to
-        # ``DiagramTerm.evaluate_coupling_batched``, replacing the
-        # inner ``n_samples`` calls to ``_eval_symbolic`` with one
-        # vectorised pass.
-        #
-        # If the symbolic ``coupling_sum`` contains a node type the
-        # batched evaluator cannot handle (e.g. a ``Propagator`` or
-        # ``IntegralOver`` slipped into a coupling expression), the
-        # batched path raises ``NotImplementedError`` and we fall
-        # back to the original per-sample loop below.  This mirrors
-        # the safety net documented in
-        # :func:`sft_wick.perturbation._eval_symbolic_batched`.
+        # Unsupported symbolic nodes fall back to the scalar contraction below.
         batched_cv = {**self.static_values, **per_sample_tensors}
         try:
             couplings = self.diagram_term.evaluate_coupling_batched(
@@ -4872,11 +4461,12 @@ class DynamicCouplingPromise:
 
 
 @dataclass(frozen=True)
-class DiagramIntegrand(CoreDiagramIntegrand):
+class DiagramIntegrand(AutoGaussLegendre, CoreDiagramIntegrand):
     """A prepared diagram with table, callable-coupling and optional solver support."""
 
     diagram_term: DiagramTerm
     _contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES
+    _coupling_pairs_at = probed_coupling_pairs
 
     @staticmethod
     def _own_batch(cache, name, value):
@@ -4913,16 +4503,10 @@ class DiagramIntegrand(CoreDiagramIntegrand):
             _require_time_table_holds(cache, self._c_position_pairs(group_x))
 
     def _c_kink_at(
-        self, cache: Any, t_min: float, t_max: float, positions: Any, direction: Any
+        self, cache: Any, t_min: float, t_max: float, positions: Any, direction: Any,
+        geometry=None,
     ) -> bool:
-        """:func:`_c_has_diagonal_kink` for this diagram: an undeclared
-        closed-form C is probed on ``[t_min, t_max]``, where ``t_max`` is the
-        time ceiling of the domain (:func:`_resolve_external_times`), so a
-        pinned external past ``t_final`` is covered, at the positions the
-        integrators read this diagram's C propagators at, which are the
-        position of the table on a time-only table and the positions of the
-        direction groups on any other cache, and so is a κ² that declares
-        nothing.  No C propagator, no question."""
+        """Probe the accessible crossings of this diagram at its actual C positions."""
         spatial = self.spatial
         if not spatial.c_propagators:
             return False
@@ -4933,10 +4517,13 @@ class DiagramIntegrand(CoreDiagramIntegrand):
             return _c_has_diagonal_kink(cache)
         if _time_only_table(cache):
             at_table = getattr(cache, "_c_table_direction", direction)
-            pairs = [(at_table, at_table)]
+            pairs = [(at_table, at_table)] * len(spatial.c_propagators)
         else:
             group_x = self._resolve_group_x(spatial, positions, direction)
             pairs = self._c_position_pairs(group_x)
+        if geometry is not None and _c_kink_is_probed(cache):
+            slices = covariance_slices(spatial, pairs, t_min, t_max, *geometry)
+            return any(_closed_form_c_kinks(cache, interval, (x,), pin) for interval, x, pin in slices)
         return _c_has_diagonal_kink(cache, (t_min, t_max), tuple(pairs))
 
     def _c_lookup(
@@ -5375,6 +4962,7 @@ class DiagramIntegrand(CoreDiagramIntegrand):
         _extra_orderings: tuple = (),
         _extra_bounds: tuple = (),
         _shifted_panel: ShiftedBounds | None = None,
+        _coupling_pairs: tuple | None = None,
     ) -> tuple[float, float]:
         """Integrate over time variables using nested adaptive
         quadrature.
@@ -5426,11 +5014,7 @@ class DiagramIntegrand(CoreDiagramIntegrand):
             )
             return (val, 0.0)
 
-        # A spacetime-dependent (callable) coupling leaves the static
-        # ``coupling_array`` as a zeros placeholder, so every point the
-        # quadrature visits materialises its own coupling tensor, as the
-        # scalar QMC loop does.  Up to 0.5.0 this method refused callable
-        # couplings instead (before 2026-04 it silently returned 0).
+        # Callable couplings are materialised at each adaptive-quadrature node.
         dyn = self.dynamic_coupling is not None
         leg_x = (
             self._leg_positions(
@@ -5440,14 +5024,15 @@ class DiagramIntegrand(CoreDiagramIntegrand):
             else None
         )
 
-        # Split at kinks until none is left (see
-        # integrate_moment_gauss_legendre).  An extra ordering bounds its
-        # earlier variable by the later one, so the internals are re-sorted
-        # innermost-first under the orderings added so far.
+        # Re-sort innermost first after cutting the same kinks as tensor GL.
         time_orderings = list(spatial.time_orderings) + list(_extra_orderings)
         c_kink = _shifted_panel is None and self._c_kink_at(
-            cache, t_min, t_ceiling, positions, direction
+            cache, t_min, t_ceiling, positions, direction, (lambda_f, fixed_times, ext_integrated)
         )
+        if _coupling_pairs is None:
+            _coupling_pairs = self._coupling_pairs_at(
+                t_min, t_ceiling, lambda_f, fixed_times, ext_integrated, positions, direction, None
+            )
         split = None if _shifted_panel is not None else self._sum_kink_pieces(
             lambda orderings, cuts, **panel: self.integrate_moment_nquad(
                 lambda_f,
@@ -5459,6 +5044,7 @@ class DiagramIntegrand(CoreDiagramIntegrand):
                 external_times=external_times,
                 _extra_orderings=orderings,
                 _extra_bounds=cuts,
+                _coupling_pairs=_coupling_pairs,
                 **panel,
             ),
             c_kink,
@@ -5470,6 +5056,7 @@ class DiagramIntegrand(CoreDiagramIntegrand):
             ext_integrated,
             _extra_orderings,
             _extra_bounds,
+            _coupling_pairs,
         )
         if split is not None:
             return split
@@ -5524,6 +5111,9 @@ class DiagramIntegrand(CoreDiagramIntegrand):
         return (val, err)
 
 
+_GL_EXACT_METHODS = _integration_methods(PropagatorCache, DiagramIntegrand)
+
+
 def _native_dense_integrand(integrand):
     """Whether the ``"einsum"`` backend may contract this integrand.
 
@@ -5532,10 +5122,7 @@ def _native_dense_integrand(integrand):
     """
     from .perturbation import DiagramTerm
 
-    return (
-        type(integrand) is DiagramIntegrand
-        and type(integrand.diagram_term) is DiagramTerm
-    )
+    return type(integrand) is DiagramIntegrand and type(integrand.diagram_term) is DiagramTerm
 
 
 def _native_execution_integrand(integrand):
@@ -5892,7 +5479,7 @@ def integrate_moment(
     seed: int | None = None,
     positions: dict[str, float] | None = None,
     integrate_over: Any = None,
-    n_gauss: int = 8,
+    n_gauss: int | str = 8,
     external_times: dict[str, float] | None = None,
     gl_chunk_size: int | None = DEFAULT_GL_CHUNK_SIZE,
     qmc_coupling_chunk_size: int | None = None,
@@ -5901,53 +5488,19 @@ def integrate_moment(
     contraction_backend: str = "ordered",
     contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
     *,
+    gl_tol: float | None = None,
     _estimate_error: bool = True,
     _observe_weights: Callable | None = None,
     _observe_gl_terms: Callable | None = None,
 ) -> tuple[float, float]:
     """Integrate a diagram's contribution over all time variables.
 
-    Convenience wrapper around
-    :meth:`DiagramIntegrand.integrate_moment_qmc`,
-    :meth:`DiagramIntegrand.integrate_moment_qmc_vectorized`,
-    :meth:`DiagramIntegrand.integrate_moment_gauss_legendre`, and
-    :meth:`DiagramIntegrand.integrate_moment_nquad`.
-
-    **Dispatch logic.**  With ``method='qmc'`` (default) the function
-    auto-selects the fastest QMC path compatible with the supplied
-    cache:
-
-    - If the cache supports batched C evaluation (either
-      ``PropagatorCache.precompute_C_table`` has been called, or a
-      custom cache implements ``C_diagonal_batch`` natively) →
-      :meth:`integrate_moment_qmc_vectorized` (~200× faster than
-      the scalar loop on typical workloads), for a scalar or a
-      matrix-valued R.  Until the batched integrators learned matrix R,
-      a matrix R always took the scalar loop here.
-    - Otherwise → :meth:`integrate_moment_qmc` (scalar Python loop).
-
-    Users who explicitly want the scalar loop (e.g. for debugging
-    or with a non-batch-capable custom cache) can pass
-    ``method='qmc_scalar'``.
-
-    For best performance, call
-    :meth:`PropagatorCache.precompute_C_table` before integrating so
-    the vectorised path is selected automatically.
-
-    .. note::
-
-       "Batch-capable" is a deliberate handshake on ``_c_splines``, so
-       a cache carrying only a **spatial** table (rotation /
-       translation / general, built by
-       ``precompute_C_table_rotation`` and friends) reports False and
-       ``method='qmc'`` routes it to the scalar loop, even though
-       :meth:`integrate_moment_qmc_vectorized` accepts such a cache
-       perfectly well via ``C_at_batch``.  The two paths agree, so this
-       costs speed only, but it costs a lot of it (~125× on the
-       two-point order-2 rotation workload in
-       ``tests/test_diag_fast_component_labels.py``).  Pass
-       ``method='qmc_vectorized'`` explicitly for spatial caches; the
-       L1 :meth:`Expansion.evaluate` API already defaults to it.
+    The default ``method='qmc'`` selects vectorized QMC for scalar or
+    matrix responses when the cache has a precomputed diagonal C table
+    or a custom diagonal batch method. Otherwise it selects scalar QMC.
+    Use ``qmc_scalar`` to request the scalar loop explicitly. For a cache
+    carrying only a spatial C table, select ``qmc_vectorized`` to use
+    ``C_at_batch``. :meth:`Expansion.evaluate` already uses this default.
 
     Args:
         integrand: A :class:`DiagramIntegrand` built from a
@@ -5978,12 +5531,10 @@ def integrate_moment(
         n_samples: Number of Sobol samples (QMC only, should be
             a power of 2).
         seed: Random seed for reproducibility (QMC only).
-        n_gauss: Gauss-Legendre nodes per dimension
-            (``'gauss_legendre'`` only).
-        gl_chunk_size: Positive maximum GL nodes per batch (default 4096;
-            a grid no larger than one batch is the eager grid); ``None``
-            keeps eager GL at any size. Validated but unused by other
-            integration methods.
+        n_gauss: GL nodes per dimension, or ``"auto"`` for per-diagram refinement.
+        gl_tol: Positive relative tolerance for automatic GL (default ``1e-4``).
+        gl_chunk_size: Maximum GL nodes per batch (default 4096). ``None`` keeps a
+            fixed-order rule eager. Auto caps each batch at 4096 points.
         qmc_coupling_chunk_size: Positive maximum dynamic coupling rows per
             vectorized QMC call; requires sample-separable raw callbacks with
             stable dtype and trailing shape. ``None`` preserves the full batch.
@@ -6011,6 +5562,7 @@ def integrate_moment(
     bound, would raise differently, or is estimated to be slower.
     ``contraction_max_bytes`` bounds planned array workspace, not total memory.
     """
+    n_gauss = resolve_gl_order(n_gauss, method, gl_tol)
     _execution_options(
         propagator_cache_bytes,
         propagator_cache_contract,
@@ -6075,7 +5627,7 @@ def _integrate_moment_dispatch(
     seed: int | None = None,
     positions: dict[str, float] | None = None,
     integrate_over: Any = None,
-    n_gauss: int = 8,
+    n_gauss: int | str = 8,
     external_times: dict[str, float] | None = None,
     gl_chunk_size: int | None = DEFAULT_GL_CHUNK_SIZE,
     qmc_coupling_chunk_size: int | None = None,
@@ -6083,154 +5635,25 @@ def _integrate_moment_dispatch(
     _observe_weights: Callable | None = None,
     _observe_gl_terms: Callable | None = None,
 ) -> tuple[float, float]:
-    """Integrate a diagram's contribution over all time variables.
-
-    Convenience wrapper around
-    :meth:`DiagramIntegrand.integrate_moment_qmc`,
-    :meth:`DiagramIntegrand.integrate_moment_qmc_vectorized`,
-    :meth:`DiagramIntegrand.integrate_moment_gauss_legendre`, and
-    :meth:`DiagramIntegrand.integrate_moment_nquad`.
-
-    **Dispatch logic.**  With ``method='qmc'`` (default) the function
-    auto-selects the fastest QMC path compatible with the supplied
-    cache:
-
-    - If the cache supports batched C evaluation (either
-      ``PropagatorCache.precompute_C_table`` has been called, or a
-      custom cache implements ``C_diagonal_batch`` natively) →
-      :meth:`integrate_moment_qmc_vectorized` (~200× faster than
-      the scalar loop on typical workloads), for a scalar or a
-      matrix-valued R.  Until the batched integrators learned matrix R,
-      a matrix R always took the scalar loop here.
-    - Otherwise → :meth:`integrate_moment_qmc` (scalar Python loop).
-
-    Users who explicitly want the scalar loop (e.g. for debugging
-    or with a non-batch-capable custom cache) can pass
-    ``method='qmc_scalar'``.
-
-    For best performance, call
-    :meth:`PropagatorCache.precompute_C_table` before integrating so
-    the vectorised path is selected automatically.
-
-    .. note::
-
-       "Batch-capable" is a deliberate handshake on ``_c_splines``, so
-       a cache carrying only a **spatial** table (rotation /
-       translation / general, built by
-       ``precompute_C_table_rotation`` and friends) reports False and
-       ``method='qmc'`` routes it to the scalar loop, even though
-       :meth:`integrate_moment_qmc_vectorized` accepts such a cache
-       perfectly well via ``C_at_batch``.  The two paths agree, so this
-       costs speed only, but it costs a lot of it (~125× on the
-       two-point order-2 rotation workload in
-       ``tests/test_diag_fast_component_labels.py``).  Pass
-       ``method='qmc_vectorized'`` explicitly for spatial caches; the
-       L1 :meth:`Expansion.evaluate` API already defaults to it.
-
-    Args:
-        integrand: A :class:`DiagramIntegrand` built from a
-            :class:`~sft_wick.perturbation.DiagramTerm`.
-        lambda_f: Upper integration limit for external times.
-        cache: A :class:`PropagatorCache` (or compatible custom
-            cache).  The batched integrators copy the arrays a custom
-            cache's batch methods return, so those may reuse one buffer.
-            Where ``qmc_vectorized``, ``gauss_legendre`` and
-            :func:`integrate_two_point_qmc` read a time batch again for a
-            later factor, they pass it read-only, so a batch method that
-            writes into it raises ``ValueError``.  ``C_at_batch``, and a
-            custom cache's ``C_value`` and ``C_diagonal``, receive copies of
-            array positions.
-        t_min: Lower time bound; the default is the model's ``t_min``.
-        direction: Direction value for all spatial points.
-        positions: ``{point_name: position}``, as in
-            :meth:`DiagramIntegrand.integrate_moment_qmc_vectorized`.  A
-            cache with a time-only table refuses positions that its κ² tells
-            apart on a C propagator.
-        method: ``'qmc'`` (default, auto-selects vectorised vs
-            scalar), ``'qmc_scalar'`` (force scalar loop),
-            ``'qmc_vectorized'`` (force vectorised; raises if cache
-            doesn't support batch), ``'gauss_legendre'``
-            (tensor-product Gauss-Legendre), ``'nquad'`` (nested adaptive
-            quadrature), or ``'exact'`` (analytic integration of static
-            couplings with native OU/white covariance and diagonal response).
-        n_samples: Number of Sobol samples (QMC only, should be
-            a power of 2).
-        seed: Random seed for reproducibility (QMC only).
-        n_gauss: Gauss-Legendre nodes per dimension
-            (``'gauss_legendre'`` only).
-        gl_chunk_size: Positive maximum GL nodes per batch (default 4096;
-            a grid no larger than one batch is the eager grid); ``None``
-            keeps eager GL at any size. Validated but unused by other
-            integration methods.
-        qmc_coupling_chunk_size: Positive maximum dynamic coupling rows per
-            vectorized QMC call; requires sample-separable raw callbacks with
-            stable dtype and trailing shape. ``None`` preserves the full batch.
-            Validated but unused on scalar QMC, GL and nquad paths.
-
-    Returns:
-        ``(estimate, error)`` tuple.
-    """
+    """Dispatch an admitted diagram and cache to the requested integration rule."""
     gl_chunk_size = _validate_gl_chunk_size(gl_chunk_size)
     qmc_coupling_chunk_size = _validate_qmc_coupling_chunk_size(qmc_coupling_chunk_size)
-    qmc_options = {} if _estimate_error else {"_estimate_error": False}
-    if _observe_weights is not None:
-        qmc_options["_observe_weights"] = _observe_weights
-    vector_qmc_options = qmc_options | (
-        {}
-        if qmc_coupling_chunk_size is None
-        else {"qmc_coupling_chunk_size": qmc_coupling_chunk_size}
-    )
     if method == "qmc":
-        if _cache_supports_batch_c(cache):
-            return integrand.integrate_moment_qmc_vectorized(
-                lambda_f,
-                cache,
-                t_min=t_min,
-                direction=direction,
-                n_samples=n_samples,
-                seed=seed,
-                positions=positions,
-                integrate_over=integrate_over,
-                external_times=external_times,
-                **vector_qmc_options,
-            )
-        return integrand.integrate_moment_qmc(
-            lambda_f,
-            cache,
-            t_min=t_min,
-            direction=direction,
-            n_samples=n_samples,
-            seed=seed,
-            positions=positions,
-            integrate_over=integrate_over,
-            external_times=external_times,
-            **qmc_options,
-        )
-    elif method == "qmc_vectorized":
-        return integrand.integrate_moment_qmc_vectorized(
-            lambda_f,
-            cache,
-            t_min=t_min,
-            direction=direction,
-            n_samples=n_samples,
-            seed=seed,
-            positions=positions,
-            integrate_over=integrate_over,
-            external_times=external_times,
-            **vector_qmc_options,
-        )
-    elif method == "qmc_scalar":
-        return integrand.integrate_moment_qmc(
-            lambda_f,
-            cache,
-            t_min=t_min,
-            direction=direction,
-            n_samples=n_samples,
-            seed=seed,
-            positions=positions,
-            integrate_over=integrate_over,
-            external_times=external_times,
-            **qmc_options,
+        method = "qmc_vectorized" if _cache_supports_batch_c(cache) else "qmc_scalar"
+    if method in ("qmc_scalar", "qmc_vectorized"):
+        options = {} if _estimate_error else {"_estimate_error": False}
+        if _observe_weights is not None:
+            options["_observe_weights"] = _observe_weights
+        if method == "qmc_vectorized":
+            integrate = integrand.integrate_moment_qmc_vectorized
+            if qmc_coupling_chunk_size is not None:
+                options["qmc_coupling_chunk_size"] = qmc_coupling_chunk_size
+        else:
+            integrate = integrand.integrate_moment_qmc
+        return integrate(
+            lambda_f, cache, t_min=t_min, direction=direction, n_samples=n_samples,
+            seed=seed, positions=positions, integrate_over=integrate_over,
+            external_times=external_times, **options,
         )
     elif method == "exact":
         from ._exact import integrate_exact
@@ -6300,10 +5723,7 @@ def _eval_single_diagram(
     _diagnose_tail=False,
     _gl_error=False,
 ):
-    """Evaluate one diagram term end-to-end (build integrand + integrate).
-
-    Top-level function so it is picklable for multiprocessing.
-    """
+    """Build and integrate one diagram in a serial or joblib worker."""
     ig = (
         _prepared_integrand
         if _prepared_integrand is not None
@@ -6338,7 +5758,7 @@ def _eval_single_diagram(
         coarse = integrate_moment(
             ig, lambda_f, cache, n_samples=n_samples, seed=seed, **integration,
         )
-        if not _gl_error:
+        if not _gl_error or isinstance(n_gauss, _AutoGL):
             return coarse
         integration["n_gauss"] = int(n_gauss) + 4
         if _gl_error == "enhanced":
@@ -6394,7 +5814,7 @@ def integrate_diagrams(
     n_jobs: int = 1,
     positions: dict[str, Any] | None = None,
     integrate_over: Any = None,
-    n_gauss: int = 8,
+    n_gauss: int | str = 8,
     external_times: dict[str, float] | None = None,
     progress_tick: Callable | None = None,
     _prepared_integrands: tuple | None = None,
@@ -6405,84 +5825,41 @@ def integrate_diagrams(
     contraction_backend: str = "ordered",
     contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
     *,
+    gl_tol: float | None = None,
     _replica_seeds: tuple[int, ...] | None = None,
     _diagnose_tail: bool = False,
     _gl_error: bool | str = False,
 ) -> tuple[float, list[tuple[float, float] | _ReplicaIntegration]]:
-    """Integrate a batch of diagram terms, optionally in parallel.
+    """Build and integrate diagram terms, returning their sum and ordered details.
 
-    Builds integrands and evaluates all diagrams, returning the total
-    and per-diagram results.  When ``n_jobs != 1``, diagrams are
-    evaluated in parallel using :mod:`joblib`.
+    Each term is built with ``coupling_values`` and optional pinned component
+    indices (``fixed_indices``). Results have the form ``(total, details)``,
+    with one estimate and error per input term. Automatic Gauss–Legendre
+    selects its nodes separately for each diagram at the requested ``gl_tol``.
 
-    .. note::
-        ``n_jobs`` defaults to ``1`` (sequential), matching the L1
-        ``Expansion.evaluate`` / ``Expansion.sweep`` defaults. Pass
-        ``-1`` to use all CPU cores. Sequential and parallel paths
-        are bit-identical when the QMC seed is fixed.
+    Integration limits, fixed and swept external times, spatial positions,
+    method, sampling and batch settings follow :func:`integrate_moment`.
+    Each job constructs its own dynamic coupling and propagation batches.
 
-    Args:
-        diagram_terms: List of :class:`~sft_wick.perturbation.DiagramTerm`.
-        coupling_values: Coupling tensor arrays (e.g. ``{'F': F_code}``).
-        lambda_f: Upper integration limit.
-        cache: A :class:`PropagatorCache`.
-        t_min: Lower time bound; the default is the model's ``t_min``.
-        direction: Direction value for all spatial points.
-        method: Integrator selector accepted by :func:`integrate_moment`.
-        gl_chunk_size: Positive GL batch bound (default 4096) or ``None``,
-            forwarded to :func:`integrate_moment` in serial and joblib workers.
-        qmc_coupling_chunk_size: Optional positive dynamic coupling batch bound
-            for vectorized QMC; see :func:`integrate_moment` for the callback
-            contract. Each worker constructs its own arrays.
-        n_samples: Number of Sobol samples (QMC only).
-        seed: Random seed (QMC only).
-        fixed_indices: Optional pinned index values for
-            :meth:`~sft_wick.perturbation.DiagramTerm.build_integrand`.
-        n_jobs: Number of parallel jobs.  ``1`` = sequential
-            (default, safe under nested-callers), ``-1`` = all CPU
-            cores.  A built-in guard falls
-            back to sequential for ``len(diagram_terms) <= 2`` to
-            avoid joblib's ~1 s startup overhead on trivial batches.
-            Requires :mod:`joblib` when ``n_jobs != 1``.
-        progress_tick: Optional ``tick(n=1)`` callable invoked after each
-            diagram finishes (per batch on the parallel path).  Used by
-            :meth:`~sft_wick.workflow.Expansion.sweep` to drive one bar
-            across grid points × diagrams; never affects results.
+    ``n_jobs=1`` runs sequentially. Other values use joblib, with ``-1`` for
+    all cores. Batches of up to two terms run sequentially to avoid worker
+    startup. With a fixed QMC seed, both paths give identical results.
+    A supplied ``progress_tick(n=1)`` receives the number of diagrams
+    completed, in batches when work is parallel.
 
-    Returns:
-        ``(total, details)`` where *total* is the scalar sum and
-        *details* is a list of ``(estimate, error)`` per diagram.
+    A positive ``propagator_cache_bytes`` requires the ``"fixed_model"``
+    contract for the whole query. The bound covers retained key and value
+    arrays. The contraction backend and ``contraction_max_bytes`` govern
+    planned array workspace. Factorized preparation may need to restore
+    a dense coefficient for scalar access or an unsupported integrator.
+    The einsum backend can fall back to the ordered fold to preserve its
+    error bound. See the resources guide for both execution contracts.
 
-    Raises:
-        ValueError: if a term's R-propagator component indices contradict
-            ``cache``'s R type: two different indices against a scalar-R
-            cache (``compute_moment``'s default flags), an index-free R
-            (``iso_R=True``) against a matrix-R cache, or two different
-            indices on an R absorbed into an ``already_R_contracted``
-            vertex.  The message names the flags that match the cache.
-            Also when ``positions`` places two points of one R-connected
-            direction group at different coordinates (see
-            ``_require_one_position_per_group``).
-
-
-    Execution choices: ``propagator_cache_bytes`` (None/0 disables) requires
-    ``propagator_cache_contract="fixed_model"`` when positive. The caller
-    promises deterministic fixed propagators for this complete query. Retained
-    raw key/output bytes are bounded; process RSS and native tables are not.
-    ``contraction_backend="factorized"`` additionally requests original native
-    static factor preparation when building diagrams. Public coefficient-array
-    access and scalar/unsupported integration can materialize it; known native
-    restoration above ``contraction_max_bytes`` raises before allocation.
-    Already prepared dense integrands retain their coefficient. See the
-    resources guide for exact array semantics and preparation boundaries.
-
-    ``contraction_backend="einsum"`` contracts the prepared static coefficient
-    with the propagator batches in pairwise steps. Its result lies within the
-    error bound stated in the resources guide, which the ordered fold also
-    satisfies, and it falls back to the ordered fold when it cannot keep that
-    bound, would raise differently, or is estimated to be slower.
-    ``contraction_max_bytes`` bounds planned array workspace, not total memory.
+    Raises ``ValueError`` for inconsistent R component indices, including
+    contracted vertices, or different positions assigned to one direction
+    group connected by R.
     """
+    n_gauss = resolve_gl_order(n_gauss, method, gl_tol)
     _execution_options(
         propagator_cache_bytes,
         propagator_cache_contract,
@@ -6535,7 +5912,7 @@ def _integrate_diagrams_dispatch(
     n_jobs: int = 1,
     positions: dict[str, Any] | None = None,
     integrate_over: Any = None,
-    n_gauss: int = 8,
+    n_gauss: int | str = 8,
     external_times: dict[str, float] | None = None,
     progress_tick: Callable | None = None,
     _prepared_integrands: tuple | None = None,
@@ -6547,61 +5924,7 @@ def _integrate_diagrams_dispatch(
     _diagnose_tail=False,
     _gl_error=False,
 ) -> tuple[float, list[tuple[float, float] | _ReplicaIntegration]]:
-    """Integrate a batch of diagram terms, optionally in parallel.
-
-    Builds integrands and evaluates all diagrams, returning the total
-    and per-diagram results.  When ``n_jobs != 1``, diagrams are
-    evaluated in parallel using :mod:`joblib`.
-
-    .. note::
-        ``n_jobs`` defaults to ``1`` (sequential), matching the L1
-        ``Expansion.evaluate`` / ``Expansion.sweep`` defaults. Pass
-        ``-1`` to use all CPU cores. Sequential and parallel paths
-        are bit-identical when the QMC seed is fixed.
-
-    Args:
-        diagram_terms: List of :class:`~sft_wick.perturbation.DiagramTerm`.
-        coupling_values: Coupling tensor arrays (e.g. ``{'F': F_code}``).
-        lambda_f: Upper integration limit.
-        cache: A :class:`PropagatorCache`.
-        t_min: Lower time bound; the default is the model's ``t_min``.
-        direction: Direction value for all spatial points.
-        method: Integrator selector accepted by :func:`integrate_moment`.
-        gl_chunk_size: Positive GL batch bound (default 4096) or ``None``,
-            forwarded to :func:`integrate_moment` in serial and joblib workers.
-        qmc_coupling_chunk_size: Optional positive dynamic coupling batch bound
-            for vectorized QMC; see :func:`integrate_moment` for the callback
-            contract. Each worker constructs its own arrays.
-        n_samples: Number of Sobol samples (QMC only).
-        seed: Random seed (QMC only).
-        fixed_indices: Optional pinned index values for
-            :meth:`~sft_wick.perturbation.DiagramTerm.build_integrand`.
-        n_jobs: Number of parallel jobs.  ``1`` = sequential
-            (default, safe under nested-callers), ``-1`` = all CPU
-            cores.  A built-in guard falls
-            back to sequential for ``len(diagram_terms) <= 2`` to
-            avoid joblib's ~1 s startup overhead on trivial batches.
-            Requires :mod:`joblib` when ``n_jobs != 1``.
-        progress_tick: Optional ``tick(n=1)`` callable invoked after each
-            diagram finishes (per batch on the parallel path).  Used by
-            :meth:`~sft_wick.workflow.Expansion.sweep` to drive one bar
-            across grid points × diagrams; never affects results.
-
-    Returns:
-        ``(total, details)`` where *total* is the scalar sum and
-        *details* is a list of ``(estimate, error)`` per diagram.
-
-    Raises:
-        ValueError: if a term's R-propagator component indices contradict
-            ``cache``'s R type: two different indices against a scalar-R
-            cache (``compute_moment``'s default flags), an index-free R
-            (``iso_R=True``) against a matrix-R cache, or two different
-            indices on an R absorbed into an ``already_R_contracted``
-            vertex.  The message names the flags that match the cache.
-            Also when ``positions`` places two points of one R-connected
-            direction group at different coordinates (see
-            ``_require_one_position_per_group``).
-    """
+    """Dispatch an admitted batch in diagram order; share preparation when requested."""
     gl_chunk_size = _validate_gl_chunk_size(gl_chunk_size)
     qmc_coupling_chunk_size = _validate_qmc_coupling_chunk_size(qmc_coupling_chunk_size)
     _execution_options(
@@ -6693,13 +6016,9 @@ def _integrate_diagrams_dispatch(
                     dt, coupling_values, fixed_indices,
                     contraction_backend, contraction_max_bytes,
                 )
-                probed._c_kink_at(
-                    cache,
-                    _integration_t_min(cache, t_min),
-                    probed._split_externals(integrate_over, lambda_f, external_times)[2],
-                    positions,
-                    direction,
-                )
+                swept, fixed, ceiling = probed._split_externals(integrate_over, lambda_f, external_times)
+                probed._c_kink_at(cache, _integration_t_min(cache, t_min), ceiling, positions,
+                                  direction, (lambda_f, fixed, swept))
 
         results = Parallel(n_jobs=n_jobs, backend="loky")(
             delayed(_eval_single_diagram)(dt, _prepared_integrand=ig, **worker_settings)

@@ -204,6 +204,7 @@ class ShiftedBounds:
 
     def __init__(self, names, matrix, clock_checks=()):
         self.names = names
+        self.clock_ranges = [(-matrix[i][0], matrix[0][i]) for i in range(1, len(matrix))]
         self.clock_checks = clock_checks
         self.empty = not _positive_volume(matrix)
         self.faces = (

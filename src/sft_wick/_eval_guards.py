@@ -93,10 +93,23 @@ def _full_grid_limits(cache: Any) -> tuple[float | None, float | None]:
     return r_max, x_max
 
 
+def _direction_norm(x: Any) -> tuple[np.ndarray, float]:
+    v = np.atleast_1d(np.asarray(x, dtype=float))
+    with np.errstate(over="ignore", under="ignore"):
+        norm = float(np.linalg.norm(v))
+    # Rescale before taking dot products if squared lengths approach the
+    # float range boundaries. The positive factor cancels from a direction.
+    if norm < 2.0**-500 or norm > 2.0**500:
+        scale = np.max(np.abs(v), initial=0.)
+        if 0 < scale < np.inf:
+            v = v / scale
+            norm = float(np.linalg.norm(v))
+    return v, norm
+
+
 def _unit_vector(x: Any) -> np.ndarray:
     """``x / |x|`` as a 1-D array; the zero vector stays zero."""
-    v = np.atleast_1d(np.asarray(x, dtype=float))
-    norm = float(np.linalg.norm(v))
+    v, norm = _direction_norm(x)
     return v if norm == 0.0 else v / norm
 
 
@@ -107,10 +120,8 @@ def _rotation_cos(x1, x2) -> float:
     Returns ``1.0`` when either vector is exactly zero (degenerate;
     avoids a divide-by-zero NaN).
     """
-    v1 = np.atleast_1d(np.asarray(x1, dtype=float))
-    v2 = np.atleast_1d(np.asarray(x2, dtype=float))
-    n1 = float(np.linalg.norm(v1))
-    n2 = float(np.linalg.norm(v2))
+    v1, n1 = _direction_norm(x1)
+    v2, n2 = _direction_norm(x2)
     if n1 == 0.0 or n2 == 0.0:
         return 1.0
     return float(np.dot(v1, v2) / (n1 * n2))

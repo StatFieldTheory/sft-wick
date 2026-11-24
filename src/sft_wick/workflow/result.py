@@ -167,7 +167,7 @@ class Result:
     qmc_replicas: int | None = None
     qmc_diagnostics: dict = field(default_factory=dict, repr=False)
     _replica_rows: tuple[tuple[dict, tuple[float, ...]], ...] = field(default=(), repr=False)
-    gl_error: bool | Literal["enhanced"] = False
+    gl_error: bool | Literal["enhanced", "auto"] = False
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
@@ -221,6 +221,9 @@ class Result:
         return self._refinement_rows if self.gl_error else self._replica_rows
 
     def _group_error(self, rows):
+        if self.gl_error == "auto":
+            rows = tuple(rows)
+            return fsum(row["error"] for row, _ in rows), "gl_auto" if rows else "exact_zero"
         if self.gl_error == "enhanced":
             rows = tuple(rows)
             return _enhanced_gl_error(rows).error, "gl_estimate" if rows else "exact_zero"
@@ -295,7 +298,7 @@ class SweepResult:
     qmc_replicas: int | None = None
     seed: int | None = None
     _replica_rows: tuple[tuple[dict, tuple[float, ...]], ...] = field(default=(), repr=False)
-    gl_error: bool | Literal["enhanced"] = False
+    gl_error: bool | Literal["enhanced", "auto"] = False
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
@@ -346,11 +349,18 @@ class SweepResult:
         frame = self.to_dataframe()
         groups = frame.groupby(group_cols, as_index=False)
         totals = groups["value"].sum()
+        self._add_group_errors(frame, group_cols, groups, totals)
+        return totals
+
+    def _add_group_errors(self, frame, group_cols, groups, totals):
         if self.qmc_replicas is not None:
             self._add_replica_errors(groups, totals)
+        elif self.gl_error == "auto":
+            totals["error"] = groups["error"].sum()["error"]
+            active = frame["error_kind"].eq("gl_auto").groupby([frame[c] for c in group_cols]).any()
+            totals["error_kind"] = np.where(active, "gl_auto", "exact_zero")
         elif self.gl_error:
             self._add_refinement_errors(frame, group_cols, totals)
-        return totals
 
     def _add_replica_errors(self, groups, totals):
         # Keep the matching observations if callers reorder or filter
@@ -443,13 +453,12 @@ class SweepResult:
             # repeated grouping key.
             group_cols = list(dict.fromkeys(group_cols))
             groups = df.groupby(group_cols, as_index=False)
-            if y == "error" and self.qmc_replicas is not None:
-                df = groups.first()[group_cols].copy()
-                self._add_replica_errors(groups, df)
-            elif (y == "error" and self.gl_error
-                  or y == "gl_delta" and self.gl_error == "enhanced"):
+            if (
+                y == "error" and (self.gl_error or self.qmc_replicas is not None)
+                or y == "gl_delta" and self.gl_error == "enhanced"
+            ):
                 totals = groups.first()[group_cols].copy()
-                self._add_refinement_errors(df, group_cols, totals)
+                self._add_group_errors(df, group_cols, groups, totals)
                 df = totals
             else:
                 df = groups[y].sum()

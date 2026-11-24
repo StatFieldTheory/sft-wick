@@ -751,7 +751,7 @@ class ExponentialSpatial:
         _require_width(self, "sigma_x")
 
     def __call__(self, dr: float) -> float:
-        return float(np.exp(-abs(dr) / self.sigma_x))
+        return float(np.exp(-abs(float(dr)) / float(self.sigma_x)))
 
 
 @dataclass(frozen=True)
@@ -764,7 +764,13 @@ class GaussianSpatial:
         _require_width(self, "sigma_x")
 
     def __call__(self, dr: float) -> float:
-        return float(np.exp(-(dr * dr) / (2.0 * self.sigma_x ** 2)))
+        # Outside this range a squared length can be subnormal or 2σ² can overflow.
+        # Preserve the ordinary-scale rounding wherever both squares are safe.
+        dr, width = float(dr), float(self.sigma_x)
+        if min(abs(dr), width) < 2.0**-511 or max(abs(dr), width) > 2.0**511:
+            ratio = dr / width
+            return float(np.exp(-0.5 * ratio * ratio))
+        return float(np.exp(-(dr * dr) / (2.0 * width**2)))
 
 
 @dataclass(frozen=True)

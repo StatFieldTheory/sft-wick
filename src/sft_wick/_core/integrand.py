@@ -85,7 +85,7 @@ class DiagramIntegrand(GaussLegendreIntegral, ComponentContraction):
             return cache.C_at_batch(t_l, t_r, x1=position(left, len(t_l)), x2=position(right, len(t_r)))
         return covariance
 
-    def _c_kink_at(self, cache, t_min, t_max, positions, direction):
+    def _c_kink_at(self, cache, t_min, t_max, positions, direction, geometry=None):
         return bool(self.spatial.c_propagators) and cache.c_value_fn.has_diagonal_kink
 
     def _batch_reduction_memos(self, *args):

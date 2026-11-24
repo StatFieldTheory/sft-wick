@@ -362,7 +362,7 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 6840
+EVALUATE_MAX_LINES = 6159
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).

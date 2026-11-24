@@ -508,6 +508,7 @@ def _sweep() -> _Block:
         "propagator_cache_contract": _null(_enum(("fixed_model",))),
         "contraction_backend": _enum(CONTRACTION_BACKENDS),
         "gl_chunk_size": _null(_STRICT_INTEGER),
+        "n_gauss": {"anyOf": [_INTEGER, {"const": "auto"}]},
         "gl_error": {"anyOf": [_BOOLEAN, {"const": "enhanced"}]},
         "qmc_coupling_chunk_size": _null(_STRICT_INTEGER),
         "qmc_replicas": _null({"type": "integer", "minimum": 2}),

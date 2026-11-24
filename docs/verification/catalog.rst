@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9763 tests** in 183 files (parametrised
+The suite has **9840 tests** in 185 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -259,7 +259,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1652 tests in 20 files.*
+*1689 tests in 20 files.*
 
 .. list-table::
    :header-rows: 1
@@ -280,11 +280,11 @@ Propagator numerics
      - 35
      - 0
    * - ``test_c_table_certificate.py``
-     - C-table time, space and node probes, atomic publication, and compatibility of lazy cache keys and helper bindings
+     - C-table time, space and node probes, atomic publication, lazy cache keys, helper bindings, spatial-unit changes and diagonal table storage
      - analytic covariances; independent refined quadrature; failure injection; warm lookups, runtime type hints and interpolator binding after sampling
      - exact analytic
      - declared threshold and rollback invariants
-     - 22
+     - 59
      - 0
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -416,7 +416,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3041 tests in 73 files.*
+*3081 tests in 75 files.*
 
 .. list-table::
    :header-rows: 1
@@ -436,6 +436,13 @@ Integrators
      - 1e-12
      - 25
      - 8
+   * - ``test_adaptive_gl.py``
+     - per-diagram node selection, time rescaling, resolution of interior and boundary structure, and work limits across kink partitions
+     - analytic integrals of exponential, Gaussian and oscillatory covariances
+     - exact analytic
+     - actual error within the estimate and the requested relative tolerance
+     - 14
+     - 0
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC
      - explicit component contractions and independently integrated white-noise mean
@@ -651,7 +658,7 @@ Integrators
      - hand-derived quadrature; QMC
      - independent code
      - 1e-5
-     - 9
+     - 10
      - 5
    * - ``test_gl_chunked_integration.py``
      - chunked static/dynamic GL, causal and kink domains, aliases, dense matrix propagators, fixed vectors, phase scale, API and workers, non-finite and raising blocks
@@ -675,18 +682,18 @@ Integrators
      - 42
      - 9
    * - ``test_gl_refinement_errors.py``
-     - Gauss-Legendre refinement differences on the same domain, signed sums, enhanced arithmetic budgets, YAML propagation and NPZ output
+     - Gauss-Legendre refinement differences on the same domain, signed sums, enhanced arithmetic budgets, YAML propagation, NPZ output and grouped error plots
      - explicit coarse, middle and refined integrations; algebraic cancellation
      - exact analytic
      - exact decisions and native sums
-     - 9
+     - 10
      - 2
    * - ``test_gl_white_noise_kinks.py``
      - Gauss-Legendre splits the domain at kinks: unordered ends of a white-noise C, unordered parents of a multi-psi vertex; the orientations are the consistent total orders; a closed-form C is split on its own declaration or a numerical probe, never on the model it replaces
      - linear extensions of the causal order; the exact Itô moment hierarchy
      - exact analytic
      - exact / 1e-11
-     - 55
+     - 56
      - 4
    * - ``test_group_position_conflict.py``
      - two points of ONE R-connected direction group at two positions are refused at every entry point (an external ψ leg, a local two-ψ vertex); the label-independence of the refusal, the separated φφ control on every integrator
@@ -842,6 +849,13 @@ Integrators
      - 1e-13 (closed form); 2e-4 through the 16 x 16 table; 1e-12; bit equality
      - 44
      - 3
+   * - ``test_undeclared_kinks.py``
+     - detection of time-coincidence planes with pinned, swept and delayed legs, reachable orderings and chunked tensor probes
+     - piecewise polynomial and exponential integrals and a localized covariance
+     - exact analytic
+     - relative error up to 3e-14 on elementary integrals, 1e-5 absolute on the localized covariance and equality with the declared split
+     - 23
+     - 0
    * - ``test_validation_demo_package.py``
      - the package values committed for demos 4, 5 and 7, rebuilt from a ModelSpec through validation/lower.py: the 1,497 values whose route the lowering shares are counted, and up to five deterministic evaluations per demo part and integrator are rerun, covering every tag of demo 4's case table and a two-time case with distinct components
      - the demos' results files; the oracle
@@ -1537,7 +1551,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 90
+     - 92
    * - independent code
      - 42
    * - simulation

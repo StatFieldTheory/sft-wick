@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Adaptive diagram quadrature and lazy covariance tables
+
+Gauss–Legendre evaluation accepts `n_gauss="auto"` and a relative
+`gl_tol`. Each diagram reports its estimated absolute integration error,
+the node count used, and the finer comparison order. Refinement checks
+interior resolution and reserves each batch before evaluation. In auto
+mode, sweep error plots sum absolute diagram errors
+at each plotted coordinate.
+
+Deterministic quadrature probes undeclared coincident-time kinks in
+callable couplings. A detected kink emits a warning and splits the
+integration domain. The probe accounts for fixed and delayed legs. A user
+covariance with one clock pinned is checked at that clock's actual value.
+
+Lazy covariance lookup now builds each rounded spatial key from its first
+input row. Batch and sequential lookups therefore choose the same
+representative when distinct coordinates round to one key. Native covariance
+tables handle extreme spatial units and retain only the requested matrix
+entries from each batch.
+
 ### Added: grouped vertex times, fixed delays and coloured multiplicative noise
 
 `GroupedVertex` groups ordered field legs at shared spacetime points or

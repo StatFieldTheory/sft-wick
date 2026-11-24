@@ -21,6 +21,7 @@ from typing import Any, Iterable, Iterator, Literal, Mapping
 import numpy as np
 
 
+from sft_wick._adaptive_gl import _AutoGL, resolve_gl_order
 from sft_wick._plotting_api import ExpansionDrawing
 from sft_wick._dense_contraction import DEFAULT_CONTRACTION_MAX_BYTES
 from sft_wick._qmc_diagnostics import _validate_qmc_heavy_tail
@@ -51,6 +52,8 @@ def _check_sweep_columns(
     fixed = {"t_final", *comp_cols, *_DIAGRAM_COLUMNS}
     if qmc_replicas is not None or gl_error:
         fixed.add("error_kind")
+    if gl_error == "auto":
+        fixed.update(("n_gauss_used", "n_gauss_checked"))
     if gl_error == "enhanced":
         fixed.add("gl_delta")
     clash = {f"t_{k}" for k in et_keys} & (set(pos_keys) | fixed)
@@ -629,7 +632,7 @@ class Expansion(ExpansionDrawing):
         n_samples: int = 2**13,
         seed: int | None = 42,
         n_jobs: int = 1,
-        n_gauss: int = 8,
+        n_gauss: int | Literal["auto"] = 8,
         external_times: dict[str, float] | None = None,
         _progress_tick: Any = None,
         _prepared: _PreparedSweepPoint | None = None,
@@ -638,6 +641,7 @@ class Expansion(ExpansionDrawing):
         qmc_replicas: int | None = None,
         qmc_heavy_tail: bool = False,
         gl_error: bool | Literal["enhanced"] = False,
+        gl_tol: float | None = None,
         propagator_cache_bytes: int | None = None,
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
@@ -717,36 +721,11 @@ class Expansion(ExpansionDrawing):
                   ``{"x"}`` for a source integrated along the line
                   of sight × a detector field at ``t_final``.
 
-            method: time-integrator selector. Recommended choice depends on
-                the diagram's number of internal time-integration variables
-                ``d = len(time_integration_vars)`` and integrand smoothness:
-
-                .. list-table::
-                   :header-rows: 1
-                   :widths: 28 38 34
-
-                   * - Method
-                     - Best for
-                     - Trade-off
-                   * - ``'qmc_vectorized'`` (default)
-                     - ``d >= 6`` / kinks inside coupling callables
-                     - ``~ 1/sqrt(n_samples)`` bias
-                   * - ``'gauss_legendre'``
-                     - ``d <= 5`` smooth (the typical sft-wick case), or
-                       kinked by white noise or a vertex with several ψ
-                       legs (split out)
-                     - exponential convergence in ``n_gauss``; cost
-                       ``n_gauss^d`` per consistent order of kinked pairs
-                   * - ``'nquad'``
-                     - Adaptive 1-3D fallback
-                     - slow; a callable coupling costs one call per point
-                   * - ``'qmc'`` / ``'qmc_scalar'``
-                     - Compatibility / debugging
-                     - slow Python loop
-
-                See :doc:`/user_guide/workflow` "Choosing an integrator"
-                for the full decision matrix and worked examples.
-
+            method: Time integrator. Vectorized QMC is the default for high
+                dimensions. Gauss-Legendre integrates smooth, low-dimensional
+                pieces between time-coincidence planes. Adaptive nquad is
+                available for small dimensions and scalar QMC for comparison.
+                See :ref:`integrator-choice` for costs and worked examples.
             n_samples, seed: forwarded to the integrator (QMC only).
             qmc_replicas: Use independent scrambled Sobol runs to estimate
                 standard error. The total budget stays ``n_samples``, and
@@ -755,11 +734,11 @@ class Expansion(ExpansionDrawing):
             qmc_heavy_tail: Diagnose sample concentration with independent
                 scrambles. A flagged diagram keeps its estimate and reports
                 an unavailable standard error.
-            n_gauss: nodes per dimension for ``method='gauss_legendre'``
-                (default 8, exact for polynomials up to degree 15).
-                Cost scales as ``n_gauss^d`` per consistent order of
-                kinked time pairs; bump to 12-20 for stiff integrands
-                at large ``t_final``.
+            n_gauss: Nodes per dimension for fixed Gauss-Legendre quadrature.
+                With ``"auto"``, each diagram selects and checks its own order.
+            gl_tol: Relative integration tolerance in auto mode (default
+                ``1e-4``). The result reports each diagram's estimated absolute
+                error and the node counts used and checked.
             gl_error: Report the absolute difference to the same integral
                 with four more nodes per dimension. The estimate retains
                 the requested ``n_gauss`` resolution. With ``"enhanced"``,
@@ -789,6 +768,7 @@ class Expansion(ExpansionDrawing):
         qmc_replicas = _validate_qmc_replicas(qmc_replicas, n_samples, method)
         qmc_heavy_tail = _validate_qmc_heavy_tail(qmc_heavy_tail, qmc_replicas)
         gl_error = _validate_gl_error(gl_error, method, n_gauss)
+        n_gauss = resolve_gl_order(n_gauss, method, gl_tol, report_orders=True)
         replica_options = {}
         if qmc_replicas is not None:
             if seed is not None and (
@@ -899,6 +879,8 @@ class Expansion(ExpansionDrawing):
                 "Expansion.evaluate",
             )
 
+        if isinstance(n_gauss, _AutoGL):
+            gl_error = "auto"
         _total, details = integrate_diagrams(
             diagram_terms,
             coupling_values=coupling_values,
@@ -944,7 +926,9 @@ class Expansion(ExpansionDrawing):
             )
             if qmc_replicas is None:
                 val, detail = integrated
-                if gl_error == "enhanced":
+                if gl_error == "auto":
+                    err = detail.error
+                elif gl_error == "enhanced":
                     estimate = _enhanced_gl_error((({"value": val}, detail),))
                     err = estimate.error
                 else:
@@ -959,6 +943,9 @@ class Expansion(ExpansionDrawing):
             row = _diagram_row(order, i, vtype, n_cross_C, val, err)
             if qmc_replicas is not None:
                 row["error_kind"] = "heavy_tail" if integrated.heavy_tail else "rqmc"
+            elif gl_error == "auto":
+                row.update(error_kind="gl_auto", n_gauss_used=detail.used,
+                           n_gauss_checked=detail.checked)
             elif gl_error == "enhanced":
                 row["error_kind"] = "gl_estimate"
                 row["gl_delta"] = estimate.delta
@@ -1009,7 +996,7 @@ class Expansion(ExpansionDrawing):
         seed: int | None = 42,
         n_jobs: int = 1,
         evaluate_n_jobs: int = 1,
-        n_gauss: int = 8,
+        n_gauss: int | Literal["auto"] = 8,
         progress: Any = None,
         reuse_integrands: bool = False,
         gl_chunk_size: int | None = DEFAULT_GL_CHUNK_SIZE,
@@ -1017,6 +1004,7 @@ class Expansion(ExpansionDrawing):
         qmc_replicas: int | None = None,
         qmc_heavy_tail: bool = False,
         gl_error: bool | Literal["enhanced"] = False,
+        gl_tol: float | None = None,
         propagator_cache_bytes: int | None = None,
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
@@ -1128,6 +1116,7 @@ class Expansion(ExpansionDrawing):
         self.system._check_initial_mean_method(method)
         qmc_heavy_tail = _validate_qmc_heavy_tail(qmc_heavy_tail, qmc_replicas)
         gl_error = _validate_gl_error(gl_error, method, n_gauss)
+        n_gauss = resolve_gl_order(n_gauss, method, gl_tol, report_orders=True)
         execution = _execution_options(
             propagator_cache_bytes,
             propagator_cache_contract,
@@ -1325,7 +1314,8 @@ class Expansion(ExpansionDrawing):
             _check_axis(f"external_times_grid[{shown(k)}]", v)
 
         _check_sweep_columns(
-            pos_keys, et_keys, comp_cols, qmc_replicas=qmc_replicas, gl_error=gl_error,
+            pos_keys, et_keys, comp_cols, qmc_replicas=qmc_replicas,
+            gl_error="auto" if isinstance(n_gauss, _AutoGL) else gl_error,
         )
 
         # Flatten the Cartesian product to a list of grid-point tasks.
@@ -1480,6 +1470,8 @@ class Expansion(ExpansionDrawing):
                     results.append(r)
                     tick(n_diag)
 
+        if isinstance(n_gauss, _AutoGL):
+            gl_error = "auto"
         rows = []
         replica_values = []
         fine_values = []
@@ -1520,6 +1512,8 @@ class Expansion(ExpansionDrawing):
                 fine_values.extend(value for _, value in res._refinement_rows)
                 for row in point_rows[len(res.per_diagram):]:
                     row["error_kind"] = "exact_zero"
+                    if gl_error == "auto":
+                        row.update(n_gauss_used=0, n_gauss_checked=0)
                     if gl_error == "enhanced":
                         row["gl_delta"] = 0.0
                     fine_values.append(empty_refinement)

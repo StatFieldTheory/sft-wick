@@ -12,6 +12,31 @@ from typing import Any
 import numpy as np
 
 
+def _spatial_row_groups(x1, x2, make_key):
+    """Yield each table key, its first input row and the samples that use it."""
+    if not len(x1):
+        return
+    if len(x1) == 1 or (np.all(x1 == x1[0]) and np.all(x2 == x2[0])):
+        yield make_key(x1[0], x2[0]), 0, slice(None)
+        return
+
+    _, firsts, inverse, counts = np.unique(
+        np.column_stack((x1, x2)), axis=0,
+        return_index=True, return_inverse=True, return_counts=True,
+    )
+    order = np.argsort(inverse.reshape(-1), kind="stable")
+    samples = np.split(order, np.cumsum(counts)[:-1])
+    groups = {}
+    # Distinct coordinate pairs can share a rounded spatial key. Traverse
+    # them in input order so the scalar and batch calls build the same table.
+    for row in np.argsort(firsts):
+        k = firsts[row]
+        key = make_key(x1[k], x2[k])
+        groups.setdefault(key, (k, []))[1].append(samples[row])
+    for key, (k, parts) in groups.items():
+        yield key, k, np.concatenate(parts)
+
+
 class _DiagLineSpline:
     """Picklable 1-D cubic spline of a C-table diagonal.
 

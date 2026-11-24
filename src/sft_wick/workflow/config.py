@@ -53,6 +53,7 @@ from sft_wick.evaluate import (
     _validate_gl_error,
     _validate_qmc_replicas,
 )
+from sft_wick._adaptive_gl import resolve_gl_order
 from sft_wick._c_table_certificate import DEFAULT_TABLE_RTOL, validate_table_rtol
 from sft_wick.progress import _FALSY, _TRUTHY, env_flag
 
@@ -170,7 +171,7 @@ class SweepConfig:
     #: Sobol seed; ``None`` (YAML ``null``) draws an unseeded sequence.
     seed: int | None = 42
     n_jobs: int = 1
-    n_gauss: int = 8  # used only when method='gauss_legendre'
+    n_gauss: int | Literal["auto"] = 8
     #: ``{point: [times]}`` pinning externals at UNEQUAL times, swept as a
     #: further Cartesian axis (mirrors ``positions_grid``).  Omit to pin every
     #: external that ``integrate_over`` does not sweep at ``t_final``, which
@@ -189,6 +190,7 @@ class SweepConfig:
     qmc_replicas: int | None = None
     qmc_heavy_tail: bool = False
     gl_error: bool | Literal["enhanced"] = False
+    gl_tol: float | None = None
 
     @property
     def component_tuples(self) -> list:
@@ -880,6 +882,7 @@ _SWEEP_KEYS = frozenset(
     {
         "gl_chunk_size",
         "gl_error",
+        "gl_tol",
         "qmc_coupling_chunk_size",
         "qmc_replicas",
         "qmc_heavy_tail",
@@ -2758,9 +2761,17 @@ def _parse_sweep(d: dict) -> SweepConfig:
             _nearest(method, INTEGRATION_METHODS),
         )
     qmc = method.startswith("qmc")
-    n_gauss = (_size if method == "gauss_legendre" else _integer)(
-        d.get("n_gauss", SweepConfig.n_gauss), "sweep.n_gauss"
-    )
+    n_gauss = d.get("n_gauss", SweepConfig.n_gauss)
+    if n_gauss == "auto":
+        with _refused_at("sweep.n_gauss"):
+            resolve_gl_order(n_gauss, method)
+    else:
+        n_gauss = (_size if method == "gauss_legendre" else _integer)(n_gauss, "sweep.n_gauss")
+    gl_tol = d.get("gl_tol")
+    if gl_tol is not None:
+        with _refused_at("sweep.gl_tol"):
+            gl_tol = _number(gl_tol, "sweep.gl_tol")
+            resolve_gl_order(n_gauss, method, gl_tol)
     with _refused_at("sweep.gl_error"):
         gl_mode = d.get("gl_error", SweepConfig.gl_error)
         if gl_mode != "enhanced":
@@ -2807,6 +2818,7 @@ def _parse_sweep(d: dict) -> SweepConfig:
         seed=None if seed is None else _seed(seed, qmc),
         n_jobs=_jobs(d.get("n_jobs", SweepConfig.n_jobs), "sweep.n_jobs"),
         n_gauss=n_gauss,
+        gl_tol=gl_tol,
         reuse_integrands=_flag(
             d, "reuse_integrands", SweepConfig.reuse_integrands, "sweep"
         ),
@@ -3391,6 +3403,8 @@ def check_before_run(cfg: WorkflowConfig, system=None):
         )
     with _refused_at("sweep.qmc_heavy_tail"):
         _validate_qmc_heavy_tail(cfg.sweep.qmc_heavy_tail, cfg.sweep.qmc_replicas)
+    with _refused_at("sweep.gl_tol"):
+        resolve_gl_order(cfg.sweep.n_gauss, cfg.sweep.method, cfg.sweep.gl_tol)
     with _refused_at("sweep.gl_error"):
         _validate_gl_error(cfg.sweep.gl_error, cfg.sweep.method, cfg.sweep.n_gauss)
     with _refused_at("system"):
@@ -3408,16 +3422,17 @@ def check_before_run(cfg: WorkflowConfig, system=None):
             system._observable_components,
             "sweep.component_tuples",
         )
+    result_error = "auto" if cfg.sweep.n_gauss == "auto" else cfg.sweep.gl_error
     with _refused_at("sweep.positions_grid"):
         _check_sweep_columns(
             cfg.sweep.positions_grid, (), columns,
-            qmc_replicas=cfg.sweep.qmc_replicas, gl_error=cfg.sweep.gl_error,
+            qmc_replicas=cfg.sweep.qmc_replicas, gl_error=result_error,
         )
     with _refused_at("sweep.external_times_grid"):
         _check_sweep_columns(
             cfg.sweep.positions_grid, cfg.sweep.external_times_grid or (), columns,
             qmc_replicas=cfg.sweep.qmc_replicas,
-            gl_error=cfg.sweep.gl_error,
+            gl_error=result_error,
         )
     if cfg.sweep.orders is not None:
         with _refused_at("sweep.orders"):
@@ -3573,6 +3588,7 @@ def evaluate_kwargs(cfg: WorkflowConfig) -> dict:
         method=sw.method,
         seed=sw.seed,
         n_gauss=sw.n_gauss,
+        **({"gl_tol": sw.gl_tol} if sw.gl_tol is not None else {}),
         gl_chunk_size=sw.gl_chunk_size,
         **({} if sw.qmc_replicas is None else {"qmc_replicas": sw.qmc_replicas}),
         **({"qmc_heavy_tail": True} if sw.qmc_heavy_tail else {}),

@@ -205,6 +205,20 @@ def test_lazy_table_persistence_stores_a_cold_recipe(tmp_path):
     assert other.cache.table_rtol == 0.1
 
 
+@pytest.mark.parametrize("tolerance", [None, 0.1])
+def test_full_grid_ignores_tables_from_before_spatial_unit_correction(tmp_path, monkeypatch, tolerance):
+    from sft_wick.workflow import propagators
+
+    system = _system()
+    options = dict(r_max=1.0, n_grid_r=3, cache_path=tmp_path, table_rtol=tolerance)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(propagators, "C_TABLE_CERTIFICATE_VERSION", 2)
+        system.propagators(1.0, 8, **options)
+    old, = tmp_path.glob("*.joblib")
+    system.propagators(1.0, 8, **options)
+    assert set(tmp_path.glob("*.joblib")) > {old}
+
+
 def test_simultaneous_lazy_reads_publish_one_certified_key():
     cache = PropagatorCache(
         _system().build_propagator_model(), c_value_fn=_exact_c, table_rtol=1e-6,
@@ -312,6 +326,76 @@ def test_warm_lazy_table_observes_rebound_key_precision(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_translation_key_uses_first_input_row(reverse):
+    def fresh():
+        return _system().propagators(1.0, 12, c_closed_form_only=False, table_rtol=None).cache
+
+    # The first two physical separations round to one key. Interleave another
+    # key and keep each sample's own times, including both time orders.
+    x1 = np.array([2.0, 0.0, 0.0, 2.0])
+    x2 = np.array([3.0 + 2e-13, 1.0, 0.5, 3.0 + 2e-13])
+    if reverse:
+        x1, x2 = x1[[1, 0, 2, 3]], x2[[1, 0, 2, 3]]
+    t1, t2 = np.array([0.8, 0.5, 0.3, 0.4]), np.array([0.7, 0.8, 0.2, 0.1])
+    ordered = fresh()
+    reference = np.concatenate([
+        ordered.C_at_batch(t1[i:i+1], t2[i:i+1], x1[i:i+1], x2[i:i+1])
+        for i in range(len(t1))
+    ])
+    assert fresh().C_at_batch(t1, t2, x1, x2).tobytes() == reference.tobytes()
+
+
+def test_lazy_table_computes_one_key_per_distinct_coordinate_row(monkeypatch):
+    cache = _system().propagators(1.0, 12, c_closed_form_only=False, table_rtol=None).cache
+    lazy = cache._lazy_translation
+    calls = []
+    make_key = lazy._make_key
+
+    def record(left, right):
+        calls.append((left, right))
+        return make_key(left, right)
+
+    monkeypatch.setattr(lazy, "_make_key", record)
+    t = np.linspace(0.1, 0.9, 510)
+    x1, x2 = np.tile([2.0, 0.0, 1.0], 170), np.tile([3.0, 1.0, 3.0], 170)
+    cache.C_at_batch(t, t[::-1], x1, x2)
+    assert calls == [(2.0, 3.0), (0.0, 1.0), (1.0, 3.0)]
+
+
+def test_lazy_knots_batch_native_covariance_but_keep_opaque_callable_pointwise(monkeypatch):
+    native = _system().propagators(1.0, 18, c_closed_form_only=False, table_rtol=None).cache
+    original_call = type(native.c_value_fn).__call__
+    batch_sizes = []
+
+    def record(form, x1, t1, x2, t2):
+        batch_sizes.append(np.size(t1))
+        return original_call(form, x1, t1, x2, t2)
+
+    monkeypatch.setattr(type(native.c_value_fn), "__call__", record)
+    times = np.array([0.16, 0.23, 0.75, 0.99])
+    actual = native.C_at_batch(times, times[::-1], 0.0, 0.0)
+    assert max(batch_sizes) > 1
+
+    # An opaque closed form can use a scalar algorithm for one sample.
+    # Sample the same native covariance one knot at a time as a reference.
+    batch_sizes.clear()
+
+    class Pointwise:
+        separable_translation = True
+        spatial_factor = staticmethod(native.c_value_fn.spatial_factor)
+
+        def __call__(self, x1, t1, x2, t2):
+            return native.c_value_fn(x1, t1, x2, t2)
+
+    pointwise = PropagatorCache(native.model, c_value_fn=Pointwise())
+    pointwise._closed_form_vectorized = True
+    pointwise.precompute_C_table_translation(1.0, n_grid_t=18)
+    expected = pointwise.C_at_batch(times, times[::-1], 0.0, 0.0)
+    assert max(batch_sizes) == 1
+    assert actual.tobytes() == expected.tobytes()
+
+
 def test_table_helpers_use_the_evaluate_bindings(monkeypatch):
     sentinel = object()
     monkeypatch.setattr(ev, "_separation", lambda x1, x2: 7.0)
@@ -343,3 +427,123 @@ def test_full_table_resolves_interpolator_after_sampling(monkeypatch):
     cache.precompute_C_table_translation(1.0, n_grid_t=6, r_max=1.0, n_grid_r=2)
     assert len(constructed) == 1
     np.testing.assert_allclose(cache.C_value(0.0, 0.5, 0.0, 0.5), [[0.5]])
+
+
+@pytest.mark.parametrize("length", [1.0, 1e-160, 1e-200, 1e200, np.float32(2e38)])
+@pytest.mark.parametrize("column", [[1.0], [0.6, 0.8]])
+@pytest.mark.parametrize("spatial", [sw.ExponentialSpatial, sw.GaussianSpatial])
+def test_certified_covariance_is_invariant_under_spatial_units(length, column, spatial):
+    system = sw.System(
+        field=sw.FieldSpec("phi", 1), linear=sw.DiagonalA(gamma=[1.0]),
+        noise=sw.GaussianNoise(
+            kappa2=sw.SeparableTranslation(
+                temporal=sw.ExponentialTemporal(lam=1.0, sigma_t=0.5),
+                spatial=spatial(sigma_x=length),
+            ),
+            sigma2=sw.ConstantImpulse(amplitude=0.01),
+        ),
+    )
+    cache = system.propagators(1.0, 64, c_closed_form_only=False).cache
+    distances = np.array([1.0, 2.0])
+    right = (distances * length)[:, None] * np.asarray(column)
+    # At equal time t=1, integrate exp(-(2-a-b)-2|a-b|) over the unit square.
+    white = -np.expm1(-2.0) / 2
+    coloured = (2 / 3) * (white - np.exp(-2.0) + np.exp(-3.0))
+    envelope = np.exp(-distances if spatial is sw.ExponentialSpatial else -0.5 * distances**2)
+    expected = coloured * envelope + 0.01 * white
+    actual = cache.C_at_batch(np.ones(2), np.ones(2), np.zeros(2), right)
+    np.testing.assert_allclose(actual[:, 0], expected, rtol=1e-12, atol=0)
+    assert len(cache.table_certificates) == 2
+    kappa = system.noise.kappa2.build_callable(1)
+    np.testing.assert_allclose([kappa(0., 1., x, 1.)[0, 0] for x in right], envelope, rtol=1e-12)
+
+
+def test_diagonal_table_batch_retains_only_stored_components(monkeypatch):
+    from sft_wick import progress
+
+    count, grid = 16, 100
+    system = sw.System(
+        field=sw.FieldSpec("phi", count), linear=sw.DiagonalA(gamma=[1.0] * count),
+        noise=sw.GaussianNoise(kappa2=sw.SeparableTranslation(
+            temporal=sw.ExponentialTemporal(lam=1.0, sigma_t=0.5),
+            spatial=sw.ExponentialSpatial(sigma_x=1.0),
+        )),
+    )
+    cache = system.propagators(1.0, grid, c_closed_form_only=False, table_rtol=None).cache
+    original = progress.progress_map
+    chunks = []
+
+    def inspect(fn, batches, desc, **kwargs):
+        results = original(fn, batches, desc, **kwargs)
+        if desc.startswith("C table"):
+            for batch, (_, values) in zip(batches, results):
+                assert len(batch) * count**2 * 8 <= 4 << 20
+                assert values.nbytes == len(batch) * count * 8
+                chunks.append(len(batch))
+        return results
+
+    monkeypatch.setattr(progress, "progress_map", inspect)
+    cache.C_at_batch(np.array([0.5]), np.array([0.5]), 0.0, 1.0)
+    assert len(chunks) > 1
+
+
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("left,right", [
+    ([1e308], [-1e308]),
+    ([[1e308, 1e308]], [[-0.5e308, -0.5e308]]),
+])
+def test_unrepresentable_separation_refused_before_table_publication(direct, left, right):
+    cache = _system().propagators(1.0, 48, c_closed_form_only=direct).cache
+    t = np.array([0.81])
+    with pytest.raises(ValueError, match="separation.*representable"):
+        cache.C_at_batch(t, t, np.array(left), np.array(right))
+    assert cache.table_certificates == {}
+
+
+def test_rounding_largest_finite_distance_keeps_finite_spatial_key(monkeypatch):
+    monkeypatch.setattr(ev, "LAZY_KEY_DIGITS", 15)
+    largest = np.finfo(float).max
+    assert ev._lazy_key_separation(0., largest) == largest
+
+
+@pytest.mark.parametrize("scale", [1., 1e-200, 1e200])
+def test_certified_rotation_keeps_distinct_directions_at_any_length(scale):
+    from math import hypot
+
+    angular = sw.SeparableRotation(
+        temporal=sw.ExponentialTemporal(lam=1., sigma_t=1.),
+        angular=sw.LegendreAngular(coeffs=[1., 0.5]),
+    )
+    system = sw.System(field=sw.FieldSpec("phi", 1), linear=sw.DiagonalA(gamma=[0.]),
+                       noise=sw.GaussianNoise(kappa2=angular))
+
+    def brownian(x, t, y, s):
+        a, b = np.atleast_1d(x), np.atleast_1d(y)
+        nx, ny = hypot(*a), hypot(*b)
+        cosine = np.dot(a / nx, b / ny) if nx and ny else 1.
+        return np.array([[(1 + 0.5 * cosine) * min(t, s)]])
+
+    cache = system.propagators(1., 8, c_closed_form=brownian, c_closed_form_only=False).cache
+    x = np.array([[1., 0.], [1., 0.]]) * scale
+    y = np.array([[1., 0.], [0., 1.]]) * scale
+    values = cache.C_at_batch(np.full(2, 0.6), np.full(2, 0.4), x, y)
+    np.testing.assert_allclose(values[:, 0], [0.6, 0.4], rtol=1e-12)
+    assert len(cache.table_certificates) == 2
+    kappa = angular.build_callable(1)
+    np.testing.assert_allclose([kappa(a, 1., b, 1.)[0, 0] for a, b in zip(x, y)], [1.5, 1.0])
+
+
+@pytest.mark.parametrize("vary", [False, True])
+def test_general_covariance_uses_finite_endpoints_when_distance_overflows(vary):
+    a, b = 1e308, np.nextafter(1e308, np.inf)
+
+    def amplitude(x):
+        return 2. if vary and x == b else 1.
+
+    def covariance(x, t, y, s):
+        return np.array([[amplitude(x) * amplitude(y) * min(t, s)]])
+
+    cache = _system().propagators(1., 8, homogeneity="general", c_closed_form=covariance,
+                                  c_closed_form_only=False).cache
+    got = cache.C_at_batch(np.ones(2), np.ones(2), [a, b], [-a, -a])
+    np.testing.assert_allclose(got[:, 0], [1., 2. if vary else 1.], rtol=1e-12)

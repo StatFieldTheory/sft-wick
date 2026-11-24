@@ -161,25 +161,31 @@ def _kink_orientations(
     follows that chain when it draws the swept externals, and it refuses a
     loop (:func:`_refuse_a_time_loop`).
     """
-    from itertools import product
+    return list(_iter_kink_orientations(spatial, pairs, orderings, swept))
 
-    orderings = spatial.time_orderings if orderings is None else orderings
+
+def _iter_kink_orientations(spatial, pairs, orderings=None, swept=()):
+    """Yield admissible sectors in pair/sign order and prune cyclic prefixes."""
+    orderings = tuple(spatial.time_orderings if orderings is None else orderings)
     nodes = _split_vars(spatial, swept)
-    base = [(e, l) for e, l in orderings if e in nodes and l in nodes]
-    out = []
-    for bits in product((0, 1), repeat=len(pairs)):
-        extra = tuple(
-            (a, b) if bit == 0 else (b, a) for (a, b), bit in zip(pairs, bits)
-        )
-        later = _later_sets(nodes, base + list(extra))
-        if any(v in later[v] for v in nodes):  # cycle among the nodes
+    base = tuple((e, l) for e, l in orderings if e in nodes and l in nodes)
+
+    pending = [()]
+    while pending:
+        extra = pending.pop()
+        reachable = _later_sets(nodes, base + extra)
+        if any(v in reachable[v] for v in nodes):
             continue
         if swept:
-            full = _causal_reachability(tuple(orderings) + extra)
+            full = _causal_reachability(orderings + extra)
             if any(v in full.get(v, ()) for v in swept):
                 continue
-        out.append(extra)
-    return out
+        if len(extra) == len(pairs):
+            yield extra
+            continue
+        a, b = pairs[len(extra)]
+        pending.append(extra + ((b, a),))
+        pending.append(extra + ((a, b),))
 
 
 def _cut_bounds(extra_bounds) -> tuple[dict, dict]:

@@ -767,9 +767,11 @@ the pieces are added.  Three kinds of pair are split:
   the diagram, for a jump in its first, second or third derivative across
   ``t1 = t2`` and for a smooth C too narrow across the diagonal for a
   32-node rule, at any width of a ridge on the diagonal.  The probe costs
-  about 780 calls (two for a batched callable) per pair of points and per
-  ``t_final``, and per grid point of a sweep with ``n_jobs > 1``, and
-  ``has_diagonal_kink`` skips it.  A callable that raises on it is split.  It
+  up to 780 samples for two free clocks. For a fixed clock, it samples the
+  actual fixed ordinate over the interval accessible to the other leg.
+  Results are cached by interval, fixed ordinate, moving axis and spatial
+  positions. Parallel diagram workers receive the parent cache's decisions.
+  Setting ``has_diagonal_kink`` skips the probe.  A callable that raises on it is split.  It
   does not see a cusp below about 1e-6 of the size of C on a C of order-one
   curvature over the range, a pulse of noise narrower than about 1e-3 of the
   range that lies between its five times, or a feature that vanishes on the
@@ -777,7 +779,23 @@ the pieces are added.  Three kinds of pair are split:
 * two time arguments of a coupling callable that declares
   ``has_coincident_time_kinks = True``, meaning that it is kinked wherever
   two of its time arguments coincide, for example through a ``min`` over
-  them.
+  them. Without a declaration the deterministic integrators probe each
+  accessible pair at the actual leg positions and warn when they add a cut.
+  They compare finite differences on both sides of the crossing at a sequence
+  of smaller steps. Other pinned times, aliases and fixed delays are preserved.
+  The probe samples each feasible ordering of all leg clocks on the
+  coincidence plane until it detects a jump. Its interior samples span every
+  free clock direction, including those of companions on the same side of
+  the tie. For a free tied clock, 16 evenly spaced interior times cover its
+  accessible interval in each ordering. A window wider than one eighth of
+  this interval contains at least two of those times. The samples also
+  include its midpoint and are paired under time reversal. It reads up to five tensor rows
+  per stencil in batches bounded by ``gl_chunk_size``. Above 256 feasible
+  orderings per pair it requests a declaration. A failing callback or a time
+  origin too large to resolve three consecutive steps raises an error naming
+  the pair. A closed-form C with an unresolved clock stencil uses a diagonal cut.
+  Set the attribute to ``False`` for a known smooth coupling. Finite sampling
+  can miss a weak jump or one active only in a small part of the plane.
 
 Each of the three can also put the kink between an integration time and an
 external point pinned at its own time (``external_times``, or ``t_final``
@@ -794,9 +812,8 @@ Splitting one kink can expose another: a piece bounds a variable by
 parent takes the same cut.  The split therefore repeats until no pair and
 no cut is left.
 
-The package cannot see inside a callable, so the last two are declared on
-the callable object, for example as a class attribute of a frozen
-dataclass::
+Declare a known kink on the callable to skip numerical probing, for example
+as a class attribute of a frozen dataclass::
 
    @dataclass(frozen=True)
    class RawKappa3:
@@ -1710,7 +1727,7 @@ Section reference: ``sweep``
      - ``42``
      - Sobol seed (QMC paths only); ``null`` draws an unseeded sequence
    * - ``n_gauss``
-     - ``int``
+     - ``int`` or ``"auto"``
      - ``8``
      - GL nodes per dimension (``method: gauss_legendre`` only). Cost scales as ``n_gauss^d`` per consistent order of the kinked time pairs (2 for one pair, up to ``k!`` for ``k`` mutually unordered times; see :ref:`integrator-choice`)
    * - ``n_jobs``
@@ -1721,6 +1738,10 @@ Section reference: ``sweep``
      - positive ``int`` or ``null``
      - ``4096``
      - Maximum GL nodes per batch. A grid of at most this many nodes is the eager grid; a larger one is generated and evaluated in blocks, including every causal/kink piece. ``null`` keeps the eager grid at any size. Used only with ``method: gauss_legendre``; see :ref:`gl-batch-memory`
+   * - ``gl_tol``
+     - positive float
+     - ``1e-4`` in auto mode
+     - Relative integration tolerance for each diagram with ``n_gauss: auto``.
    * - ``gl_error``
      - ``bool`` or ``"enhanced"``
      - ``false``
@@ -1936,6 +1957,46 @@ unchanged.
 Checking convergence with Gauss-Legendre refinement
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Set ``sweep.n_gauss: auto`` with ``method: gauss_legendre`` for per-diagram
+control. The optional ``gl_tol`` is a positive relative tolerance (default
+:math:`10^{-4}`). The rule concentrates nodes near both ends of each causal
+interval and includes the Jacobian in the weights. Three successive rules
+use the same integration domain and kink partitions. To return the middle
+value, the differences must contract and twice the last absolute change plus
+roundoff must meet the tolerance.
+
+The independent check covers the whole integral. With one or two independent
+times it uses a composite rule with 512 nodes per time axis. In three or
+more dimensions the evaluator can instead compare against analytic integration
+for eligible native models with static couplings, diagonal response and
+exponential noise, when the expansion fits its work limit. Other diagrams
+use two-point GL in 96 equal panels per axis. In three dimensions the
+observed decrease must exceed roundoff and account for the discrepancy
+between rules. At four or more independent
+times that numerical check alone exceeds the supported budget, so auto
+declines a nonzero result if it cannot obtain an analytic comparison.
+Both discrepancies and arithmetic roundoff enter the estimated absolute error.
+
+Each causal piece must have sufficient floating-point resolution on its
+physical clocks. A narrow piece at a large absolute time may have no
+representable interior time. Shift the model and observation times to a
+local origin in that case. The numerical error estimate is empirical. A
+sufficiently localized feature can fall between the nodes of both rules.
+Accuracy of the supplied propagators is a separate input.
+
+Each diagram reports ``error_kind="gl_auto"``, its absolute ``error``,
+``n_gauss_used`` for the returned value, and ``n_gauss_checked`` for its
+finer whole-diagram refinement order. The interior resolution check uses
+additional nodes. Sums and aggregated error plots add the absolute diagram
+errors in each group. A diagram with no
+integration variables reports zero for both node counts. A diagram that
+would exceed 24 million evaluation points across refinements, checks and
+kink pieces, or exhausts the rule sequence through order 108, raises a
+convergence error.
+The adaptive rule reserves each batch before evaluation and limits it to
+at most 4096 points. When all sampled
+values vanish, it requires evidence of an empty domain or a zero coupling.
+
 Set ``sweep.gl_error: true`` in YAML or pass ``gl_error=True`` to
 ``Expansion.evaluate`` or ``Expansion.sweep`` with
 ``method="gauss_legendre"``. The same domains and kink partitions are
@@ -2125,9 +2186,8 @@ at the final time.
    or shows the jump to the probe) or a vertex with several ψ legs at one time
    kinks the integrand, and keeps exponential convergence.  A kink
    inside a coupling callable, such as a ``min`` over partner times in
-   an R-contracted cumulant, is split once the callable declares
-   ``has_coincident_time_kinks`` and keeps the algebraic rate
-   otherwise (see :ref:`declaring-kinks`).
+   an R-contracted cumulant, is split when declared by
+   ``has_coincident_time_kinks`` or found by the numerical probe (see :ref:`declaring-kinks`).
 
    GL is **not** the right tool for: (a) discontinuous
    integrands, (b) high-frequency oscillations (need Filon or

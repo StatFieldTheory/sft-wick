@@ -310,24 +310,52 @@ def _resolve_positions(x: Any, n: int) -> np.ndarray:
     arr = np.asarray(x, dtype=float)
     if arr.ndim == 0:
         return np.full(n, float(arr))
-    if arr.ndim == 1:
-        if arr.shape[0] == n:
-            return arr
+    if arr.ndim == 1 and arr.shape[0] != n:
         return np.tile(arr[None, :], (n, 1))
     return arr
 
 
-def _separation(x1: np.ndarray, x2: np.ndarray) -> np.ndarray:
-    # A one-dimensional position array has one scalar per sample. When
-    # paired with vectors, broadcast that scalar across its own row.
-    if x1.ndim == 1 and x2.ndim == 2:
-        x1 = x1[:, None]
-    if x2.ndim == 1 and x1.ndim == 2:
-        x2 = x2[:, None]
-    diff = x1 - x2
-    if diff.ndim == 1:
-        return np.abs(diff)
-    return np.linalg.norm(diff, axis=-1)
+class _UnrepresentableSeparation(ValueError):
+    """Finite endpoints whose Euclidean separation overflows float64."""
+
+
+def _vector_length(diff, axis=None):
+    """Euclidean length, retaining the usual reduction on ordinary coordinates."""
+    if axis is None:
+        diff = diff.ravel()
+    if diff.shape[-1] == 1:
+        return np.abs(diff[..., 0])
+    with np.errstate(over="ignore", under="ignore"):
+        length = np.linalg.norm(diff, axis=axis)
+        # Squaring can overflow or lose precision throughout the subnormal range.
+        unsafe = np.isinf(length) | (length < np.sqrt(diff.shape[-1] * np.finfo(float).tiny))
+        if np.any(unsafe):
+            if axis is None:
+                return np.hypot.reduce(diff, initial=0.)
+            length[unsafe] = np.hypot.reduce(diff[unsafe], axis=-1, initial=0.)
+    return length
+
+
+def _separation(x1: np.ndarray, x2: np.ndarray, *, batched=True) -> np.ndarray:
+    # In a batch, broadcast a scalar position across its own row.
+    if batched and x1.ndim != x2.ndim:
+        if x1.ndim == 1:
+            x1 = x1[:, None]
+        if x2.ndim == 1:
+            x2 = x2[:, None]
+    with np.errstate(over="ignore", invalid="ignore"):
+        diff = x1 - x2
+        if diff.ndim == 0 or (batched and diff.ndim == 1):
+            length = np.abs(diff)
+        else:
+            length = _vector_length(diff, -1 if batched else None)
+    if np.any(np.isinf(length)):
+        finite = np.isfinite(x1) & np.isfinite(x2)
+        if finite.ndim > np.ndim(length):
+            finite = finite.all(axis=-1 if batched else None)
+        if np.any(np.isinf(length) & finite):
+            raise _UnrepresentableSeparation("spatial separation of finite positions is not representable in float64")
+    return length
 
 
 @dataclass(frozen=True)

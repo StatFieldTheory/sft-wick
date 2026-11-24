@@ -1025,7 +1025,9 @@ def test_high_dimensional_tensor_rule_never_passes_a_full_product_to_callback():
 
 @dataclass(eq=False)
 class RecordingConstantKappa:
-    """Vectorised constant coupling that records each batch length."""
+    """Vectorised constant coupling that records quadrature batches."""
+
+    has_coincident_time_kinks = False
 
     tensor: np.ndarray
     sizes: list = field(default_factory=list)

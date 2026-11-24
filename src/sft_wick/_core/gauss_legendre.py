@@ -11,7 +11,7 @@ import numpy as np
 
 from .causal_times import _causal_bounds, _causal_times, _batch_time_reader
 from .eval_guards import _validate_gl_chunk_size
-from .kink_geometry import _applied_cut_bounds, _constant_bounds, _kink_constant_cuts, _kink_orientations, _kink_pairs
+from .kink_geometry import _applied_cut_bounds, _constant_bounds, _kink_constant_cuts, _iter_kink_orientations, _kink_pairs
 from .reality import _BatchRealityAccumulator, _finite_or_raise
 from .shifted_times import ShiftedBounds, ShiftedDomain
 from .spatial import _topological_sort_times
@@ -116,6 +116,9 @@ def _sum_gl_block_totals(totals: Iterable[float]) -> float:
 class GaussLegendreIntegral:
     """Deterministic integration for a diagram with spatial and time factors."""
 
+    def _coupling_pairs_at(self, *args):
+        return self._coupling_kink_pairs
+
     def _sum_kink_pieces(
         self,
         integrate_piece: Callable[..., tuple[float, float]],
@@ -128,6 +131,7 @@ class GaussLegendreIntegral:
         swept: list[str],
         extra_orderings: tuple,
         extra_bounds: tuple,
+        coupling_pairs: tuple,
     ) -> tuple[float, float] | None:
         """The summed ``(value, error)`` of the pieces the time domain splits
         into at its next kink, or ``None`` when no kink is left.
@@ -145,7 +149,7 @@ class GaussLegendreIntegral:
                 self.spatial, reversed(self.spatial.time_integration_vars), swept,
                 fixed_times, lambda_f, t_ceiling, t_min,
             )
-            kinks = list(self._coupling_kink_pairs)
+            kinks = list(coupling_pairs)
             if c_kink:
                 kinks.extend((a, b) for a, b, _, _ in self.spatial.c_propagators)
             total = error = 0.0
@@ -154,14 +158,14 @@ class GaussLegendreIntegral:
                 total += value
                 error += estimate
             return total, error
-        pairs = self._kink_pairs_under(c_kink, time_orderings, swept=swept)
+        pairs = self._kink_pairs_under(c_kink, time_orderings, swept=swept, coupling_pairs=coupling_pairs)
         if pairs:
-            pieces = [
+            pieces = (
                 (tuple(extra_orderings) + extra, extra_bounds)
-                for extra in _kink_orientations(
+                for extra in _iter_kink_orientations(
                     self.spatial, pairs, time_orderings, swept=swept
                 )
-            ]
+            )
         else:
             cuts = self._kink_cuts_under(
                 c_kink,
@@ -172,6 +176,7 @@ class GaussLegendreIntegral:
                 extra_bounds,
                 swept=swept,
                 swept_ceiling=lambda_f,
+                coupling_pairs=coupling_pairs,
             )
             if not cuts:
                 return None
@@ -188,7 +193,7 @@ class GaussLegendreIntegral:
         return total, total_err
 
     def _kink_pairs_under(
-        self, c_kink: bool, time_orderings, swept=()
+        self, c_kink: bool, time_orderings, swept=(), coupling_pairs=None
     ) -> list[tuple[str, str]]:
         """:func:`_kink_pairs` of this integrand under ``time_orderings``:
         the pairs at which :meth:`integrate_moment_gauss_legendre` and
@@ -199,7 +204,7 @@ class GaussLegendreIntegral:
             self.spatial,
             c_kink,
             time_orderings,
-            self._coupling_kink_pairs,
+            self._coupling_kink_pairs if coupling_pairs is None else coupling_pairs,
             swept=swept,
         )
 
@@ -213,6 +218,7 @@ class GaussLegendreIntegral:
         extra_bounds=(),
         swept=(),
         swept_ceiling=None,
+        coupling_pairs=None,
     ) -> list[tuple[str, float]]:
         """:func:`_kink_constant_cuts` of this integrand: the ``(variable,
         time)`` cuts at which :meth:`integrate_moment_gauss_legendre` and
@@ -238,7 +244,7 @@ class GaussLegendreIntegral:
             bounds,
             fixed_times,
             time_orderings,
-            self._coupling_kink_pairs,
+            self._coupling_kink_pairs if coupling_pairs is None else coupling_pairs,
             extra_bounds,
             swept=swept,
         )
@@ -259,23 +265,19 @@ class GaussLegendreIntegral:
         *,
         _observe_gl_terms: Callable | None = None,
         _shifted_panel: ShiftedBounds | None = None,
+        _coupling_pairs: tuple | None = None,
+        _unit_rule=None,
+        _reserve_gl_nodes=None,
+        _check_gl_bounds=None,
     ) -> tuple[float, float]:
         """Tensor-product Gauss-Legendre quadrature on the causal
         simplex.
 
-        The integrand is kinked where two times that the causal structure
-        leaves unordered cross, if they are the two parents of one variable
-        (a vertex with several ψ legs at one time), the two ends of a C
-        propagator when C has a derivative jump on its time diagonal (white
-        noise, a κ² with a ``|Δt|`` cusp, or a closed-form C that sets
-        ``has_diagonal_kink`` or, unset, shows the jump to a numerical
-        probe; see :func:`_c_has_diagonal_kink`), or two
-        time arguments of a coupling callable that sets
-        ``has_coincident_time_kinks`` (see
-        :func:`_coupling_kink_candidates`).  The domain is then split at
-        those diagonals and the results are added.  Each piece is smooth,
-        and the convergence in ``n_gauss`` stays exponential instead of
-        ``n^-2``.
+        Split the domain at unordered times that can cross at a shared
+        causal bound, at a diagonal kink in C, or at a declared or detected
+        coincidence kink in a coupling. Integrate each resulting piece
+        with its own causal bounds and sum the contributions. Splitting
+        removes those kinks from the interior of the integration pieces.
 
         Two ends of a kink, two kinds of piece:
 
@@ -292,31 +294,9 @@ class GaussLegendreIntegral:
 
         Both repeat inside each piece until no kink is left.
 
-        Mirrors :meth:`integrate_moment_qmc_vectorized` node-for-node
-        with the SAME causal-simplex mapping (parents → upper bounds →
-        Jacobians) and the SAME vectorised batch path through
-        :meth:`PropagatorCache.R_time_batch` and
-        :meth:`PropagatorCache.C_at_batch`, but replaces the Sobol
-        ``n_samples`` quasi-random nodes with the deterministic
-        ``n_gauss^d`` tensor product of 1-D Gauss-Legendre nodes
-        (mapped from ``[-1, 1]`` to ``[0, 1]``).
-
-        For smooth integrands (a finite product of exponentials,
-        the typical R/C/κ kernel structure) this gives **exponential
-        convergence in n_gauss**, outperforming Sobol QMC at
-        modest dimensionality.  In particular, demo2's FK channel
-        (4D smooth integrand on a causal simplex of area
-        ``t_f^2 / 2``) is dominated at large ``t_f`` by a narrow
-        peak band of area ``~ σ_t/γ`` near the upper-right corner;
-        Sobol QMC under-resolves it unless ``n_samples`` is very large,
-        while ``n_gauss=8`` (4096 nodes for d=4) recovers the
-        notebook's hand-derived value to ~5 sig figs.
-
-        **Cost trade-off.**  Tensor-product GL scales as
-        ``n_gauss^d``: fine for ``d ≤ 5`` (demo2 FK), fast at
-        ``d ≤ 4``, and slow at ``d ≥ 7``.  For high-d integrands
-        prefer ``method='qmc_vectorized'`` with a large ``n_samples``
-        instead.
+        The tensor rule visits ``n_gauss**d`` nodes per smooth piece,
+        using the same causal mapping and batched R and C evaluations as
+        vectorized QMC. The tensor cost favors low-dimensional diagrams.
 
         Args:
             n_gauss: Number of GL nodes per dimension.  ``n=8`` is
@@ -335,11 +315,8 @@ class GaussLegendreIntegral:
                 of batch length.
 
         Returns:
-            ``(estimate, 0.0)``.  GL is deterministic, so there is
-            no statistical error to report.  The 0.0 mirrors the
-            return shape of the QMC variants for downstream code; it is a
-            placeholder, not an estimate or certificate of quadrature error
-            or convergence.
+            ``(estimate, 0.0)``. The second value preserves the common
+            integrator interface. Fixed-order GL supplies no error estimate.
         """
         gl_chunk_size = _validate_gl_chunk_size(gl_chunk_size)
         t_min = self._admit(cache, t_min, positions, direction)
@@ -364,8 +341,12 @@ class GaussLegendreIntegral:
 
         time_orderings = list(spatial.time_orderings) + list(_extra_orderings)
         c_kink = _shifted_panel is None and self._c_kink_at(
-            cache, t_min, t_ceiling, positions, direction
+            cache, t_min, t_ceiling, positions, direction, (lambda_f, fixed_times, ext_integrated)
         )
+        if _coupling_pairs is None:
+            _coupling_pairs = self._coupling_pairs_at(
+                t_min, t_ceiling, lambda_f, fixed_times, ext_integrated, positions, direction, gl_chunk_size
+            )
         split = None if _shifted_panel is not None else self._sum_kink_pieces(
             lambda orderings, cuts, **panel: self.integrate_moment_gauss_legendre(
                 lambda_f,
@@ -378,7 +359,11 @@ class GaussLegendreIntegral:
                 external_times=external_times,
                 _extra_orderings=orderings,
                 _extra_bounds=cuts,
+                _coupling_pairs=_coupling_pairs,
                 **panel,
+                **({} if _unit_rule is None else {"_unit_rule": _unit_rule}),
+                **({} if _reserve_gl_nodes is None else {"_reserve_gl_nodes": _reserve_gl_nodes}),
+                **({} if _check_gl_bounds is None else {"_check_gl_bounds": _check_gl_bounds}),
                 gl_chunk_size=gl_chunk_size,
                 **({} if _observe_gl_terms is None else {
                     "_observe_gl_terms": _observe_gl_terms,
@@ -393,6 +378,7 @@ class GaussLegendreIntegral:
             ext_integrated,
             _extra_orderings,
             _extra_bounds,
+            _coupling_pairs,
         )
         if split is not None:
             return split
@@ -405,7 +391,7 @@ class GaussLegendreIntegral:
                 )
             )
 
-        u_1d, w_1d = _gauss_legendre_unit_rule(n_gauss)
+        u_1d, w_1d = (_unit_rule or _gauss_legendre_unit_rule)(n_gauss)
         if gl_chunk_size is not None and int(n_gauss) ** n_total <= gl_chunk_size:
             gl_chunk_size = None  # one block is the eager grid
 
@@ -424,6 +410,8 @@ class GaussLegendreIntegral:
                 spatial, time_orderings, _extra_bounds, swept=ext_integrated
             ),
         )
+        if _check_gl_bounds is not None:
+            _check_gl_bounds(bounds)
         columns = {var: i for i, var in enumerate(ext_integrated + int_vars_pf)}
         where = "DiagramIntegrand.integrate_moment_gauss_legendre"
         lookup_C = self._c_lookup(cache, positions, direction, where)
@@ -442,6 +430,8 @@ class GaussLegendreIntegral:
         )
 
         def evaluate_nodes(u, node_weights):
+            if _reserve_gl_nodes is not None:
+                _reserve_gl_nodes(len(u))
             times_arr, jacobians = _causal_times(bounds, u, columns)
             time_of = _batch_time_reader(
                 times_arr, columns, fixed_times, lambda_f, spatial.equal_time_aliases, spatial.time_lags

@@ -11,7 +11,8 @@ import numpy as np
 
 
 DEFAULT_TABLE_RTOL = 1e-6
-C_TABLE_CERTIFICATE_VERSION = 2
+# Disk tables contain sampled values even when accuracy checks are disabled.
+C_TABLE_CERTIFICATE_VERSION = 3
 _PROBE_FACTOR = 1.25
 
 

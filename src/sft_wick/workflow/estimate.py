@@ -279,6 +279,8 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
         "Expansion.sweep",
     )
     notes: list[str] = []
+    if sw.n_gauss == "auto":
+        notes.append("automatic GL refines each diagram separately; timings sample the largest final time")
     cache = props.cache
     if pc.table_rtol is not None and not cache._closed_form_only:
         notes.append(
