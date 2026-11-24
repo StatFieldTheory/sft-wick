@@ -1733,7 +1733,8 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "tracked files hold no agent working files, development records, "
         "local absolute paths or task IDs; file names and commit messages "
         "hold no task IDs; evaluate.py respects its line ceiling and the extracted "
-        "helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits",
+        "helpers are checked for imports back to it. Core imports, cold-start extension isolation, "
+        "four-layer architecture boundaries, symbolic kernel size (<=12k), and total core size meet their reviewed limits",
         "git ls-files and git log; physical line counts at the proposed revision "
         "and its baseline, static local import paths and a "
         "fresh interpreter; positive and negative pattern controls; "

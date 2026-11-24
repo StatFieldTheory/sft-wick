@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9751 tests** in 183 files (parametrised
+The suite has **9754 tests** in 183 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -944,7 +944,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2798 tests in 51 files.*
+*2801 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1189,11 +1189,11 @@ Workflow and YAML
      - 9
      - 0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, four-layer architecture boundaries, symbolic kernel size (<=12k), and total core size meet their reviewed limits
      - git ls-files and git log; physical line counts at the proposed revision and its baseline, static local import paths and a fresh interpreter; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
      - none
      - exact
-     - 52
+     - 55
      - 0
    * - ``test_resource_compare.py``
      - strict resource variants, complete ordered result/stability gates, input protection (duplicate keys, also in merged mappings, compared as the document read them; a document read as plain YAML reads it, each key once; a value holding itself), fresh serial measurement and failure receipts
@@ -1601,7 +1601,7 @@ Files with no reference
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, four-layer architecture boundaries, symbolic kernel size (<=12k), and total core size meet their reviewed limits
    * - ``test_resource_controls.py``
      - pure configuration resource scopes and conditional/bypass statuses; connected dry-run target
    * - ``test_validate_run_parity.py``

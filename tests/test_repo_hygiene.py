@@ -378,11 +378,14 @@ def _evaluate_dependency(module: str, source: str) -> list[str]:
     src = ROOT / "src"
     package = "sft_wick"
     init = (src / package / "__init__.py").read_text(encoding="utf-8")
-    # A root re-export depends on its defining module. This distinguishes
-    # PropagatorCache (evaluate) from Field (fields) and from submodule imports.
+    # A root re-export depends on its defining module (including TYPE_CHECKING
+    # declarations of lazy extension exports). This distinguishes
+    # PropagatorCache (evaluate) and SpectralPropagatorCache (spectral ->
+    # evaluate) from Field (fields) and from submodule imports.
     exports = {
         name.asname or name.name: resolve_name("." * node.level + node.module, package)
-        for node in ast.parse(init).body
+        for stmt in ast.parse(init).body
+        for node in (stmt.body if isinstance(stmt, ast.If) else [stmt])
         if isinstance(node, ast.ImportFrom) and node.module
         for name in node.names
     }
@@ -521,6 +524,7 @@ def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
     for source in (
         "from .evaluate import PropagatorCache", "from . import evaluate",
         "import sft_wick.evaluate", "from sft_wick import PropagatorCache",
+        "from sft_wick import SpectralPropagatorCache",
         "import sft_wick as sw\ndef cache(): return sw.PropagatorCache",
         "import sft_wick.progress\ndef cache(): return sft_wick.PropagatorCache",
         "def lazy():\n    from .spectral import SpectralPropagatorCache",
@@ -684,3 +688,167 @@ def test_RH13_core_stays_within_its_reviewed_line_budget():
     lines = sum(len(paths[name].read_text(encoding="utf-8").splitlines())
                 for name in paths.keys() - EXT_MODULES - {"__init__"})
     assert lines <= CORE_MAX_LINES, f"core has {lines} physical lines; reviewed budget is {CORE_MAX_LINES}"
+
+
+def test_RH14_cold_import_loads_no_extensions(tmp_path):
+    """Cold ``import sft_wick`` loads zero extension modules while keeping all
+    public extension exports lazily importable, star-importable, and reloadable."""
+    program = f"""
+import importlib, sys
+import sft_wick as sw
+
+ext_modules = {sorted(EXT_MODULES)!r}
+loaded = sorted(m for m in ext_modules if f"sft_wick.{{m}}" in sys.modules)
+assert loaded == [], f"cold import loaded extensions: {{loaded}}"
+assert not any(n == "matplotlib" or n.startswith("matplotlib.") for n in sys.modules)
+assert set(sw.__all__) <= set(dir(sw))
+
+# Reloading before any extension is touched keeps extensions unloaded.
+importlib.reload(sw)
+loaded_after_reload = sorted(m for m in ext_modules if f"sft_wick.{{m}}" in sys.modules)
+assert loaded_after_reload == [], f"reload loaded extensions: {{loaded_after_reload}}"
+
+# Every deferred export resolves to the exact attribute on its defining module.
+for name, (mod_name, attr) in sw._LAZY_EXPORTS.items():
+    if mod_name == ".drawing":
+        continue
+    val = getattr(sw, name)
+    mod = importlib.import_module("sft_wick" + mod_name)
+    want = mod if attr is None else getattr(mod, attr)
+    assert val is want, name
+
+# Reloading a loaded extension + root facade re-observes the new class identity.
+old_cls = sw.SpectralPropagatorCache
+importlib.reload(sys.modules["sft_wick.spectral"])
+new_cls = sys.modules["sft_wick.spectral"].SpectralPropagatorCache
+assert new_cls is not old_cls
+importlib.reload(sw)
+assert sw.SpectralPropagatorCache is new_cls
+
+# Star import exposes exactly __all__.
+scope = {{}}
+exec("from sft_wick import *", scope)
+assert set(scope) - {{"__builtins__"}} == set(sw.__all__)
+"""
+    subprocess.run(
+        [sys.executable, "-B", "-c", program],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        check=True,
+    )
+
+
+#: Four-layer internal architecture (excluding root facade ``__init__``):
+#:   Layer 0: Symbolic / Wick / canonicalization / certificate / IR kernel (<=12k lines)
+#:   Layer 1: Numerical evaluation and contraction backends
+#:   Layer 2: Workflow, YAML schema/config, CLI, and comparison gates (``workflow.*``)
+#:   Layer 3: Domain and rendering extensions (``EXT_MODULES``)
+SYMBOLIC_KERNEL_MODULES = frozenset("""
+    action expressions fields indices ir perturbation progress propagators
+    simplify vertices wick _canonical _canonical_nauty _canonical_search
+    _certificate _certify _connected _ir_identity _ir_sympy _multiplicity
+    _routing_count _shifted_times _util _value_certificate _value_reference
+""".split())
+NUMERIC_BACKEND_MODULES = frozenset("""
+    evaluate _c_tables _c_table_certificate _cache_accessors _causal_times
+    _contraction_admission _contraction_layout _coupling_plan _coupling_probe
+    _dense_contraction _deprecation _eval_guards _exact _exp_sum
+    _factorized_coupling _factorized_lowering _gl_error _propagator_lookup
+    _qmc_diagnostics
+""".split())
+SYMBOLIC_KERNEL_MAX_LINES = 11280
+#: Explicit bidirectional inventory of upward imports from lower to higher layers
+#: (Layers 0->1, 0->2, 1->2). Layer 0->2 is empty; any new upward edge fails
+#: until reviewed, and removing an existing edge forces shrinking this ledger.
+ALLOWED_UPWARD_LAYER_EDGES = frozenset({
+    # Layer 0 -> Layer 1 (symbolic/IR lowering hooks into numeric evaluation)
+    ("ir", "", "evaluate"),
+    ("perturbation", "", "_coupling_plan"),
+    ("perturbation", "", "_dense_contraction"),
+    ("perturbation", "", "evaluate"),
+    ("perturbation", "DiagramTerm.analyze_spatial", "evaluate"),
+    ("perturbation", "DiagramTerm.build_integrand", "_dense_contraction"),
+    ("perturbation", "DiagramTerm.build_integrand", "_factorized_coupling"),
+    ("perturbation", "DiagramTerm.build_integrand", "evaluate"),
+    # Layer 1 -> Layer 2 (exact OU evaluator admission against workflow closed-form types)
+    ("_exact", "integrate_exact", "workflow.closed_forms"),
+    ("_exact", "integrate_exact", "workflow.specs"),
+    ("_exact", "require_exact_covariance", "workflow.closed_forms"),
+})
+
+
+def _upward_layer_edges(module, package, tree, layer_of, modules, exports):
+    src_layer = layer_of[module]
+    for scope, target in import_uses(tree, package, "sft_wick." + module):
+        if not target.startswith("sft_wick."):
+            continue
+        member = target.split(".")[1]
+        if member not in modules:
+            if member in ("__file__", "__version__"):
+                continue
+            if member not in exports:
+                continue
+            target = exports[member]
+        rel = target.removeprefix("sft_wick.")
+        while rel and rel not in modules:
+            rel = rel.rpartition(".")[0]
+        if rel in layer_of and src_layer < layer_of[rel] < 3:
+            yield module, scope, rel
+
+
+def test_RH15_four_layer_architecture_and_symbolic_kernel_budget():
+    paths = _package_sources()
+    workflow_modules = frozenset(m for m in paths if m == "workflow" or m.startswith("workflow."))
+    layers = (SYMBOLIC_KERNEL_MODULES, NUMERIC_BACKEND_MODULES, workflow_modules, EXT_MODULES)
+    for i, left in enumerate(layers):
+        for right in layers[i + 1:]:
+            assert not (left & right), f"overlapping layer classification: {left & right}"
+    classified = set().union(*layers) | {"__init__"}
+    assert set(paths) == classified, (
+        f"unclassified: {set(paths) - classified}; missing: {classified - set(paths)}"
+    )
+
+    # Layer 0 symbolic/IR/certificate kernel stays strictly within <= 12,000 lines.
+    assert SYMBOLIC_KERNEL_MAX_LINES <= 12000
+    symbolic_lines = sum(
+        len(paths[name].read_text(encoding="utf-8").splitlines())
+        for name in SYMBOLIC_KERNEL_MODULES
+    )
+    assert symbolic_lines <= SYMBOLIC_KERNEL_MAX_LINES, (
+        f"symbolic kernel has {symbolic_lines} physical lines; budget is {SYMBOLIC_KERNEL_MAX_LINES}"
+    )
+
+    layer_of = {
+        **{m: 0 for m in SYMBOLIC_KERNEL_MODULES},
+        **{m: 1 for m in NUMERIC_BACKEND_MODULES},
+        **{m: 2 for m in workflow_modules},
+        **{m: 3 for m in EXT_MODULES},
+    }
+    exports = _facade_exports(ast.parse(paths["__init__"].read_text(encoding="utf-8")))
+    observed = set()
+    for name in SYMBOLIC_KERNEL_MODULES | NUMERIC_BACKEND_MODULES:
+        path = paths[name]
+        package = "sft_wick." + name if path.name == "__init__.py" else ("sft_wick." + name).rpartition(".")[0]
+        observed.update(
+            _upward_layer_edges(name, package, ast.parse(path.read_text(encoding="utf-8")),
+                                layer_of, paths, exports)
+        )
+    assert observed == ALLOWED_UPWARD_LAYER_EDGES, (
+        f"unexpected upward edges: {observed - ALLOWED_UPWARD_LAYER_EDGES}; "
+        f"obsolete exemptions: {ALLOWED_UPWARD_LAYER_EDGES - observed}"
+    )
+    # Layer 0 must have zero edges into Layer 2 (workflow).
+    assert not any(mod in SYMBOLIC_KERNEL_MODULES and layer_of[tgt] == 2 for mod, _, tgt in observed)
+
+
+def test_RH15_detects_upward_layer_violations():
+    modules = {"wick", "evaluate", "workflow", "workflow.config"}
+    layer_of = {"wick": 0, "evaluate": 1, "workflow": 2, "workflow.config": 2}
+    exports = {"System": "sft_wick.workflow.System", "PropagatorCache": "sft_wick.evaluate.PropagatorCache"}
+    for mod, src, expected in (
+        ("wick", "from .evaluate import PropagatorCache", ("wick", "", "evaluate")),
+        ("wick", "from sft_wick import System", ("wick", "", "workflow")),
+        ("evaluate", "def f():\n    from .workflow.config import run_workflow", ("evaluate", "f", "workflow.config")),
+    ):
+        edges = set(_upward_layer_edges(mod, "sft_wick", ast.parse(src), layer_of, modules, exports))
+        assert expected in edges, (mod, src, edges)

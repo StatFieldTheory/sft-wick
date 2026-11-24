@@ -19,31 +19,49 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING
 
 if _TYPE_CHECKING:
     from . import drawing as drawing
+    from .diagrams import FeynmanDiagram as FeynmanDiagram
     from .drawing import DiagramRenderer as DiagramRenderer
+    from .drawing_tikz import TikzRenderer as TikzRenderer
+    from .latex import LaTeXFormatter as LaTeXFormatter
+    from .quadratic import (
+        GaussianQuadratic as GaussianQuadratic,
+        GaussianQuadraticFamily as GaussianQuadraticFamily,
+        GaussianQuadraticStatistics as GaussianQuadraticStatistics,
+        GaussianSpectralTail as GaussianSpectralTail,
+    )
+    from .render_labels import (
+        default_external_label as default_external_label,
+        default_vertex_label as default_vertex_label,
+        resolve_label as resolve_label,
+    )
+    from .render_layout import compute_layout as compute_layout
+    from .render_style import (
+        LABEL_COMPACT as LABEL_COMPACT,
+        LABEL_FULL as LABEL_FULL,
+        LABEL_TIME_F as LABEL_TIME_F,
+        LabelStyle as LabelStyle,
+        LayoutParams as LayoutParams,
+        NodeStyle as NodeStyle,
+        PropagatorStyle as PropagatorStyle,
+        RenderStyle as RenderStyle,
+        default_style as default_style,
+        grayscale_style as grayscale_style,
+        minimal_style as minimal_style,
+        publication_style as publication_style,
+    )
+    from .selfconsistency import (
+        SelfConsistencyResult as SelfConsistencyResult,
+        max_abs_distance as max_abs_distance,
+        solve_self_consistency as solve_self_consistency,
+    )
+    from .spectral import (
+        SpectralDensity as SpectralDensity,
+        SpectralPropagatorCache as SpectralPropagatorCache,
+        spectral_cache as spectral_cache,
+    )
+    from .white_cumulant import OUWhiteCumulant as OUWhiteCumulant
 
 from .action import Action
-from .diagrams import FeynmanDiagram
-from .drawing_tikz import TikzRenderer
-from .render_labels import (
-    default_external_label,
-    default_vertex_label,
-    resolve_label,
-)
-from .render_layout import compute_layout
-from .render_style import (
-    LABEL_COMPACT,
-    LABEL_FULL,
-    LABEL_TIME_F,
-    LabelStyle,
-    LayoutParams,
-    NodeStyle,
-    PropagatorStyle,
-    RenderStyle,
-    default_style,
-    grayscale_style,
-    minimal_style,
-    publication_style,
-)
 from .expressions import (
     I,
     ZERO,
@@ -61,7 +79,6 @@ from .expressions import (
 )
 from .fields import Field, FieldOperator, FieldType, reset_uid_counter
 from .indices import IndexContext
-from .latex import LaTeXFormatter
 from .evaluate import (
     DiagramIntegrand,
     PropagatorCache,
@@ -72,23 +89,6 @@ from .evaluate import (
     integrate_moment,
     integrate_two_point_qmc,
 )
-from .selfconsistency import (
-    SelfConsistencyResult,
-    max_abs_distance,
-    solve_self_consistency,
-)
-from .spectral import (
-    SpectralDensity,
-    SpectralPropagatorCache,
-    spectral_cache,
-)
-from .quadratic import (
-    GaussianQuadratic,
-    GaussianQuadraticFamily,
-    GaussianQuadraticStatistics,
-    GaussianSpectralTail,
-)
-from .white_cumulant import OUWhiteCumulant
 from ._certificate import CertificateError, CountCertificate
 from .perturbation import (
     DiagramTerm,
@@ -148,9 +148,48 @@ from .workflow import (  # noqa: E402
     System,
 )
 
-# Reload used to rebind this export from the drawing module. Clear only its
-# cached root binding so reload still observes the real class on next access.
-globals().pop("DiagramRenderer", None)
+# Deferred extension exports: cold ``import sft_wick`` loads no extension
+# modules until a public extension symbol is actually requested.
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "drawing": (".drawing", None),
+    "DiagramRenderer": (".drawing", "DiagramRenderer"),
+    "FeynmanDiagram": (".diagrams", "FeynmanDiagram"),
+    "TikzRenderer": (".drawing_tikz", "TikzRenderer"),
+    "LaTeXFormatter": (".latex", "LaTeXFormatter"),
+    "default_external_label": (".render_labels", "default_external_label"),
+    "default_vertex_label": (".render_labels", "default_vertex_label"),
+    "resolve_label": (".render_labels", "resolve_label"),
+    "compute_layout": (".render_layout", "compute_layout"),
+    "LABEL_COMPACT": (".render_style", "LABEL_COMPACT"),
+    "LABEL_FULL": (".render_style", "LABEL_FULL"),
+    "LABEL_TIME_F": (".render_style", "LABEL_TIME_F"),
+    "LabelStyle": (".render_style", "LabelStyle"),
+    "LayoutParams": (".render_style", "LayoutParams"),
+    "NodeStyle": (".render_style", "NodeStyle"),
+    "PropagatorStyle": (".render_style", "PropagatorStyle"),
+    "RenderStyle": (".render_style", "RenderStyle"),
+    "default_style": (".render_style", "default_style"),
+    "grayscale_style": (".render_style", "grayscale_style"),
+    "minimal_style": (".render_style", "minimal_style"),
+    "publication_style": (".render_style", "publication_style"),
+    "SelfConsistencyResult": (".selfconsistency", "SelfConsistencyResult"),
+    "max_abs_distance": (".selfconsistency", "max_abs_distance"),
+    "solve_self_consistency": (".selfconsistency", "solve_self_consistency"),
+    "SpectralDensity": (".spectral", "SpectralDensity"),
+    "SpectralPropagatorCache": (".spectral", "SpectralPropagatorCache"),
+    "spectral_cache": (".spectral", "spectral_cache"),
+    "GaussianQuadratic": (".quadratic", "GaussianQuadratic"),
+    "GaussianQuadraticFamily": (".quadratic", "GaussianQuadraticFamily"),
+    "GaussianQuadraticStatistics": (".quadratic", "GaussianQuadraticStatistics"),
+    "GaussianSpectralTail": (".quadratic", "GaussianSpectralTail"),
+    "OUWhiteCumulant": (".white_cumulant", "OUWhiteCumulant"),
+}
+
+# Clear cached deferred bindings so ``importlib.reload(sft_wick)`` re-observes
+# reloaded extension submodules on next attribute access without eager loading.
+for _lazy_name in _LAZY_EXPORTS:
+    globals().pop(_lazy_name, None)
+del _lazy_name
 
 __all__ = [
     "GaussianQuadratic",
@@ -267,14 +306,16 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    """Load Matplotlib only when its public renderer/module is requested."""
-    if name in ("DiagramRenderer", "drawing"):
-        module = _import_module(".drawing", __name__)
-        value = module.DiagramRenderer if name == "DiagramRenderer" else module
+    """Load extension modules on demand when a deferred public export is requested."""
+    target = _LAZY_EXPORTS.get(name)
+    if target is not None:
+        mod_name, attr = target
+        module = _import_module(mod_name, __name__)
+        value = module if attr is None else getattr(module, attr)
         globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"DiagramRenderer", "drawing"})
+    return sorted(set(globals()) | _LAZY_EXPORTS.keys())
