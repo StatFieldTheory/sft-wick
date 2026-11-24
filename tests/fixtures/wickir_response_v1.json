@@ -1,0 +1,108 @@
+{
+  "conventions": {
+    "R_endpoint_order": [
+      "physical",
+      "response"
+    ],
+    "bare_to_msr": {
+      "initial_mean_observable": "+i",
+      "initial_mean_translated": "inherit",
+      "kramers_moyal": "-(i^m)/m! (m=n_psi)",
+      "local_drift": "-i",
+      "multiplicative_covariance": "1/2",
+      "nonlocal_cumulant": "-(i^m)/m! (m=rank)",
+      "stratonovich_drift": "-i"
+    },
+    "coupling_input": "msr_adjusted",
+    "iso_C": false,
+    "iso_C_scalar": "common_diagonal",
+    "iso_R": true,
+    "ito": true,
+    "numeric_response_phase": "(-i)^n_response",
+    "observable_phase": "i^n_external_response",
+    "observable_time": {
+      "default_pinned_time": "t_final",
+      "integrate_over": [
+        "y"
+      ],
+      "integration_ceiling": "max(t_final, *external_times.values())",
+      "swept_external_ceiling": "t_final",
+      "t_min": 0.2
+    },
+    "response_phase": true,
+    "target": "moment",
+    "theta_at_zero": 0
+  },
+  "diagram": {
+    "coupling_sum": {
+      "denominator": 1,
+      "numerator": 1,
+      "type": "rational"
+    },
+    "equal_time_aliases": [],
+    "integration_vars": [],
+    "n_external_response": 1,
+    "n_response": 1,
+    "propagators": [
+      {
+        "index_left": null,
+        "index_right": null,
+        "kind": "R",
+        "spatial_left": "x",
+        "spatial_right": "y",
+        "type": "propagator"
+      }
+    ],
+    "r_absorbed_pairs": [],
+    "rational_prefactor": {
+      "denominator": 1,
+      "numerator": 1,
+      "type": "rational"
+    },
+    "summation_indices": [],
+    "vertex_types": []
+  },
+  "evaluation": {
+    "external_times": {
+      "x": 2.0
+    },
+    "n_components": 1,
+    "positions": null,
+    "rejection": null,
+    "t_final": 1.0
+  },
+  "schema": "wickir/v1",
+  "spatial_structure": {
+    "c_propagators": [],
+    "direction_groups": [
+      [
+        "x",
+        "y"
+      ]
+    ],
+    "direction_integration_vars": [],
+    "direction_map": {
+      "x": "n_x",
+      "y": "n_x"
+    },
+    "equal_time_aliases": [],
+    "external_points": [
+      "x",
+      "y"
+    ],
+    "r_absorbed_pairs": [],
+    "r_propagators": [
+      [
+        "x",
+        "y"
+      ]
+    ],
+    "time_integration_vars": [],
+    "time_orderings": [
+      [
+        "y",
+        "x"
+      ]
+    ]
+  }
+}

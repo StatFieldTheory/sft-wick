@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9615 tests** in 178 files (parametrised
+The suite has **9718 tests** in 182 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -416,7 +416,7 @@ Propagator numerics
 Integrators
 -----------
 
-*2932 tests in 69 files.*
+*3035 tests in 73 files.*
 
 .. list-table::
    :header-rows: 1
@@ -882,7 +882,7 @@ Integrators
      - the import statements; sys.modules of a fresh interpreter
      - none
      - exact
-     - 5
+     - 8
      - 0
    * - ``test_validation_lower.py``
      - the lowering of a ModelSpec onto sft-wick (validation/lower.py, the closed form of C in validation/lowering_parts.py): the closed-form integrals of C against mpmath at resonant, negative and large rates; each method of the triangle integral and of its moments against the others at every switch between them; C before t_min; the closed-form C against the oracle's free two-time function and against the noise callables integrated by quadrature; package against oracle channel by channel for the source, F, G, static and white cumulants, white and exponential Poisson pulses, Stratonovich multiplicative noise beside white noise, loaded OU blocks in 3-D, one component, diagonal blocks under the default diag_C, two times, integrated legs and the joint cumulant at the scale of its cancellation, pinned by hand; the C routes; orders, refused legs and refused noise; QMC errors added in quadrature; the comparison rules, the declared tolerances and negative controls for raw moments and joint cumulants
@@ -912,6 +912,34 @@ Integrators
      - 0 (bitwise)
      - 64
      - 5
+   * - ``test_wickir_eval.py``
+     - cross-implementation WickIR v1 second evaluator: three-way parity against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, and refusal parity with production to_ir
+     - independent Ito moment hierarchy (validation/hierarchy.py) and sft_wick GL
+     - independent code
+     - 1e-12 relative / 1e-14 absolute parity; >1e-3 mutation witnesses
+     - 10
+     - 0
+   * - ``test_wickir_eval_quadrature.py``
+     - Causal interval bounds under time rescaling, kernel buffer ownership, component compatibility, and response-phase projection
+     - analytic causal volumes, matrix entries and phase identities
+     - exact analytic
+     - floating-point analytic agreement and exact refusal codes
+     - 56
+     - 0
+   * - ``test_wickir_eval_records.py``
+     - WickIR input snapshots, version and phase metadata, alias validity, and comparison of the complete exported topology before integration
+     - WickIR wire conventions and explicit topology of small graphs
+     - self consistency
+     - exact
+     - 27
+     - 0
+   * - ``test_wickir_eval_standalone.py``
+     - standalone NumPy-only WickIR v1 second evaluator: golden fixtures, explicit wickir/v1.1 delayed-field rejection, structural divergence reporting before integration, bare-to-MSR conversions, analytic response witness, Ito exact-zero and refusal semantics
+     - closed-form analytic response integral and WickIR v1 specification
+     - exact analytic
+     - 1e-14 absolute analytic; exact refusal codes
+     - 7
+     - 0
 
 Workflow and YAML
 -----------------
@@ -1502,13 +1530,13 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 87
+     - 89
    * - independent code
-     - 41
+     - 42
    * - simulation
      - 0
    * - self consistency
-     - 18
+     - 19
    * - none
      - 32
 
