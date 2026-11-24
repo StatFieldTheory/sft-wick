@@ -338,6 +338,23 @@ def test_free_first_term_with_required_predecessor_losses(demo1_system, monkeypa
     assert sources[:2 * losses + 1] == xs + ys + ["s"]
 
 
+def test_free_first_term_counts_only_gains_that_can_start(demo1_system, monkeypatch):
+    # With both edges from every x fixed, its y can only repay that x's loss.
+    # Neither g nor h can borrow the other gain to start above the initial stock.
+    pairs = 10
+    stock = pairs + 3
+    gain = pairs + 2
+    xs = [f"x{i}" for i in range(pairs)]
+    ys = [f"y{i}" for i in range(pairs)]
+    zs = [f"z{i}" for i in range(pairs)]
+    physical = xs + xs + ys + ["s"] * stock + ["g"] * (4 + gain) + ["h"] * (stock + 1 + gain) + ys
+    response = ys + zs + ["g"] * (pairs + 4) + ["h"] * (stock + 1) + ["q"] * (stock + 2 * gain - pairs)
+    for x, y in zip(xs, ys):
+        response.extend([x, y])
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**16)
+    assert sources[:2 * pairs] == xs + xs[:-1] + [ys[0]]
+
+
 def test_free_partner_selection_preserves_required_response_slots(demo1_system):
     # Selecting c for the first response b requires both remaining responses
     # at c to use separate a slots. The two b slots then form the covariance.
