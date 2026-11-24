@@ -138,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     versions_p.add_argument("--baseline", type=Path, required=True)
     versions_p.add_argument("--candidate", type=Path, required=True)
     versions_p.add_argument("--declared", type=Path)
+    versions_p.add_argument("--references", type=Path, help="Independent reference values by physical row.")
+    versions_p.add_argument("--gate", choices=("default-change", "deprecation"))
+    versions_p.add_argument("--candidate-corpus", type=Path, help="Cases exercising a replacement route.")
     versions_p.add_argument("--json", dest="report", type=Path, required=True)
     versions_p.add_argument("--timeout", type=float, default=300.0)
     versions_p.add_argument(
@@ -329,6 +332,9 @@ def _cmd_compare_versions(args) -> int:
             args.candidate,
             args.report,
             declared=args.declared,
+            references=args.references,
+            gate=args.gate,
+            candidate_corpus=args.candidate_corpus,
             timeout=args.timeout,
             force=args.force,
         )

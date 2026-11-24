@@ -246,3 +246,183 @@ def test_version_gate_hashes_the_input_that_was_parsed(tmp_path, monkeypatch):
     assert code == 1
     assert report["input_sha256"][str(config.resolve())] == hashlib.sha256(original).hexdigest()
     assert report["input_sha256_after"][str(config.resolve())] != hashlib.sha256(original).hexdigest()
+
+
+@pytest.mark.heavy
+@pytest.mark.parametrize(("case", "file", "before", "after", "old", "new"), [
+    ("exponential", "workflow/closed_forms.py", "egd * 2.0 * tl", "egd * (2.0 + 1e-10) * tl",
+     2.0 / math.e, 2.0 / math.e + 1e-10),
+    ("table", "workflow/config.py", 'interp_method: str = "linear"', 'interp_method: str = "nearest"',
+     1.125, 1.0),
+], ids=["exponential-coefficient", "table-interpolator-default"])
+def test_default_change_gate_rejects_declared_regression_on_real_workflow(
+    tmp_path, case, file, before, after, old, new,
+):
+    """The ordinary gate accepts the very same movement that the direction gate rejects."""
+    import shutil
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    corpus_dir = root / "tools/drift_corpus/defaults"
+    candidate = tmp_path / "candidate"
+    package = candidate / "sft_wick"
+    shutil.copytree(root / "src/sft_wick", package, ignore=shutil.ignore_patterns("__pycache__"))
+    target = package / file
+    source = target.read_text()
+    assert source.count(before) == 1
+    target.write_text(source.replace(before, after))
+    declared = tmp_path / "declarations.yaml"
+    declared.write_text(f"changes:\n- {{case: {case}, where: {{}}, kind: moved, reason: planted change}}\n")
+    args = ("--references", corpus_dir / "references.yaml", "--declared", declared)
+    for gate, expected_code in (((), 0), (("--gate", "default-change"), 1)):
+        code, report = _compare(corpus_dir / "cases.yaml", root, candidate,
+                                tmp_path / f"report-{expected_code}.json", *args, *gate)
+        assert code == expected_code, report
+        rows = {c["id"]: c["rows"][0] for c in report["cases"]}
+        affected = rows.pop(case)
+        assert affected["baseline"]["value"] == pytest.approx(old, rel=3e-15, abs=0)
+        assert affected["candidate"]["value"] == pytest.approx(new, rel=3e-15, abs=0)
+        assert affected["declared"]
+        assert affected["classification"] == "moved"
+        assert affected["reference_verdict"] == "away from reference"
+        control, = rows.values()
+        assert control["classification"] == "bitwise"
+        assert control["reference_verdict"] == "unchanged"
+
+
+def test_reference_gate_keeps_qmc_measurement_and_conservatively_handles_bounds(tmp_path):
+    baseline = _install(tmp_path / "old", {0: (1.0, .2), 1: (1.0, .2), 2: (1.0, .2)}, "0.5")
+    candidate = _install(tmp_path / "new", {0: (1.1, .2), 1: (1.1, .2), 2: (1.1, .2)}, "0.7")
+    _config(tmp_path / "qmc.yaml")
+    corpus = _corpus(tmp_path, "{id: probe, config: qmc.yaml}")
+    declared = tmp_path / "declared.yaml"
+    declared.write_text("changes:\n- {case: probe, where: {}, kind: redrawn, reason: sampler}\n")
+    refs = tmp_path / "refs.yaml"
+    refs.write_text("""references:
+- {case: probe, where: {x: 0}, value: 1.2, source: exact}
+- {case: probe, where: {x: 1}, value: 1.2, source: exact, baseline_bound: .01, candidate_bound: .01, bound_source: certified}
+- {case: probe, where: {x: 2}, value: 1.2, source: exact, baseline_bound: .06, candidate_bound: .06, bound_source: certified}
+""")
+    code, report = _compare(corpus, baseline, candidate, tmp_path / "report.json", "--gate",
+                            "default-change", "--declared", declared, "--references", refs)
+    assert code == 1
+    rows = _rows(report)
+    assert [r["reference_verdict"] for r in rows.values()] == [
+        "indeterminate", "toward reference", "indeterminate",
+    ]
+    assert all(r["measured_classification"] == "within uncertainty" and
+               r["classification"] == "redrawn" for r in rows.values())
+    assert rows[1]["ok"]
+
+
+def test_deprecation_compares_distinct_routes_with_calibrated_row_coverage(tmp_path):
+    baseline = _install(tmp_path / "pkg", {}, "0.7")
+    for route, value in (("retired", 1.0), ("replacement", 1.025)):
+        (tmp_path / f"{route}.py").write_text(
+            f"def run():\n    return [dict(coordinates=dict(x=0), value={value}, error=None)]\n")
+        (tmp_path / f"{route}.yaml").write_text(
+            f"cases:\n- {{id: probe, driver: {route}.py, method: exact}}\n")
+    old = tmp_path / "retired.yaml"
+    new = tmp_path / "replacement.yaml"
+    refs = tmp_path / "ref.yaml"
+    declared = tmp_path / "decl.yaml"
+    declared.write_text("changes:\n- {case: probe, where: {}, kind: moved, reason: replacement}\n")
+    options = ("--candidate-corpus", new, "--gate", "deprecation", "--declared", declared, "--references", refs)
+
+    def run(allowance, name):
+        ref = {"case": "probe", "where": {"x": 0}, "value": 1.025, "source": "exact"}
+        if allowance is not None:
+            ref.update(replacement_atol=allowance, calibration="independent interval of validity")
+        refs.write_text(json.dumps({"references": [ref]}))
+        return _compare(old, baseline, baseline, tmp_path / f"{name}.json", *options)
+
+    assert run(None, "missing")[0] == 1
+    assert run(.02, "outside")[0] == 1
+    code, report = run(.03, "inside")
+    assert code == 0
+    assert report["schema"] == 2
+    assert _rows(report)[0]["reference_verdict"] == "toward reference"
+    assert report["input_sha256"][str(refs)] == hashlib.sha256(refs.read_bytes()).hexdigest()
+    assert str(tmp_path / "replacement.py") in report["input_sha256"]
+    assert _compare(old, baseline, baseline, tmp_path / "same.json", "--gate",
+                    "deprecation", "--references", refs)[0] == 1
+    assert _compare(old, baseline, baseline, tmp_path / "different-inputs.json", "--gate",
+                    "default-change", "--references", refs, "--candidate-corpus", new)[0] == 1
+    new.write_text(new.read_text().replace("id: probe", "id: unrelated"))
+    assert _compare(old, baseline, baseline, tmp_path / "uncovered.json", *options)[0] == 1
+
+
+@pytest.mark.parametrize("where, repeat, message", [
+    ({"x": 9}, False, "matched 0 rows"),
+    ({}, False, "matched 2 rows"),
+    ({"x": 0}, True, "several references"),
+])
+def test_reference_selector_must_identify_one_physical_row(tmp_path, where, repeat, message):
+    package = _install(tmp_path / "pkg", {0: (1.0, 0), 1: (2.0, 0)}, "0.7")
+    _config(tmp_path / "gl.yaml", method="gauss_legendre")
+    corpus = _corpus(tmp_path, "{id: probe, config: gl.yaml}")
+    ref = dict(case="probe", where=where, value=1.0, source="exact")
+    refs = tmp_path / "refs.yaml"
+    refs.write_text(json.dumps({"references": [ref] * (2 if repeat else 1)}))
+    code, report = _compare(corpus, package, package, tmp_path / "report.json", "--references", refs)
+    assert code == 1
+    assert any(message in failure for failure in report["failures"])
+
+
+@pytest.mark.parametrize("old,new,ref,expected", [
+    (1.0, -1.0, 0.0, "indeterminate"),
+    (1e-310, 2e-310, 0.0, "away from reference"),
+    (-1.7e308, -1.6e308, 1.7e308, "toward reference"),
+    (1.0 - 4e-16, 1.0 + 4e-16, 1.0, "unchanged"),
+])
+def test_reference_distance_extremes_and_symmetric_rows(old, new, ref, expected):
+    from sft_wick.workflow._version_reference import reference_check
+
+    row = dict(baseline=dict(value=old), candidate=dict(value=new), measured_classification="moved")
+    reference_check(row, {"value": ref}, requires_bounds=False, gate=None, roundoff=4.5e-16)
+    assert row["reference_verdict"] == expected
+    assert row["baseline_abs_error"] > 0
+    json.dumps(row, allow_nan=False)
+
+@pytest.mark.parametrize("kind", ["config", "driver", "wheel"])
+def test_deprecation_refuses_relocated_identical_code_and_corpus(tmp_path, kind):
+    import shutil
+
+    old = _install(tmp_path / "old" / "src", {0: (1.0, 0.0)}, "0.7")
+    new = tmp_path / "copy"
+    shutil.copytree(old, new)
+    if kind == "wheel":
+        wheel = tmp_path / "copy.whl"
+        with ZipFile(wheel, "w") as archive:
+            for file in new.rglob("*.py"):
+                archive.write(file, file.relative_to(new))
+        new = wheel
+    # Installed metadata and corpus comments have no effect on the route.
+    (old.parent / "pyproject.toml").write_text("# source distribution\n")
+    corpora = []
+    for side in ("before", "after"):
+        directory = tmp_path / side
+        directory.mkdir()
+        if kind == "driver":
+            (directory / f"{side}.py").write_text(
+                "def run():\n    return [dict(coordinates={'x': 0}, value=1.0, error=None)]\n")
+            method = "exact" if side == "before" else "gauss_legendre"
+            # A provenance file may differ without being read by run().
+            (directory / f"{side}.dat").write_text(f"Archived notes for {side}")
+            case = f"{{id: probe, driver: {side}.py, method: {method}, inputs: [{side}.dat]}}"
+        else:
+            (directory / f"{side}.py").write_text("COUPLING = 1\n")
+            cfg = _config(directory / f"{side}.yaml", method="gauss_legendre")
+            cfg.write_text(cfg.read_text() + f"module: {side}.py\n# {side} package\n")
+            case = f"{{id: probe, config: {side}.yaml}}"
+        corpora.append(_corpus(directory, case))
+    refs = tmp_path / "ref.yaml"
+    refs.write_text("""references:
+- {case: probe, where: {x: 0}, value: 1.0, source: exact, replacement_atol: 0, calibration: exact}
+""")
+    code, report = _compare(corpora[0], old, new, tmp_path / "report.json",
+                            "--candidate-corpus", corpora[1], "--references", refs, "--gate", "deprecation")
+    assert code == 1 and not report["ok"]
+    assert report["baseline"]["package_sha256"] == report["candidate"]["package_sha256"]
+    assert not _rows(report)[0]["ok"]
+    assert "same package code and execution input" in _rows(report)[0]["replacement_failure"]

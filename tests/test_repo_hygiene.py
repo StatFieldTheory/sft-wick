@@ -22,11 +22,13 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+
+from tests._import_contract import import_uses
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -359,7 +361,7 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 9682
+EVALUATE_MAX_LINES = 9653
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).
@@ -367,58 +369,8 @@ EXTRACTED_EVALUATE_HELPERS: tuple[str, ...] = (
     "src/sft_wick/_c_tables.py",
     "src/sft_wick/_causal_times.py",
     "src/sft_wick/_eval_guards.py",
+    "src/sft_wick/_cache_accessors.py",
 )
-
-
-def _import_targets(source: str, package: str) -> Iterator[str]:
-    """Module or member names used by imports anywhere in this source."""
-    nodes = list(ast.walk(ast.parse(source)))
-    attributes = {node.value: node.attr for node in nodes if isinstance(node, ast.Attribute)}
-    loaders = {"__import__"}
-    roots = set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for name in node.names:
-                # An unaliased dotted import binds the first component. An
-                # aliased import binds the complete module to its alias.
-                bound_module = name.name if name.asname else name.name.split(".", 1)[0]
-                local = name.asname or bound_module
-                if bound_module == "importlib":
-                    loaders.add(local + ".import_module")
-                if bound_module == "sft_wick":
-                    roots.add(local)
-                yield name.name
-        elif isinstance(node, ast.ImportFrom):
-            module = resolve_name("." * node.level + (node.module or ""), package)
-            for name in node.names:
-                if module == "importlib" and name.name == "import_module":
-                    loaders.add(name.asname or name.name)
-                yield f"{module}.{name.name}"
-
-    for node in nodes:
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            if node.value.id in roots:
-                yield "sft_wick." + node.attr
-        if isinstance(node, ast.Call) and ast.unparse(node.func) in loaders:
-            args = {kw.arg: kw.value for kw in node.keywords}
-            name = node.args[0] if node.args else args.get("name")
-            if isinstance(name, ast.Constant) and isinstance(name.value, str):
-                anchor = node.args[1] if len(node.args) > 1 else args.get("package")
-                relative_to = anchor.value if isinstance(anchor, ast.Constant) else package
-                if ast.unparse(node.func) == "__import__":
-                    level = node.args[4] if len(node.args) > 4 else args.get("level")
-                    dots = level.value if isinstance(level, ast.Constant) else 0
-                    target = resolve_name("." * dots + name.value, package)
-                    members = node.args[3] if len(node.args) > 3 else args.get("fromlist")
-                    if isinstance(members, (ast.Tuple, ast.List)):
-                        for member in members.elts:
-                            if isinstance(member, ast.Constant) and isinstance(member.value, str):
-                                yield f"{target}.{member.value}"
-                else:
-                    target = resolve_name(name.value, relative_to)
-                yield target
-                if target == "sft_wick" and node in attributes:
-                    yield f"{target}.{attributes[node]}"
 
 
 def _evaluate_dependency(module: str, source: str) -> list[str]:
@@ -438,7 +390,7 @@ def _evaluate_dependency(module: str, source: str) -> list[str]:
     visited = {module}
     while pending:
         text, anchor, chain = pending.pop()
-        for target in _import_targets(text, anchor):
+        for _, target in import_uses(ast.parse(text), anchor, chain[-1]):
             if not target.startswith(package + "."):
                 continue
             if target == "sft_wick.*":
@@ -591,3 +543,144 @@ def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
          str(ROOT / "src/sft_wick/__init__.py")],
         cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, check=True,
     )
+
+
+#: Package-relative names. The root facade may export either layer; all other
+#: new modules count towards the core budget until explicitly classified.
+EXT_MODULES = frozenset("""
+    quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
+    white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
+    diagrams drawing drawing_tikz render_style render_layout render_labels latex
+""".split())
+LAZY_ADAPTERS = {
+    ("perturbation", "PerturbativeResult.draw_diagrams", "diagrams"),
+    ("perturbation", "PerturbativeResult.draw_diagrams", "drawing"),
+    ("perturbation", "DiagramInfo.to_feynman_diagram", "diagrams"),
+    ("workflow.expansion", "Expansion.plot", "drawing"),
+}
+# Only these hosts may load user-supplied files by path.
+FILE_IMPORTS = {
+    ("workflow.config", "_load_callable_from_module", "file loader importlib.util.spec_from_file_location"),
+    ("workflow.config", "_load_callable_from_module", "dynamic module lookup"),
+    ("workflow._version_worker", "_run", "file loader runpy.run_path"),
+}
+# Deliberate budget changes require a per-module delta and a reason in review.
+CORE_MAX_LINES = 46045
+
+
+def _package_sources(root=None):
+    if root is None:
+        root = ROOT / "src" / "sft_wick"
+    modules = {}
+    for path in root.rglob("*.py"):
+        module = ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
+        if module in modules:
+            raise ValueError(f"{modules[module]} and {path} share module name {module}")
+        modules[module] = path
+    return modules
+
+
+def _facade_exports(tree):
+    # Includes TYPE_CHECKING declarations of the root's lazy exports. The
+    # drawing import tests exercise their runtime identities in a fresh process.
+    return {
+        name.asname or name.name: resolve_name("." * node.level + (node.module or ""), "sft_wick")
+        + "." + name.name
+        for node in tree.body
+        for node in (node.body if isinstance(node, ast.If) else [node])
+        if isinstance(node, ast.ImportFrom) and node.level
+        for name in node.names
+    }
+
+
+def _boundary_edges(module, package, tree, modules, exports, used_exports):
+    for scope, target in import_uses(tree, package, "sft_wick." + module):
+        if target.startswith("file loader ") or target == "dynamic module lookup":
+            yield module, scope, target
+            continue
+        if not target.startswith("sft_wick."):
+            continue
+        member = target.split(".")[1]
+        if member not in modules:
+            if member in ("__file__", "__version__"):
+                continue
+            if member not in exports:
+                yield module, scope, "unresolved facade name " + member
+                continue
+            used_exports.add(member)
+            target = exports[member]
+        relative = target.removeprefix("sft_wick.")
+        for ext in EXT_MODULES:
+            if relative == ext or relative.startswith(ext + "."):
+                yield module, scope, ext
+                break
+        if relative.endswith(".*"):
+            yield module, scope, "unresolved wildcard " + relative
+
+
+def test_RH12_core_imports_extensions_only_in_named_adapters():
+    paths = _package_sources()
+    assert EXT_MODULES <= paths.keys(), EXT_MODULES - paths.keys()
+    exports = _facade_exports(ast.parse(paths["__init__"].read_text(encoding="utf-8")))
+    edges, used_exports = set(), set()
+    for name in paths.keys() - EXT_MODULES - {"__init__"}:
+        path = paths[name]
+        package = "sft_wick." + name if path.name == "__init__.py" else ("sft_wick." + name).rpartition(".")[0]
+        edges.update(_boundary_edges(name, package, ast.parse(path.read_text(encoding="utf-8")),
+                                     paths, exports, used_exports))
+    facade = import_module("sft_wick")
+    for member in used_exports:
+        source, _, attr = exports[member].rpartition(".")
+        assert getattr(facade, member) is getattr(import_module(source), attr), member
+    expected = LAZY_ADAPTERS | FILE_IMPORTS
+    assert edges == expected, f"unexpected: {edges - expected}; obsolete: {expected - edges}"
+
+
+def test_RH12_detects_indirect_dynamic_and_eager_edges():
+    modules = {"spectral", "drawing", "workflow"}
+    exports = {"DiagramRenderer": "sft_wick.drawing.DiagramRenderer"}
+    for source, scope, target in (
+        ("from .spectral import SpectralPropagatorCache", "", "spectral"),
+        ("class C:\n from . import spectral", "", "spectral"),
+        ("from importlib import import_module as load\n"
+         "def run(x=load('.spectral', __package__)): pass", "", "spectral"),
+        ("import importlib as il\nclass C:\n @il.import_module('sft_wick.spectral').decorate\n"
+         " def run(self): pass", "", "spectral"),
+        ("def run():\n from sft_wick import DiagramRenderer", "run", "drawing"),
+        ("from sft_wick import DiagramRenderer as Renderer", "", "drawing"),
+        ("import sft_wick as sw\ndef run(): return sw.DiagramRenderer", "run", "drawing"),
+        ("def run():\n return __import__('sft_wick', fromlist=['spectral'])", "run", "spectral"),
+        ("import importlib as il\nil.import_module(name)", "", "unresolved facade name *"),
+        ("from sft_wick.workflow import *", "", "unresolved wildcard workflow.*"),
+        ("def run(): return __import__('sft_wick.workflow').DiagramRenderer", "run", "drawing"),
+        ("def a():\n import importlib as il\n il.import_module('.spectral', __package__)\n"
+         "def b():\n import math as il", "a", "spectral"),
+        ("def a():\n import sft_wick as sw\n return sw.DiagramRenderer\n"
+         "def b():\n import math as sw", "a", "drawing"),
+        ("import sys\ndef run(): return sys.modules['sft_wick'].DiagramRenderer", "run", "drawing"),
+        ("import sys\ndef run(): return sys.modules.pop('sft_wick.spectral', None)", "run", "spectral"),
+        ("import sys\ndef run(): return sys.modules.setdefault('sft_wick.spectral', None)", "run", "spectral"),
+        ("import sys\ndef run(): return getattr(sys.modules, 'get')('sft_wick.spectral')", "run", "unresolved facade name *"),
+        ("import sft_wick as sw\nrenderer = getattr(sw, key)", "", "unresolved facade name *"),
+        ("import importlib as il\nclass C:\n import math as il\n"
+         " def run(self): return il.import_module('sft_wick.spectral')", "C.run", "spectral"),
+        ("import importlib as il\nloader = getattr(il, 'import_module')", "", "unresolved facade name *"),
+    ):
+        assert ("workflow", scope, target) in set(
+            _boundary_edges("workflow", "sft_wick", ast.parse(source), modules, exports, set())
+        ), source
+
+
+def test_RH12_module_and_package_name_collision_is_visible(tmp_path):
+    (tmp_path / "duplicate.py").touch()
+    (tmp_path / "duplicate").mkdir()
+    (tmp_path / "duplicate/__init__.py").touch()
+    with pytest.raises(ValueError, match="share module name duplicate"):
+        _package_sources(tmp_path)
+
+
+def test_RH13_core_stays_within_its_reviewed_line_budget():
+    paths = _package_sources()
+    lines = sum(len(paths[name].read_text(encoding="utf-8").splitlines())
+                for name in paths.keys() - EXT_MODULES - {"__init__"})
+    assert lines <= CORE_MAX_LINES, f"core has {lines} physical lines; reviewed budget is {CORE_MAX_LINES}"

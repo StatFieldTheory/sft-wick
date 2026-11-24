@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9730 tests** in 182 files (parametrised
+The suite has **9751 tests** in 183 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -416,7 +416,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3040 tests in 73 files.*
+*3041 tests in 73 files.*
 
 .. list-table::
    :header-rows: 1
@@ -840,7 +840,7 @@ Integrators
      - closed-form spectral C of a two-node density; the erf and Gauss-Legendre C of test_custom_cache_aliasing; the same subclass without the write or the buffer; the plain cache
      - exact analytic
      - 1e-13 (closed form); 2e-4 through the 16 x 16 table; 1e-12; bit equality
-     - 43
+     - 44
      - 3
    * - ``test_validation_demo_package.py``
      - the package values committed for demos 4, 5 and 7, rebuilt from a ModelSpec through validation/lower.py: the 1,497 values whose route the lowering shares are counted, and up to five deterministic evaluations per demo part and integrator are rerun, covering every tag of demo 4's case table and a two-time case with distinct components
@@ -944,7 +944,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2778 tests in 50 files.*
+*2798 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1006,6 +1006,13 @@ Workflow and YAML
      - exact / 2e-4
      - 18
      - 6
+   * - ``test_deprecation.py``
+     - call behavior, warning metadata, and the replacement named by a tombstone
+     - a decorated test function with a known result and message
+     - none
+     - exact
+     - 1
+     - 0
    * - ``test_dry_run_counts.py``
      - exact unfiltered expansion counts printed before the only expansion, no component routing during preflight, filtered sweep estimate, order-zero class convention and multinomial weighting
      - cubic moment and connected Wick pairing counts and typed classes, plus the three sequences of a two-vertex action
@@ -1035,11 +1042,11 @@ Workflow and YAML
      - 39
      - 3
    * - ``test_generated_docs_in_sync.py``
-     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel
-     - the generator's own source, parsed; independent recomputation from budget.npz
-     - none
+     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows
+     - the generator's own source, parsed; independent recomputation from budget.npz and an analytical Brownian integral
+     - exact analytic
      - exact / displayed precision
-     - 5
+     - 6
      - 0
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle
@@ -1182,11 +1189,11 @@ Workflow and YAML
      - 9
      - 0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits
      - git ls-files and git log; physical line counts at the proposed revision and its baseline, static local import paths and a fresh interpreter; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
      - none
      - exact
-     - 48
+     - 52
      - 0
    * - ``test_resource_compare.py``
      - strict resource variants, complete ordered result/stability gates, input protection (duplicate keys, also in merged mappings, compared as the document read them; a document read as plain YAML reads it, each key once; a value holding itself), fresh serial measurement and failure receipts
@@ -1245,11 +1252,11 @@ Workflow and YAML
      - 135
      - 4
    * - ``test_version_compare.py``
-     - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, worker refusal and input protection
-     - known values from two toy installs and floating-point neighbor probes
+     - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection
+     - toy installs, floating-point neighbors and two physical workflow mutations with analytical references
      - exact analytic
      - exact decisions; test boundaries at the 4.5e-16 relative budget
-     - 10
+     - 24
      - 0
    * - ``test_workflow.py``
      - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps
@@ -1530,7 +1537,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 89
+     - 90
    * - independent code
      - 42
    * - simulation
@@ -1559,6 +1566,8 @@ Files with no reference
      - tools/degeneracy_witness.py: on a toy package whose mutant reads a kernel at the other leg order, a symmetric config is exercised and blind, an asymmetric one sees it, and configs that never run the changed line or run it with the condition false are not exercised; an if-test probe, a probe that raises, a mutant that raises, per-row attribution, the R-cache decision at the cache's kind, a changed result with the condition false is an error, and a package loaded from outside the tree is refused; the tolerance rule at its relative term, its floor and its boundary, a value moved with the condition off or missing on one side is an error, outcomes of arrays and messages compare, changed lines are numbered in the mutant file; docs/verification/blind_spots.json names the eight entries and every config with its tolerance, each row and cell state and the summary follow from the stored values, demo 1 to 3 cells match the CHANGELOG and demo notes, demo 4 has no exercised, blind cell, and the checker reports a tampered record
    * - ``test_demo2_budget_cache.py``
      - refined demo2 channel caches recheck the requested grid and current accuracy target; incomplete or inaccurate rows cannot pass verification
+   * - ``test_deprecation.py``
+     - call behavior, warning metadata, and the replacement named by a tombstone
    * - ``test_drawing_style.py``
      - matplotlib renderer, style abstractions, labels, layout
    * - ``test_drawing_tikz.py``
@@ -1567,8 +1576,6 @@ Files with no reference
      - linear vs cubic C-table interpolation on steep tails
    * - ``test_fields.py``
      - Field / FieldOperator construction, unique UIDs, component indices
-   * - ``test_generated_docs_in_sync.py``
-     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle
    * - ``test_latex_local_coupling.py``
@@ -1594,7 +1601,7 @@ Files with no reference
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits
    * - ``test_resource_controls.py``
      - pure configuration resource scopes and conditional/bypass statuses; connected dry-run target
    * - ``test_validate_run_parity.py``

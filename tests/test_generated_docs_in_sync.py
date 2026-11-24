@@ -195,3 +195,50 @@ def test_demo2_diagonal_figure_includes_every_listed_channel(monkeypatch):
         assert any(np.shape(line.get_ydata()) == want.shape
                    and np.allclose(line.get_ydata(), want, rtol=1e-13, atol=1e-20)
                    for line in axis.lines), "figure omits a nonzero channel from its total"
+
+
+def test_release_ledger_uses_the_recorded_inputs_and_values():
+    import hashlib
+    import json
+    import runpy
+    from fractions import Fraction
+
+    tool = runpy.run_path(str(REPO / "tools/release_ledger.py"))
+    docs = REPO / "docs/verification"
+    ledger = json.loads((docs / "release_drift.json").read_text())
+    published = (docs / "release_drift.rst").read_text()
+    assert tool["render"](ledger) == published
+    assert set(ledger["input_sha256"]) == {
+        "v061-v070.yaml", "v061-v070-declared.yaml", "v061-v070-references.yaml",
+        "brownian/gl.yaml", "brownian/nquad.yaml", "brownian/qmc.yaml",
+    }
+    for name, digest in ledger["input_sha256"].items():
+        path = REPO / "tools/drift_corpus" / name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
+
+    # The order-zero Brownian integral is piecewise linear in the swept time.
+    # The exact rational reference also checks the rounded value in the input.
+    expected = {(case, t) for case in ("brownian-gl", "brownian-qmc", "brownian-nquad")
+                for t in (0.65, 1.4)}
+    rows = ledger["rows"]
+    assert {(row["case"], row["coordinates"]["t_y"]) for row in rows} == expected
+    assert len(rows) == len(expected)
+    for row in rows:
+        ty = Fraction(str(row["coordinates"]["t_y"]))
+        window = ty - Fraction("0.2")
+        reference = float(window**2 / 2 + (Fraction("1.4") - ty) * window)
+        assert row["reference"]["value"] == reference
+        for side in ("baseline", "candidate"):
+            assert row[f"{side}_abs_error"] == abs(row[side] - reference)
+        if row["case"] == "brownian-gl" and ty == Fraction("0.65"):
+            assert row["reference_verdict"] == "toward reference"
+            assert row["candidate_abs_error"] < row["baseline_abs_error"]
+            assert ledger["declarations"][row["declaration"]]["kind"] == "moved"
+        else:
+            assert row["classification"] == "bitwise"
+            assert row["baseline"].hex() == row["candidate"].hex()
+
+    qmc = next(row for row in rows if row["case"] == "brownian-qmc"
+               and row["coordinates"]["t_y"] == 0.65)
+    qmc["candidate_error_estimate"] = 8.0
+    assert tool["render"](ledger) != published

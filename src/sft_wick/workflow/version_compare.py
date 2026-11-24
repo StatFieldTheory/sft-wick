@@ -12,9 +12,11 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
+from ._version_reference import reference_check, validate_references
 from ._version_worker import _coordinate, _key, _normalize_rows, _row_key
 from .resource_compare import (
     _THREAD_ENV,
@@ -154,12 +156,13 @@ def _extract_wheel(path, destination):
         raise ValueError(f"invalid wheel {path}: {exc}") from exc
 
 
-def _tree_fingerprint(root):
+def _tree_fingerprint(root, *, package_only=False):
     files = _source_files(root / "sft_wick")
-    metadata = (root.parent if root.name == "src" else root) / "pyproject.toml"
-    if metadata.is_file():
-        files.add(metadata)
-    files.update(root.glob("sft_wick-*.dist-info/METADATA"))
+    if not package_only:
+        metadata = (root.parent if root.name == "src" else root) / "pyproject.toml"
+        if metadata.is_file():
+            files.add(metadata)
+        files.update(root.glob("sft_wick-*.dist-info/METADATA"))
     manifest = []
     for file in sorted(files):
         relative = os.path.relpath(file, root)
@@ -245,9 +248,9 @@ def _classify(baseline, candidate, qmc):
     return "moved"
 
 
-def _matching_declarations(declarations, name, coordinates):
+def _matching_selectors(entries, name, coordinates):
     return [
-        index for index, item in enumerate(declarations)
+        index for index, item in enumerate(entries)
         if item["case"] == name and all(
             key in coordinates and _key(coordinates[key]) == _key(value)
             for key, value in item["where"].items()
@@ -255,7 +258,7 @@ def _matching_declarations(declarations, name, coordinates):
     ]
 
 
-def _compare_case(name, old, new, declarations, used):
+def _compare_case(name, old, new, declarations, used, *, extended=False):
     result = {"id": name, "baseline": {k: v for k, v in old.items() if k != "rows"},
               "candidate": {k: v for k, v in new.items() if k != "rows"}}
     if not old["ok"] or not new["ok"]:
@@ -276,7 +279,7 @@ def _compare_case(name, old, new, declarations, used):
             classification = _classify(baseline, candidate, qmc)
             row.update(classification=classification, ok=classification not in _MOVEMENTS)
             if classification in _MOVEMENTS:
-                matches = _matching_declarations(declarations, name, coordinates)
+                matches = _matching_selectors(declarations, name, coordinates)
                 if len(matches) == 1:
                     index = matches[0]
                     change = declarations[index]
@@ -290,9 +293,61 @@ def _compare_case(name, old, new, declarations, used):
                             row["classification"] = "redrawn"
                 elif matches:
                     row["failure"] = "several declarations match this row"
+        if extended:
+            row["measured_classification"] = (
+                classification if baseline is not None and candidate is not None
+                else row["classification"]
+            )
         rows.append(row)
     return dict(result, classification="compared", rows=rows,
                 ok=all(row["ok"] for row in rows))
+
+
+def _apply_reference_gate(result, refs, matches, gate):
+    """Attach the independent reference test without overriding declaration failures."""
+    failures = []
+    name = result["id"]
+    selectors = [_matching_selectors(refs, name, row["coordinates"]) for row in result["rows"]]
+    counts = Counter(i for indices in selectors for i in indices)
+    matches.update(counts)
+    # A driver may supply a free-form method name. Only known deterministic
+    # evaluators can make a direction claim without external hard bounds.
+    requires_bounds = any(side.get("method") not in {"gauss_legendre", "nquad", "exact"}
+                          for side in (result["baseline"], result["candidate"]))
+    for row, indices in zip(result["rows"], selectors):
+        unique = len(indices) == 1 and counts[indices[0]] == 1
+        ref = refs[indices[0]] if unique else None
+        failure = reference_check(row, ref, requires_bounds=requires_bounds, gate=gate, roundoff=_ROUND_OFF)
+        if len(indices) > 1:
+            failure = "several references match this row"
+        elif indices and not unique:
+            failure = "reference selector matches several physical rows"
+        if failure:
+            row["reference_failure"] = failure
+            row["ok"] = result["ok"] = False
+            failures.append(f"{name} {row['coordinates']}: {failure}")
+    return failures
+
+
+def _execution_input(case):
+    """Content of the entry point and its named inputs, independent of checkout location."""
+    if "driver" in case:
+        # The driver's method label annotates its result; the worker runs the file.
+        return ("driver", _hash(Path(case["driver"])))
+
+    base = Path(case["base_dir"])
+
+    def contents(value, key=None):
+        if isinstance(value, dict):
+            return {k: contents(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [contents(item) for item in value]
+        if isinstance(value, str):
+            for file in _known_files({key: value}, base):
+                return ("module", _hash(file) if file.is_file() else None)
+        return value
+
+    return ("config", contents(case["config"]))
 
 
 def _input_hashes(paths):
@@ -306,6 +361,9 @@ def compare_versions(
     report: str | Path,
     *,
     declared: str | Path | None = None,
+    references: str | Path | None = None,
+    gate: str | None = None,
+    candidate_corpus: str | Path | None = None,
     timeout: float = 300.0,
     force: bool = False,
 ) -> dict:
@@ -314,13 +372,40 @@ def compare_versions(
     Write the per-row values, decisions and input identities to a JSON
     report. An undeclared change beyond round-off, a missing physical row,
     or a failed worker leaves the returned report's ``ok`` false.
+
+    With ``references``, each selector must identify exactly one physical
+    row. ``default-change`` requires every movement to be declared and
+    resolved as unchanged or toward its reference. ``deprecation`` checks
+    every row against its calibrated absolute replacement tolerance.
+    Supply ``candidate_corpus`` to exercise a distinct replacement route.
+    Sampling error estimates alone cannot certify a movement or replacement.
     """
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
     corpus, baseline, candidate, report = (Path(p).resolve() for p in (corpus, baseline, candidate, report))
     declared = None if declared is None else Path(declared).resolve()
+    if gate not in (None, "default-change", "deprecation"):
+        raise ValueError("gate must be default-change, deprecation or None")
+    if gate is not None and references is None:
+        raise ValueError(f"{gate} requires a references file")
+    if gate == "default-change" and candidate_corpus is not None:
+        raise ValueError("default-change compares one frozen corpus on both sides")
     parsed_hashes = {}
     cases, inputs = _load_cases(corpus, parsed_hashes)
+    candidate_cases = cases
+    if candidate_corpus is not None:
+        candidate_cases, extra_inputs = _load_cases(Path(candidate_corpus).resolve(), parsed_hashes)
+        if candidate_cases.keys() != cases.keys():
+            raise ValueError("candidate corpus must cover exactly the baseline case ids")
+        inputs.update(extra_inputs)
+    refs = []
+    if references is not None:
+        ref_path = Path(references).resolve()
+        refs = validate_references(_entries(ref_path, "references", "references", parsed_hashes), cases)
+        if not refs:
+            raise ValueError("references must contain at least one row")
+        inputs.add(ref_path)
+    extended = references is not None or candidate_corpus is not None
     declarations = _load_declarations(declared, cases, parsed_hashes)
     if declared is not None:
         inputs.add(declared)
@@ -338,18 +423,36 @@ def compare_versions(
     hashes.update(parsed_hashes)
 
     used, comparisons, failures = set(), [], []
+    reference_matches = Counter()
     with tempfile.TemporaryDirectory(prefix="sft-wick-version-") as temp:
         directory = Path(temp)
         artifacts = [
             _prepare_install(path, directory / side)
             for path, side in ((baseline, "baseline"), (candidate, "candidate"))
         ]
+        same_package = False
+        if gate == "deprecation":
+            # Compare loaded code across source, installed and wheel layouts.
+            # The artifact hashes also include packaging metadata for provenance.
+            for root, identity in artifacts:
+                identity["package_sha256"] = _tree_fingerprint(root, package_only=True)
+            same_package = artifacts[0][1]["package_sha256"] == artifacts[1][1]["package_sha256"]
         for name, case in cases.items():
-            old, new = (_run_case(root, case, timeout, directory) for root, _ in artifacts)
+            old = _run_case(artifacts[0][0], case, timeout, directory)
+            new = _run_case(artifacts[1][0], candidate_cases[name], timeout, directory)
             for response, (_, identity) in zip((old, new), artifacts):
                 if response["ok"] and identity["version"] is None:
                     identity["version"] = response["source"]["version"]
-            comparisons.append(_compare_case(name, old, new, declarations, used))
+            result = _compare_case(name, old, new, declarations, used, extended=extended)
+            if extended:
+                failures.extend(_apply_reference_gate(result, refs, reference_matches, gate))
+            if same_package and _execution_input(case) == _execution_input(candidate_cases[name]):
+                reason = "same package code and execution input on both sides of deprecation"
+                failures.append(f"{name}: {reason}")
+                result.update(ok=False, failure=reason)
+                for row in result["rows"]:
+                    row.update(ok=False, replacement_failure=reason)
+            comparisons.append(result)
         for (root, identity), install in zip(artifacts, (baseline, candidate)):
             current = _hash(install) if identity["kind"] == "wheel" else _tree_fingerprint(root)
             if current != identity["sha256"]:
@@ -357,6 +460,10 @@ def compare_versions(
     after = _input_hashes(inputs)
     if hashes != after:
         failures.append("corpus, declarations or a known input changed during comparison")
+    for index, ref in enumerate(refs):
+        count = reference_matches[index]
+        if count != 1:
+            failures.append(f"reference {index} ({ref['case']} {ref['where']}) matched {count} rows; expected one")
     for result in comparisons:
         if not result["ok"]:
             failures.append(f"{result['id']}: {result['classification']} has unresolved differences")
@@ -367,5 +474,10 @@ def compare_versions(
                 unused_declarations=[i for i in range(len(declarations)) if i not in used],
                 input_sha256=hashes, input_sha256_after=after,
                 python=sys.version, roundoff_rtol=_ROUND_OFF)
+    if extended:
+        data.update(schema=2, references=refs, gate=gate,
+                    runtime_versions={pkg: version(pkg) for pkg in ("numpy", "scipy", "pandas")})
+        data["corpus"] = str(corpus)
+        data["candidate_corpus"] = str(Path(candidate_corpus).resolve()) if candidate_corpus else str(corpus)
     _write_report(report, data, force=force, parent_identity=directory_identity)
     return data

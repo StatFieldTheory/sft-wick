@@ -176,11 +176,17 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "adversarial metadata/error/cancellation/nonfinite/overflow probes; true GL/QMC subprocesses and stale-bytecode witness",
         "exact repeat/QMC gates; explicit 1e-12 relative and 1e-14 absolute GL budget",
     ),
+    "tests/test_deprecation.py": (
+        "Workflow and YAML",
+        "call behavior, warning metadata, and the replacement named by a tombstone",
+        "a decorated test function with a known result and message",
+        "exact",
+    ),
     "tests/test_version_compare.py": (
         "Workflow and YAML",
         "version drift reporting, physical coordinates, isolated installs, "
-        "QMC movement declarations, worker refusal and input protection",
-        "known values from two toy installs and floating-point neighbor probes",
+        "QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection",
+        "toy installs, floating-point neighbors and two physical workflow mutations with analytical references",
         "exact decisions; test boundaries at the 4.5e-16 relative budget",
     ),
     "tests/test_qmc_coupling_chunks.py": (
@@ -1727,7 +1733,7 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "tracked files hold no agent working files, development records, "
         "local absolute paths or task IDs; file names and commit messages "
         "hold no task IDs; evaluate.py respects its line ceiling and the extracted "
-        "helpers are checked for imports back to it",
+        "helpers are checked for imports back to it. Core imports and total core size meet their reviewed limits",
         "git ls-files and git log; physical line counts at the proposed revision "
         "and its baseline, static local import paths and a "
         "fresh interpreter; positive and negative pattern controls; "
@@ -1906,9 +1912,9 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "table 1 and its order-1 diagrams, demo 3's diagram README) still "
         "holds the text its generator would write; demo 2's interpretation "
         "quotes the current quadrature errors and residual statistics; "
-        "its diagonal figure includes every listed nonzero channel",
+        "its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows",
         "the generator's own source, parsed; independent recomputation "
-        "from budget.npz",
+        "from budget.npz and an analytical Brownian integral",
         "exact / displayed precision",
     ),
 }
@@ -1967,6 +1973,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_demo8_white_noise_table.py": "independent_code",
     "tests/test_dense_contraction_backend.py": "independent_code",
     "tests/test_diag_C_offdiagonal.py": "exact_analytic",
+    "tests/test_deprecation.py": "none",
     "tests/test_diag_fast_component_labels.py": "exact_analytic",
     "tests/test_diagonal_A_time_dependent.py": "exact_analytic",
     "tests/test_diagrams.py": "exact_analytic",
@@ -1993,7 +2000,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_gauss_legendre_integrator.py": "independent_code",
     "tests/test_gaussian_quadratic.py": "exact_analytic",
     "tests/test_gaussian_quadratic_reuse.py": "exact_analytic",
-    "tests/test_generated_docs_in_sync.py": "none",
+    "tests/test_generated_docs_in_sync.py": "exact_analytic",
     "tests/test_generated_kills.py": "none",
     "tests/test_gl_chunked_integration.py": "exact_analytic",
     "tests/test_gl_chunking.py": "exact_analytic",

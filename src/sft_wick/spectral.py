@@ -71,6 +71,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from ._cache_accessors import register_accessors as _register_accessors
 from .evaluate import PropagatorCache, PropagatorModel, _overrides, _own_copy
 
 #: Below this rate the ``D/h`` prefactor is replaced by its finite ``h -> 0``
@@ -548,6 +549,16 @@ class SpectralPropagatorCache(PropagatorCache):
         vals = np.atleast_1d(
             _c_star(self.density, t1, t2, self.noise_D, self._t_min))
         return np.repeat(vals[..., None], self._n, axis=-1)
+
+
+_register_accessors(
+    __name__,
+    batch={SpectralPropagatorCache.C_diagonal_batch: ()},
+    lookups={
+        SpectralPropagatorCache.C_value: (SpectralPropagatorCache._c_matrix,),
+        SpectralPropagatorCache.C_diagonal: (),
+    },
+)
 
 
 def spectral_cache(

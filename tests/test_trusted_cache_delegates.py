@@ -52,6 +52,9 @@ distinct 3-D points and distinct times.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+from pathlib import Path
 from math import exp
 
 import numpy as np
@@ -224,6 +227,48 @@ def test_TD1_the_trust_follows_c_matrix():
     got = _c_lookup_positions(_positional(False, table=False), "C_value", x, x)
     assert got[0] is not x and got[1] is not x and got[0] is not got[1]
     np.testing.assert_array_equal(got[0], X3)
+
+
+def test_TD1_cache_trust_survives_late_registration_and_evaluator_reload(tmp_path):
+    # Use a fresh process: reloading evaluate in the test runner would change
+    # the class identities held by tests collected earlier. An unexecuted
+    # facade isolates the core import from the root's eager public re-exports.
+    program = """
+import importlib.util
+import sys
+import numpy as np
+
+spec = importlib.util.find_spec("sft_wick")
+sys.modules["sft_wick"] = importlib.util.module_from_spec(spec)
+from sft_wick import evaluate
+
+x = np.array([1.0])
+raw = object.__new__(evaluate.PropagatorCache)
+assert evaluate._c_lookup_positions(raw, "C_value", x, x)[0] is x
+assert evaluate._owned_batch(raw, "C_diagonal_batch", x) is x
+assert "sft_wick.spectral" not in sys.modules
+from sft_wick.spectral import SpectralPropagatorCache
+
+class Positional(SpectralPropagatorCache):
+    def _c_matrix(self, *args):
+        raise AssertionError("identity checks must not evaluate C")
+
+native = object.__new__(SpectralPropagatorCache)
+custom = object.__new__(Positional)
+for reload in (False, True):
+    if reload:
+        importlib.reload(evaluate)
+    for cache in (native, object.__new__(SpectralPropagatorCache)):
+        assert evaluate._c_lookup_positions(cache, "C_value", x, x)[0] is x
+        assert evaluate._owned_batch(cache, "C_diagonal_batch", x) is x
+    left, right = evaluate._c_lookup_positions(custom, "C_value", x, x)
+    assert left is not x and right is not x and left is not right
+    assert evaluate._c_lookup_positions(custom, "C_diagonal", x, x)[0] is x
+    assert evaluate._owned_batch(custom, "C_diagonal_batch", x) is x
+"""
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([sys.executable, "-B", "-c", program], check=True, cwd=tmp_path,
+                   env={**os.environ, "PYTHONPATH": str(root / "src")})
 
 
 class _Buffered(_Positional):

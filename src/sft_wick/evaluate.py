@@ -28,6 +28,11 @@ import warnings
 
 import numpy as np
 
+from ._cache_accessors import (
+    _package_batch_methods,
+    _package_c_lookups,
+    register_accessors as _register_accessors,
+)
 from ._shifted_times import ShiftedBounds, ShiftedDomain, delayed_times, normalize_lags
 from ._shifted_times import shifted_values as shifted_values
 from ._gl_error import _GLRefinement, _GLRoundoff
@@ -8378,21 +8383,9 @@ def _built_spatial_table(cache: "PropagatorCache") -> bool:
     return any(getattr(cache, n, None) is not None for n in names)
 
 
-@lru_cache(maxsize=1)
-def _package_batch_methods() -> dict:
-    """The batch accessors of the package's own caches, each mapped to the
-    methods whose output it returns.
-
-    Each allocates the array it returns, except
-    :meth:`PropagatorCache.C_at_batch`, which returns the array of
-    ``_assemble_C``, ``_lazy_lookup`` or ``_closed_form_at_batch_diag``: it
-    counts as the package's own only while those are (:func:`_trusted`).
-    Imported on first use, since :mod:`sft_wick.spectral` imports this
-    module.
-    """
-    from .spectral import SpectralPropagatorCache
-
-    return {
+_register_accessors(
+    __name__,
+    batch={
         PropagatorCache.C_diagonal_batch: (),
         PropagatorCache.C_matrix_batch: (),
         PropagatorCache.C_at_batch: (
@@ -8401,8 +8394,9 @@ def _package_batch_methods() -> dict:
             PropagatorCache._closed_form_at_batch_diag,
         ),
         PropagatorCache.R_matrix_batch: (),
-        SpectralPropagatorCache.C_diagonal_batch: (),
-    }
+    },
+    lookups={PropagatorCache.C_value: (), PropagatorCache.C_diagonal: ()},
+)
 
 
 def _trusted(method: Any, registry: dict) -> bool:
@@ -8466,29 +8460,6 @@ def _owned_batch(cache: Any, name: str, out: Any) -> Any:
     if _trusted(getattr(source, name, None), _package_batch_methods()):
         return out
     return np.array(out, copy=True)
-
-
-@lru_cache(maxsize=1)
-def _package_c_lookups() -> dict:
-    """The scalar C accessors of the package's own caches, each mapped to
-    the methods it passes its positions to.
-
-    Each reads its position arguments only, or passes copies on to a method
-    that may write into them (:meth:`PropagatorCache.C_diagonal` calling an
-    overridden ``C_value``, through :func:`_c_lookup_positions`), except
-    :meth:`SpectralPropagatorCache.C_value`, which passes them to
-    ``_c_matrix``: it counts as the package's own only while ``_c_matrix``
-    is (:func:`_trusted`).  Imported on first use, as in
-    :func:`_package_batch_methods`.
-    """
-    from .spectral import SpectralPropagatorCache
-
-    return {
-        PropagatorCache.C_value: (),
-        PropagatorCache.C_diagonal: (),
-        SpectralPropagatorCache.C_value: (SpectralPropagatorCache._c_matrix,),
-        SpectralPropagatorCache.C_diagonal: (),
-    }
 
 
 def _c_lookup_positions(cache: Any, name: str, n1: Any, n2: Any) -> tuple[Any, Any]:

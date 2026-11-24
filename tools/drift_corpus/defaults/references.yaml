@@ -1,0 +1,9 @@
+references:
+- case: exponential
+  where: {t_final: 1.0}
+  value: 0.7357588823428847
+  source: Integral of exp(-abs(s-u)) over the unit square, equal to 2/e.
+- case: table
+  where: {t_final: 1.125}
+  value: 1.125
+  source: Unit white noise with zero drift gives Brownian C(t,t) = t.
