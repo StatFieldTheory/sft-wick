@@ -222,10 +222,45 @@ def test_free_response_partners_leave_capacity_for_later_labels(demo1_system, mo
     {"order": 1, "batch_size": True}, {"order": 1, "batch_size": 2.5},
     {"order": 2, "collect_topology": False}, {"order": 1, "routing": "unknown"},
     {"order": 1, "indices": [-1]}, {"order": 1, "indices": [True]},
+    {"order": 1, "indices": bytearray(b"\x00")}, {"order": 1, "indices": memoryview(b"\x00")},
 ])
 def test_diagram_batches_validate_arguments_even_at_empty_orders(demo1_system, options):
     with pytest.raises((TypeError, ValueError)):
         list(demo1_system.iter_batches(("phi_a(x)", "phi_b(y)"), **options))
+
+
+def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
+    # Fixed-edge path with distinct non-twin loss labels (exercises subset memoization).
+    m = 10
+    obs_edges = (
+        ["phi_a(s)"]
+        + ["phi_a(x1)"] * 2
+        + [f"phi_a(x{i})" for i in range(2, m + 1) for _ in range(i)]
+        + ["phi_a(s)"] * (m + 12)
+        + ["phi_a(t)"] * (m + 10)
+        + ["psi_a(z)"]
+        + ["psi_a(t)"] * (m + 13)
+        + [f"psi_a(x{i})" for i in range(1, m + 1) for _ in range(i + 1)]
+    )
+    it = demo1_system.iter_diagrams(obs_edges, order=0)
+    first = next(it)
+    it.close()
+    assert len(first.propagators) == len(obs_edges) // 2
+
+    # Mandatory-slot path with symmetric loss labels (exercises twin chaining).
+    obs_mandatory = (
+        ["phi_a(z)"] * (2 * m + 1)
+        + ["phi_a(s)"] * (2 * m + 2)
+        + ["phi_a(t)"] * (2 * m + 5)
+        + [f"phi_a(x{i})" for i in range(1, m + 1)]
+        + ["psi_a(t)"] * (2 * m + 2)
+        + ["psi_a(z)"] * (2 * m + 2)
+        + [f"psi_a(x{i})" for i in range(1, m + 1) for _ in range(2)]
+    )
+    it = demo1_system.iter_diagrams(obs_mandatory, order=0)
+    first_m = next(it)
+    it.close()
+    assert len(first_m.propagators) == len(obs_mandatory) // 2
 
 
 @pytest.mark.parametrize("order,n_fields", [(0, 8), (4, 2)])

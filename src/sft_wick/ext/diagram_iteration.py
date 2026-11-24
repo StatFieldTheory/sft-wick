@@ -79,7 +79,7 @@ def iter_batches(
 def _diagram_indices(indices):
     if indices is None:
         return None
-    if isinstance(indices, (str, bytes)):
+    if isinstance(indices, (str, bytes, bytearray, memoryview)):
         raise TypeError("indices must be an iterable of nonnegative integers.")
     selected = set()
     for i in indices:

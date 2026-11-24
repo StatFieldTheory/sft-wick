@@ -50,29 +50,54 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
     # extensions that can pay the next demand; operator permutations play
     # no part in this existence check.
     following = {label: [] for label in order}
+    incoming = {label: [] for label in order}
     pending = Counter()
     for source, target in set(edges):
         following[source].append(target)
+        incoming[target].append(source)
         pending[target] += 1
     # A zero-capacity sink can move to the end of any feasible order.
     # Doing so delays its consumption and leaves more later demand for
     # mandatory earlier slots. All such sinks fit there in any order
     # since the total capacity covers the total demand.
     order = [label for label in order if capacity[label] or following[label]]
-    placed = set()
+    # Labels with identical counts and incident edges are interchangeable in
+    # every linear extension; chaining each twin class collapses symmetric
+    # subsets without changing feasibility.
+    twins = {}
+    for label in order:
+        key = (
+            demand[label],
+            capacity[label],
+            mandatory[label] if mandatory is not None else 0,
+            frozenset(following[label]),
+            frozenset(incoming[label]),
+        )
+        previous = twins.get(key)
+        if previous is not None:
+            following[previous].append(label)
+            pending[label] += 1
+        twins[key] = label
+    bit = {label: 1 << i for i, label in enumerate(order)}
+    mask = 0
+    failed = set()
     available = 0
     # Remaining demand minus all still-mandatory supplies in the suffix.
     spare = sum(demand.values()) - (sum(mandatory.values()) if mandatory is not None else 0)
 
     def place(_level):
-        nonlocal available, spare
+        nonlocal available, spare, mask
         for label in order:
+            flag = bit[label]
             need = demand[label]
-            if label in placed or pending[label] or need > available or need > spare:
+            if (mask & flag) or pending[label] or need > available or need > spare:
+                continue
+            nxt = mask | flag
+            if nxt in failed:
                 continue
             gain = capacity[label] - need
             suffix_gain = (mandatory[label] if mandatory is not None else 0) - need
-            placed.add(label)
+            mask = nxt
             available += gain
             spare += suffix_gain
             for target in following[label]:
@@ -82,7 +107,8 @@ def _can_supply(demand, capacity, edges=(), *, mandatory=None):
                 pending[target] += 1
             available -= gain
             spare -= suffix_gain
-            placed.remove(label)
+            mask ^= flag
+            failed.add(nxt)
             if gain >= 0 and (mandatory is None or suffix_gain >= 0):
                 # Moving a ready, affordable gain first leaves at least as
                 # many slots for every other job and releases its successors.
