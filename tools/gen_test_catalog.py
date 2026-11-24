@@ -425,6 +425,38 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Quickstart expansion and explicit evaluator boundaries",
         "exact",
     ),
+    "tests/test_wickir_eval_records.py": (
+        "Integrators",
+        "WickIR input snapshots, version and phase metadata, alias validity, "
+        "and comparison of the complete exported topology before integration",
+        "WickIR wire conventions and explicit topology of small graphs",
+        "exact",
+    ),
+    "tests/test_wickir_eval_quadrature.py": (
+        "Integrators",
+        "Causal interval bounds under time rescaling, kernel buffer ownership, "
+        "component compatibility, and response-phase projection",
+        "analytic causal volumes, matrix entries and phase identities",
+        "floating-point analytic agreement and exact refusal codes",
+    ),
+    "tests/test_wickir_eval_standalone.py": (
+        "Integrators",
+        "standalone NumPy-only WickIR v1 second evaluator: golden fixtures, "
+        "explicit wickir/v1.1 delayed-field rejection, structural divergence "
+        "reporting before integration, bare-to-MSR conversions, analytic "
+        "response witness, Ito exact-zero and refusal semantics",
+        "closed-form analytic response integral and WickIR v1 specification",
+        "1e-14 absolute analytic; exact refusal codes",
+    ),
+    "tests/test_wickir_eval.py": (
+        "Integrators",
+        "cross-implementation WickIR v1 second evaluator: three-way parity "
+        "against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/"
+        "nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, "
+        "and refusal parity with production to_ir",
+        "independent Ito moment hierarchy (validation/hierarchy.py) and sft_wick GL",
+        "1e-12 relative / 1e-14 absolute parity; >1e-3 mutation witnesses",
+    ),
     "tests/test_simplify.py": (
         "Symbolic engine",
         "simplification passes, diagonal / isotropic index collapse, "
@@ -1951,6 +1983,10 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_execution_controls.py": "self_consistency",
     "tests/test_expressions.py": "exact_analytic",
     "tests/test_wick_ir.py": "exact_analytic",
+    "tests/test_wickir_eval_records.py": "self_consistency",
+    "tests/test_wickir_eval_quadrature.py": "exact_analytic",
+    "tests/test_wickir_eval_standalone.py": "exact_analytic",
+    "tests/test_wickir_eval.py": "independent_code",
     "tests/test_factorized_coupling.py": "independent_code",
     "tests/test_factorized_public.py": "self_consistency",
     "tests/test_fields.py": "none",

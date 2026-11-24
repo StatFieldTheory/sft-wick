@@ -23,6 +23,9 @@ dependency or built at run time.
 from __future__ import annotations
 
 import ast
+import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -45,24 +48,33 @@ def _oracle_files() -> list:
                     for name in ENGINES]
 
 
-def _literal_call(node: ast.AST) -> str | None:
-    """The module named by ``importlib.import_module('…')`` or
-    ``__import__('…')``."""
-    if not (isinstance(node, ast.Call) and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)):
+def _import_call(node, aliases, *, strict):
+    """Identify literal dynamic imports, including the standard aliased spellings."""
+    if not isinstance(node, ast.Call):
         return None
     func = node.func
-    if ((isinstance(func, ast.Attribute) and func.attr == "import_module")
-            or (isinstance(func, ast.Name) and func.id == "__import__")):
-        return node.args[0].value
-    return None
+    if isinstance(func, ast.Name):
+        if func.id not in aliases:
+            return None
+    elif not (isinstance(func, ast.Attribute) and func.attr in ("import_module", "__import__")):
+        return None
+    name = node.args[0] if node.args else next(
+        (kw.value for kw in node.keywords if kw.arg == "name"), None
+    )
+    if isinstance(name, ast.Constant) and isinstance(name.value, str):
+        return name.value
+    return "<computed module name>" if strict else None
 
 
 def _imports(path: Path, package: str = "validation") -> list:
     """``(line, dotted module)`` of every import in ``path``; a relative
     import is resolved against ``package``."""
     tree = ast.parse(path.read_text(), filename=str(path))
+    aliases = {"__import__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ("importlib", "builtins"):
+            aliases.update(a.asname or a.name for a in node.names
+                           if a.name in ("import_module", "__import__"))
     out = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -80,7 +92,7 @@ def _imports(path: Path, package: str = "validation") -> list:
                 out += [(node.lineno, f"{package}.{a.name}")
                         for a in node.names]
         else:
-            name = _literal_call(node)
+            name = _import_call(node, aliases, strict=package == "validation.wickir_eval")
             if name is not None:
                 out.append((node.lineno, name))
     return out
@@ -177,3 +189,131 @@ def test_VI4_the_engines_load_no_sft_wick_module(name):
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
                          capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+# ---------------------------------------------------------------------------
+# Structurally independent WickIR second evaluator (validation/wickir_eval/)
+# ---------------------------------------------------------------------------
+
+def _wickir_eval_files() -> list[Path]:
+    return sorted((ROOT / "validation" / "wickir_eval").rglob("*.py"))
+
+
+def _wickir_eval_forbidden(module: str) -> bool:
+    top = module.split(".")[0]
+    if top in sys.stdlib_module_names:
+        return False
+    if top == "numpy":
+        return False
+    if module == "validation.wickir_eval" or module.startswith("validation.wickir_eval."):
+        return False
+    return True
+
+
+def test_VI5_wickir_eval_imports_only_stdlib_and_numpy():
+    files = _wickir_eval_files()
+    assert {f.name for f in files} >= {
+        "__init__.py",
+        "errors.py",
+        "schema.py",
+        "structure.py",
+        "algebra.py",
+        "quadrature.py",
+        "evaluator.py",
+    }
+    bad = [
+        f"{path.relative_to(ROOT)}:{line} imports {module}"
+        for path in files
+        for line, module in _imports(path, package="validation.wickir_eval")
+        if _wickir_eval_forbidden(module)
+    ]
+    assert not bad, "\n".join(bad)
+
+
+def test_VI6_wickir_eval_ast_guard_is_not_vacuous(tmp_path):
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import numpy as np\n"
+        "from . import schema\n"
+        "from .errors import WickIRError\n"
+        "import sft_wick\n"
+        "from sft_wick.ir import to_ir\n"
+        "import scipy.integrate\n"
+        "from .. import lower\n"
+        "from validation.lowering_parts import c_matrix\n"
+        "import importlib\n"
+        "importlib.import_module('sft_wick.evaluate')\n"
+        "__import__('sft_wick')\n"
+        "from importlib import import_module as load\n"
+        "load('validation.worker')\n"
+        "load(name=runtime_name)\n"
+        "from builtins import __import__ as get_module\n"
+        "get_module('sympy')\n"
+    )
+    found = [module for _, module in _imports(probe, package="validation.wickir_eval")]
+    assert sorted(m for m in found if _wickir_eval_forbidden(m)) == sorted(
+        [
+            "sft_wick",
+            "sft_wick.ir",
+            "sft_wick.ir.to_ir",
+            "scipy.integrate",
+            "<beyond the package>",
+            "validation.lowering_parts",
+            "validation.lowering_parts.c_matrix",
+            "sft_wick.evaluate",
+            "validation.worker",
+            "<computed module name>",
+            "sympy",
+            "sft_wick",
+        ]
+    )
+    assert not _wickir_eval_forbidden("numpy")
+    assert not _wickir_eval_forbidden("validation.wickir_eval.schema")
+    assert not _wickir_eval_forbidden("validation.wickir_eval.errors")
+
+
+def test_VI7_running_wickir_eval_loads_no_sft_wick_or_scipy(tmp_path):
+    """Run a real calculation with just NumPy and the evaluator on the import path."""
+    import numpy
+    from .test_wickir_eval_standalone import _zero_order_response_record
+
+    # -I -S disables site-packages, editable-install hooks and inherited PYTHONPATH.
+    package = tmp_path / "validation"
+    package.mkdir()
+    shutil.copyfile(ROOT / "validation" / "__init__.py", package / "__init__.py")
+    shutil.copytree(ROOT / "validation" / "wickir_eval", package / "wickir_eval",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "numpy").symlink_to(Path(numpy.__file__).resolve().parent, target_is_directory=True)
+    # Wheel layouts with separately bundled BLAS libraries (Linux / Windows).
+    libs = Path(numpy.__file__).resolve().parent.parent / "numpy.libs"
+    if libs.is_dir():
+        (tmp_path / "numpy.libs").symlink_to(libs, target_is_directory=True)
+
+    wire = tmp_path / "response.json"
+    if "WICKIR_WHEEL_RECORD" in os.environ:
+        shutil.copyfile(os.environ["WICKIR_WHEEL_RECORD"], wire)
+    else:
+        wire.write_text(json.dumps(_zero_order_response_record()), encoding="utf-8")
+    code = """
+import importlib, importlib.util, math, pkgutil, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+for name in ("sft_wick", "scipy", "sympy", "validation.worker", "validation.lower",
+             "validation.lower_v042", "validation.lowering_parts"):
+    assert importlib.util.find_spec(name) is None, name
+from validation import wickir_eval
+for module in pkgutil.walk_packages(wickir_eval.__path__, wickir_eval.__name__ + "."):
+    importlib.import_module(module.name)
+import numpy as np
+result = wickir_eval.evaluate_diagram(
+    Path(sys.argv[2]), r_fn=lambda t, s: np.exp(-0.8 * (t-s)),
+    c_fn=lambda *args: 0, couplings={}, n_gauss=16,
+)
+exact = (math.exp(-0.8) - math.exp(-1.44)) / 0.8
+assert abs(result.value - exact) < 1e-14, (result.value, exact)
+assert all(name == "validation" or name.startswith("validation.wickir_eval")
+           or name.partition(".")[0] not in {"validation", "scipy", "sft_wick", "sympy"}
+           for name in sys.modules)
+"""
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(tmp_path), str(wire)],
+                   cwd=tmp_path, check=True)
