@@ -115,6 +115,51 @@ against the independent counts. Small value checks use synthetic inputs
 invariant under relabelling points of the same vertex type.
 
 
+Reading one order on demand
+---------------------------
+
+With a workflow ``System``, use
+:meth:`~sft_wick.workflow.system.System.iter_diagrams` for a single pass over
+one order. The default route is ``"multiplicity"``. Each item is the same
+reduced ``DiagramTerm`` at the same position as in
+``system.expand(observable, orders=order, routing="multiplicity").diagrams(order)``.
+
+.. code-block:: python
+
+   from contextlib import closing
+
+   observable = ("phi_a(x)", "phi_b(y)")
+   with closing(system.iter_diagrams(observable, order=10)) as terms:
+       first = next(terms, None)
+
+:meth:`~sft_wick.workflow.system.System.iter_batches` groups successive
+terms into tuples. The final tuple can be shorter than ``batch_size``.
+A consumer can release each tuple after processing it.
+
+.. code-block:: python
+
+   for batch in system.iter_batches(observable, order=10, batch_size=256):
+       for term in batch:
+           process(term)
+
+Both methods accept ``indices``, a finite iterable of nonnegative integers.
+Positions start at zero within the specified order and routing. For example,
+``indices=[100, 2, 2]`` yields positions 2 and 100 in diagram order if both
+exist. Repeated positions yield once, and positions past the end are skipped.
+On the on-demand route, a sparse selection scans topology representatives
+up to the last requested position and constructs only the selected terms.
+
+Starting a new iteration starts the traversal again. For a centered model
+without an expansion cache, the default route constructs terms as requested.
+Supplying ``cache_path``, requesting ``certify=True``, using
+``routing="enumerate"``, or reconstructing a nonzero initial mean uses the
+complete expansion before applying the selection or delivering the first
+item. Cache entries then
+hold the full expansion. A certified read repeats the complete checks even
+on a cache hit. Use :meth:`~sft_wick.workflow.system.System.expand` when
+the caller needs the certificate, symbolic totals, or the diagram lists.
+
+
 What Happens Internally
 -----------------------
 

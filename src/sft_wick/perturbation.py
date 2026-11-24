@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping as Mapping
 from dataclasses import dataclass, field as field, replace
 from functools import cached_property
-from itertools import permutations, product
+from itertools import islice, permutations, product
 from math import factorial, prod
 from typing import TYPE_CHECKING, NamedTuple as NamedTuple
 
@@ -875,13 +875,101 @@ def _symmetrized_symbol(instance: VertexInstance) -> Expr:
     return Product((Rational(1, count), Sum(tuple(variants))))
 
 
+def _iter_free_terms(observable, target, n_external, response_phase, matches=None):
+    """Free contractions in the operator order used by contracted_pairings."""
+    from ._free_pairings import free_pairings
+
+    if _order_zero_contracts(observable, target):
+        for pairing in free_pairings(observable):
+            if matches is not None and not next(matches):
+                continue
+            props = [contract_pair(observable[i], observable[j]) for i, j in pairing]
+            yield _order_zero_term(props, n_external, response_phase)
+
+
+def _weighted_sequence_terms(seq, observable, method, n_external, response_phase,
+                             tally=None, *, matches=None):
+    """Yield each typed orbit's weighted native term and representative pairing."""
+    from ._canonical import SequenceLayout, _type_identity, make_keyer
+    from ._multiplicity import weighted_topologies
+
+    layout = SequenceLayout.from_sequence(seq, observable)
+    keyer = make_keyer(layout, method)
+    vertex_types = tuple(
+        (tuple(instance.spatial_variables), (
+            *_type_identity(instance.vertex)[:5], instance.vertex.leg_symmetry,
+        ))
+        for instance in seq.instances
+    )
+    coupling = None
+    if tally is not None:
+        tally.add_r_classes(seq.index, *_r_class_census(seq.operators))
+    for props, pairing, routes, copies in weighted_topologies(
+        seq.operators, layout, keyer, seq.incidence,
+    ):
+        if seq.grouped_time_aliases and not seq.allows_r_edges(
+            (p.spatial_left, p.spatial_right) for p in props if p.kind == "R"
+        ):
+            continue
+        if matches is not None and not next(matches):
+            continue
+        if coupling is None:
+            coupling = Product(tuple(_symmetrized_symbol(vi) for vi in seq.instances))
+        coefficient = Rational(seq.prefactor.numerator * routes * copies, seq.prefactor.denominator)
+        term, = _diagram_terms(seq, tuple(props), coupling, n_external,
+                               response_phase, aligned_instances=True)
+        weighted = replace(term, rational_prefactor=coefficient, vertex_types=vertex_types)
+        if tally is not None:
+            tally.add_topology(seq.index, layout, keyer.key(props), props, count=copies)
+        yield weighted, pairing
+
+
+def _ordinal_matches(indices):
+    """One decision per surviving topology, through the last requested ordinal."""
+    previous = -1
+    for index in indices:
+        for _ in range(previous + 1, index):
+            yield False
+        yield True
+        previous = index
+
+
+def _iter_multiplicity_terms(observable, action, order, target, flags, response_phase=True,
+                             *, indices=None):
+    """Yield one order's reduced terms at the selected ascending, unique ordinals."""
+    from ._canonical import resolve_canonical_method
+
+    if indices is not None and not indices:
+        return
+    matches = None if indices is None else _ordinal_matches(indices)
+    n_external = sum(op.is_response for op in observable)
+    if order == 0:
+        terms = _iter_free_terms(observable, target, n_external, response_phase, matches)
+    else:
+        method = resolve_canonical_method("auto", stacklevel=3)
+        terms = (
+            term
+            for seq in _vertex_sequences(observable, action, order, target)
+            for term, _ in _weighted_sequence_terms(seq, observable, method, n_external,
+                                                    response_phase, matches=matches)
+        )
+    if indices is not None:
+        # Stop before asking the topology generator for a row beyond the final hit.
+        terms = islice(terms, len(indices))
+    if any(flags):
+        diag_R, diag_C, iso_R, iso_C = flags
+        for term in terms:
+            yield term.apply_diagonal(diag_R=diag_R, diag_C=diag_C, iso_R=iso_R, iso_C=iso_C)
+    else:
+        yield from terms
+
+
 def _multiplicity_expansion(
     observable, action, order, target, canonical, certify, flags,
     response_phase=True, *, keep_diagrams=False,
 ):
     """Construct one weighted term per typed orbit without component routing."""
-    from ._canonical import SequenceLayout, _type_identity, make_keyer, resolve_canonical_method
-    from ._multiplicity import weighted_topologies
+    from ._canonical import resolve_canonical_method
 
     method = resolve_canonical_method(canonical, stacklevel=4)
     run = None
@@ -912,37 +1000,13 @@ def _multiplicity_expansion(
             combinations=None if tally is None else tally.combinations,
         ):
             start = len(terms)
-            layout = SequenceLayout.from_sequence(seq, observable)
-            keyer = make_keyer(layout, method)
-            vertex_types = tuple(
-                (tuple(instance.spatial_variables), (
-                    *_type_identity(instance.vertex)[:5], instance.vertex.leg_symmetry,
-                ))
-                for instance in seq.instances
-            )
-            coupling = None
-            if tally is not None:
-                tally.add_r_classes(seq.index, *_r_class_census(seq.operators))
-            for props, pairing, routes, copies in weighted_topologies(
-                seq.operators, layout, keyer, seq.incidence,
+            for term, pairing in _weighted_sequence_terms(
+                seq, observable, method, n_external, response_phase, tally,
             ):
-                if seq.grouped_time_aliases and not seq.allows_r_edges(
-                    (p.spatial_left, p.spatial_right) for p in props if p.kind == "R"
-                ):
-                    continue
-                if coupling is None:
-                    coupling = Product(tuple(_symmetrized_symbol(vi) for vi in seq.instances))
-                coefficient = Rational(seq.prefactor.numerator * routes * copies,
-                                       seq.prefactor.denominator)
-                dt, = _diagram_terms(seq, tuple(props), coupling, n_external,
-                                     response_phase, aligned_instances=True)
-                terms.append(replace(
-                    dt, rational_prefactor=coefficient, vertex_types=vertex_types,
-                ))
+                terms.append(term)
                 if keep_diagrams:
-                    infos.append(DiagramInfo(observable, seq.instances, pairing, coefficient, n))
-                if tally is not None:
-                    tally.add_topology(seq.index, layout, keyer.key(props), props, count=copies)
+                    infos.append(DiagramInfo(observable, seq.instances, pairing,
+                                             term.rational_prefactor, n))
             if tally is not None:
                 spans.append((seq.index, start, len(terms), seq.prefactor, seq.instances))
         if any(flags):

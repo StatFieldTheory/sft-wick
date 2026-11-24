@@ -10,7 +10,7 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Generator, Iterable
 
 import numpy as np
 
@@ -24,7 +24,7 @@ from sft_wick.evaluate import (
 from sft_wick._c_table_certificate import DEFAULT_TABLE_RTOL
 from sft_wick.fields import Field, FieldOperator
 from sft_wick.indices import literal_component
-from sft_wick.perturbation import check_distinct_external_labels
+from sft_wick.perturbation import DiagramTerm, check_distinct_external_labels
 from sft_wick.vertices import Vertex
 
 from ._messages import shown
@@ -970,10 +970,9 @@ class System:
         flag = "System.expand"
         response_phase = _flag(response_phase, "response_phase", flag)
         collect_topology = _flag(collect_topology, "collect_topology", flag)
-        diag_R = _flag(diag_R, "diag_R", flag)
-        diag_C = _flag(diag_C, "diag_C", flag)
-        iso_C = _flag(iso_C, "iso_C", flag)
-        iso_R = None if iso_R is None else _flag(iso_R, "iso_R", flag)
+        diagonals = self._expansion_diagonals(
+            diag_R, diag_C, iso_R, iso_C, flag
+        )
         certify = _flag(certify, "certify", flag)
         validate_routing(routing)
 
@@ -986,28 +985,10 @@ class System:
                 "list of them, e.g. 2 or [0, 2]."
             )
         orders_list = list(selected)
-        iso_R_val = self.iso_R if iso_R is None else iso_R
-
-        # The operator path builds no DiagramTerm past order 0, and an order
-        # without diagrams evaluates to 0.
-        if not collect_topology and max(orders_list) > 0:
-            raise ValueError(_COLLECT_TOPOLOGY_REFUSAL)
-
-        # diag_R / diag_C collapse R and C onto their diagonals; a dense R
-        # or a component-mixing noise has entries off it.
-        if diag_R and not iso_R_val and self._r_offdiagonal():
-            raise ValueError(_DIAG_R_REFUSAL)
-        if diag_C and self._c_offdiagonal():
-            raise ValueError(_DIAG_C_REFUSAL)
-
-        obs_ops, obs_repr = _parse_observable(
-            observable,
-            self,
-            max(orders_list),
+        obs_ops, obs_repr = self._expansion_observable(
+            observable, max(orders_list), target, collect_topology, diagonals
         )
-        from sft_wick._connected import validate_target
-
-        validate_target(target, obs_ops)
+        diag_R, diag_C, iso_R_val, iso_C = diagonals
 
         action = self.build_action()
         aliases = self._mean_vertex_aliases()
@@ -1091,6 +1072,113 @@ class System:
             diag_C=diag_C,
             _vertex_aliases=aliases,
         )
+
+    def _expansion_diagonals(self, diag_R, diag_C, iso_R, iso_C, where):
+        return (
+            _flag(diag_R, "diag_R", where),
+            _flag(diag_C, "diag_C", where),
+            self.iso_R if iso_R is None else _flag(iso_R, "iso_R", where),
+            _flag(iso_C, "iso_C", where),
+        )
+
+    def _expansion_observable(self, observable, max_order, target, collect_topology, diagonals):
+        from sft_wick._connected import validate_target
+
+        diag_R, diag_C, iso_R, _ = diagonals
+        if not collect_topology and max_order > 0:
+            raise ValueError(_COLLECT_TOPOLOGY_REFUSAL)
+        if diag_R and not iso_R and self._r_offdiagonal():
+            raise ValueError(_DIAG_R_REFUSAL)
+        if diag_C and self._c_offdiagonal():
+            raise ValueError(_DIAG_C_REFUSAL)
+        operators, description = _parse_observable(observable, self, max_order)
+        validate_target(target, operators)
+        return operators, description
+
+    def iter_diagrams(
+        self,
+        observable: Iterable,
+        *,
+        order: int,
+        indices: Iterable[int] | None = None,
+        response_phase: bool = True,
+        collect_topology: bool = True,
+        iso_R: bool | None = None,
+        diag_R: bool = True,
+        diag_C: bool = True,
+        iso_C: bool = False,
+        cache_path: Any = None,
+        progress: Any = None,
+        target: str = "moment",
+        certify: bool = False,
+        routing: str = "multiplicity",
+    ) -> Generator[DiagramTerm, None, None]:
+        """Read one order in the same order as ``expand(...).diagrams(order)``
+        with the same routing and flags. Start a new iterator to replay.
+
+        Optional ``indices`` selects zero-based positions in this order. A
+        finite selection is read once, deduplicated and emitted in diagram
+        order. Positions past the final diagram are skipped. The native
+        stream scans the intervening topologies and constructs selected terms.
+
+        By default each weighted term is constructed when requested. Closing
+        the iterator discards the remaining work. Certification, an explicit
+        cache path, enumerated routing, or an initial mean require the complete
+        expansion before the first term can be read. Those calls use the
+        cache, progress and certificate rules of :meth:`expand`. To access
+        the certificate record or the raw symbolic result, use :meth:`expand`.
+        """
+        from sft_wick.perturbation import _iter_multiplicity_terms, validate_routing
+        from .expansion import _is_integer
+
+        where = "System.iter_diagrams"
+        if not _is_integer(order):
+            raise TypeError(f"{where}: order must be an integer.")
+        order = int(order)
+        if order < 0:
+            raise ValueError(f"{where}: order must be nonnegative.")
+        selected = _diagram_indices(indices)
+        certify = _flag(certify, "certify", where)
+        validate_routing(routing)
+        if certify or cache_path is not None or routing == "enumerate" or self._has_initial_mean:
+            expansion = self.expand(
+                observable, order, response_phase=response_phase,
+                collect_topology=collect_topology, iso_R=iso_R, diag_R=diag_R,
+                diag_C=diag_C, iso_C=iso_C, cache_path=cache_path, progress=progress,
+                target=target, certify=certify, routing=routing,
+            )
+            terms = expansion.dts_by_order[order]
+            if selected is None:
+                return (term for term in terms)
+            return (terms[i] for i in selected if i < len(terms))
+
+        phase = _flag(response_phase, "response_phase", where)
+        collect = _flag(collect_topology, "collect_topology", where)
+        flags = self._expansion_diagonals(diag_R, diag_C, iso_R, iso_C, where)
+        operators, _ = self._expansion_observable(
+            observable, order, target, collect, flags
+        )
+        return _iter_multiplicity_terms(
+            operators, self.build_action(), order, target, flags, phase, indices=selected
+        )
+
+    def iter_batches(
+        self, observable: Iterable, *, order: int, batch_size: int = 256, **options: Any
+    ) -> Generator[tuple[DiagramTerm, ...], None, None]:
+        """Read :meth:`iter_diagrams` in tuples of at most ``batch_size`` terms.
+
+        Options are those of :meth:`iter_diagrams`. The last tuple may be
+        shorter. An empty order produces no batches. Release each batch after
+        consuming it to bound the number of live diagram terms.
+        """
+        from .expansion import _is_integer
+
+        if not _is_integer(batch_size):
+            raise TypeError("System.iter_batches: batch_size must be an integer.")
+        if batch_size < 1:
+            raise ValueError("System.iter_batches: batch_size must be positive.")
+        terms = self.iter_diagrams(observable, order=order, **options)
+        return _diagram_batches(terms, int(batch_size))
 
     def propagators(
         self,
@@ -1262,6 +1350,37 @@ class System:
 # =========================================================================
 # Helpers
 # =========================================================================
+
+
+def _diagram_indices(indices):
+    from .expansion import _is_integer
+
+    if indices is None:
+        return None
+    if isinstance(indices, (str, bytes)):
+        raise TypeError("indices must be an iterable of nonnegative integers.")
+    selected = set()
+    for i in indices:
+        if not _is_integer(i):
+            raise TypeError("diagram indices must be integers.")
+        if i < 0:
+            raise ValueError("diagram indices must be nonnegative.")
+        selected.add(int(i))
+    return tuple(sorted(selected))
+
+
+def _diagram_batches(terms, size):
+    batch = []
+    try:
+        for term in terms:
+            batch.append(term)
+            if len(batch) == size:
+                yield tuple(batch)
+                batch.clear()
+        if batch:
+            yield tuple(batch)
+    finally:
+        terms.close()
 
 
 def _parse_observable(observable, system: System, _max_order: int = 1):
