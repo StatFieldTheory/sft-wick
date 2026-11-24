@@ -359,12 +359,13 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 10412
+EVALUATE_MAX_LINES = 9934
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).
 EXTRACTED_EVALUATE_HELPERS: tuple[str, ...] = (
     "src/sft_wick/_c_tables.py",
+    "src/sft_wick/_causal_times.py",
 )
 
 
@@ -484,7 +485,8 @@ def _check_evaluate_history(repo: Path, ceiling: int, base: str | None) -> None:
 
     # A merge can reuse a second parent's version and hide a lower ceiling on
     # the first parent under Git's default path-history simplification.
-    history = _git("log", "--no-color", "--full-history", "-m", "-p", "-U0", "-G",
+    history = _git("log", "--no-color", "--no-ext-diff", "--no-textconv",
+                   "--full-history", "-m", "-p", "-U0", "-G",
                    "^EVALUATE_MAX_LINES = ", "--format=", "--", "tests/test_repo_hygiene.py",
                    cwd=repo)
     recorded = re.findall(r"^[-+]EVALUATE_MAX_LINES = (\d+)$", history, re.MULTILINE)

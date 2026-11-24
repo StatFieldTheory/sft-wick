@@ -1,6 +1,6 @@
 """Low-level structural tests for the numerical evaluation pipeline.
 
-Narrow scope: this file only verifies structural properties of
+This module checks the causal helper imports and structural properties of
 :class:`sft_wick.evaluate.SpatialStructure` (integration variables,
 direction groups, causal orderings) and of
 :meth:`DiagramTerm.evaluate_coupling` (coupling-tensor symmetry).
@@ -22,6 +22,14 @@ from sft_wick import (
 from sft_wick.evaluate import (
     PropagatorModel, PropagatorCache,
 )
+
+
+def test_evaluate_reexports_causal_helpers():
+    from sft_wick import _shifted_times, wick
+    from sft_wick.evaluate import r_vanishes, shifted_values
+
+    assert r_vanishes is wick.r_vanishes
+    assert shifted_values is _shifted_times.shifted_values
 
 
 @pytest.fixture(autouse=True)
