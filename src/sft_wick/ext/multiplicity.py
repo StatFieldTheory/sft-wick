@@ -4,8 +4,13 @@ from dataclasses import replace
 from math import comb
 from sys import maxsize
 
+import numpy as np
+
 from .._core.action import Action, _weighted_combination
 from ..expressions import Product, Rational
+
+
+_NUMPY_INTEGERS = tuple(np.dtype(code).type for code in np.typecodes["AllInteger"])
 
 
 class _ConnectedPrefixes:
@@ -135,9 +140,12 @@ def _plain_slot_model(observable, vertices):
     from .._core.vertices import Vertex
 
     def plain_field(field):
-        return (type(field) is Field and type(field.name) is str
-                and type(field.field_type) is FieldType
-                and type(field.n_components) is int and 0 <= field.n_components <= maxsize)
+        if type(field) is not Field or type(field.name) is not str or type(field.field_type) is not FieldType:
+            return False
+        size = field.n_components
+        if type(size) is int:
+            return 0 <= size <= maxsize
+        return any(type(size) is kind for kind in _NUMPY_INTEGERS) and 0 <= int(size) <= maxsize
 
     return (all(type(op) is FieldOperator and type(op.spatial_arg) is str
                 and (op.component_index is None or type(op.component_index) is str)

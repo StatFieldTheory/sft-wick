@@ -112,7 +112,8 @@ def test_pairable_vertex_combinations_keep_order_and_multinomials():
                 assert list(_pairable_combinations(action, n, external)) == expected
 
 
-def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monkeypatch):
+@pytest.mark.parametrize("dimension", [1, np.int64(1)])
+def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monkeypatch, dimension):
     from contextlib import closing
 
     from sft_wick import (ConstantImpulse, DiagonalA, ExponentialTemporal, FieldSpec,
@@ -123,7 +124,7 @@ def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monke
     # response consumes the only physical leg of a linear drift.
     order = 5
     system = System(
-        FieldSpec("x", 1), DiagonalA([0.]),
+        FieldSpec("x", dimension), DiagonalA([0.]),
         GaussianNoise(SeparableTranslation(ExponentialTemporal(0., 1.), GaussianSpatial(1.)),
                       ConstantImpulse(1.)),
         vertices=[*(LocalVertex(f"F{i}", [i + 1.]) for i in range(6)), LocalVertex("B", [[1.]])],
