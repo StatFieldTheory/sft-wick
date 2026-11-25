@@ -170,7 +170,8 @@ def test_unpairable_stream_preserves_vertex_validation():
         list(system.iter_diagrams(["x(t)", "x(u)"], order=1))
 
 
-def test_short_prefix_does_not_format_unused_vertex_templates(monkeypatch):
+@pytest.mark.parametrize("custom_dimension", [False, True])
+def test_short_prefix_does_not_coerce_or_format_unused_metadata(monkeypatch, custom_dimension):
     import sft_wick as sw
 
     system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
@@ -179,6 +180,17 @@ def test_short_prefix_does_not_format_unused_vertex_templates(monkeypatch):
                        vertices=[sw.LocalVertex("F", [1.]), sw.LocalVertex("B", [[1.]]),
                                  sw.LocalVertex("G", [[[1.]]])])
     original = Vertex.__repr__
+
+    if custom_dimension:
+        class DeferredDimension:
+            def __index__(self):
+                pytest.fail("coerced a field dimension in an unused template")
+
+        action = system.build_action()
+        phi, psi = system.build_fields()
+        late_field = Field(phi.name, "physical", DeferredDimension())
+        action.vertices[-1] = Vertex([psi, late_field, late_field], "G")
+        monkeypatch.setattr(type(system), "build_action", lambda self: action)
 
     def show(vertex):
         assert vertex.coupling != "G", "formatted an unused template while looking for the first term"

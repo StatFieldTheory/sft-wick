@@ -128,28 +128,35 @@ def _pairable_combinations(action, n, balance):
         choice += 1
 
 
-def _weighted_sequences(observable, action, n, target):
-    from .._canonical import _type_identity
-    from .._core.fields import Field
-    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
+def _plain_slot_model(observable, vertices):
+    """Recognize plain declarations without validating or coercing unused user data."""
+    from .._core.fields import Field, FieldOperator, FieldType
     from .._core.vertices import Vertex
+
+    def plain_field(field):
+        return (type(field) is Field and type(field.name) is str
+                and type(field.field_type) is FieldType
+                and type(field.n_components) is int and field.n_components >= 0)
+
+    return (all(type(op) is FieldOperator and type(op.spatial_arg) is str
+                and plain_field(op.field) for op in observable)
+            and type(vertices) is list
+            and all(type(v) is Vertex and type(v.coupling) is str and type(v.local) is bool
+                    and type(v.leg_symmetry) is str and type(v.group_mode) is str
+                    and all(plain_field(f) for f in v.fields) for v in vertices))
+
+
+def _weighted_sequences(observable, action, n, target):
+    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
 
     if n <= 1:  # No multiset subtrees to prune.
         return _vertex_sequences(observable, action, n, target)
     enumerator = action.all_vertex_combinations
-    if (getattr(enumerator, "__self__", None) is not action
-            or getattr(enumerator, "__func__", None) is not Action._standard_combinations):
-        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
-    # Preserve layout and binding errors at the first sequence that uses
-    # them, including ordering errors for nonstandard external labels.
-    if (any(type(op.spatial_arg) is not str for op in observable)
-            or any(type(v) is not Vertex or any(type(f) is not Field for f in v.fields)
-                   for v in action.vertices)):
-        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
-    try:
-        for vertex in action.vertices:
-            _type_identity(vertex)
-    except (TypeError, ValueError):
+    # Custom enumerators and metadata keep their evaluation order, including
+    # failures raised only when a particular vertex instance is reached.
+    if (type(action) is not Action or getattr(enumerator, "__self__", None) is not action
+            or getattr(enumerator, "__func__", None) is not Action._standard_combinations
+            or not _plain_slot_model(observable, action.vertices)):
         return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
     balance = sum(1 if op.is_physical else -1 for op in observable)
     combinations = _pairable_combinations(action, n, balance)
