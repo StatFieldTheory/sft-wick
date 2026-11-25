@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from math import comb
+from sys import maxsize
 
 from .._core.action import Action, _weighted_combination
 from ..expressions import Product, Rational
@@ -136,10 +137,11 @@ def _plain_slot_model(observable, vertices):
     def plain_field(field):
         return (type(field) is Field and type(field.name) is str
                 and type(field.field_type) is FieldType
-                and type(field.n_components) is int and field.n_components >= 0)
+                and type(field.n_components) is int and 0 <= field.n_components <= maxsize)
 
     return (all(type(op) is FieldOperator and type(op.spatial_arg) is str
-                and plain_field(op.field) for op in observable)
+                and (op.component_index is None or type(op.component_index) is str)
+                and type(op.uid) is int and plain_field(op.field) for op in observable)
             and type(vertices) is list
             and all(type(v) is Vertex and type(v.coupling) is str and type(v.local) is bool
                     and type(v.leg_symmetry) is str and type(v.group_mode) is str
@@ -147,20 +149,20 @@ def _plain_slot_model(observable, vertices):
 
 
 def _weighted_sequences(observable, action, n, target):
-    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
+    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences, observable_labels
 
-    if n <= 1:  # No multiset subtrees to prune.
-        return _vertex_sequences(observable, action, n, target)
-    enumerator = action.all_vertex_combinations
-    # Custom enumerators and metadata keep their evaluation order, including
-    # failures raised only when a particular vertex instance is reached.
-    if (type(action) is not Action or getattr(enumerator, "__self__", None) is not action
-            or getattr(enumerator, "__func__", None) is not Action._standard_combinations
+    # An override (including a delegated method or descriptor) must keep the
+    # original order of label validation, method lookup and iteration.
+    if (n <= 1 or type(target) is not str or type(action) is not Action
+            or Action.__getattribute__ is not object.__getattribute__
+            or "all_vertex_combinations" in vars(action)
+            or vars(Action).get("all_vertex_combinations") is not Action._standard_combinations
             or not _plain_slot_model(observable, action.vertices)):
-        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
+        return _vertex_sequences(observable, action, n, target)
+    reserved_labels = observable_labels(observable)
     balance = sum(1 if op.is_physical else -1 for op in observable)
     combinations = _pairable_combinations(action, n, balance)
-    return _indexed_vertex_sequences(observable, n, target, combinations)
+    return _indexed_vertex_sequences(observable, n, target, reserved_labels, combinations)
 
 
 def _weighted_sequence_terms(seq, observable, method, n_external, response_phase,

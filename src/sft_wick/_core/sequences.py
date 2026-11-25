@@ -271,13 +271,13 @@ def _vertex_sequences(
     """
     if n == 0:
         return
+    reserved_labels = observable_labels(observable)
     if combinations is None:
         combinations = action.all_vertex_combinations(n)
-    yield from _indexed_vertex_sequences(observable, n, target, enumerate(combinations))
+    yield from _indexed_vertex_sequences(observable, n, target, reserved_labels, enumerate(combinations))
 
 
-def _indexed_vertex_sequences(observable, n, target, indexed_combinations):
-    reserved_labels = observable_labels(observable)
+def _indexed_vertex_sequences(observable, n, target, reserved_labels, indexed_combinations):
     for index, (vertex_seq, multinomial) in indexed_combinations:
         if target == "connected" and not connected_sequence_possible(
             len(observable), vertex_seq

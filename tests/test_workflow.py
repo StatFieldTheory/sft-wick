@@ -247,6 +247,21 @@ def test_invalid_expansion_request_precedes_rate_sampling(demo1_system, method):
             call(("phi_a(x)", "phi_b(y)"), **{order: 1, **invalid})
 
 
+def test_unpairable_stream_preserves_custom_component_binding(demo1_system):
+    class ScopedIndex(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            if type(other) is str and str(self) == other:
+                raise ValueError("component label collides with generated name")
+            return super().__eq__(other)
+
+    phi, _ = demo1_system.build_fields()
+    observable = [phi(ScopedIndex("i_0"), "x")]
+    with pytest.raises(ValueError, match="component label collides"):
+        list(demo1_system.iter_diagrams(observable, order=2))
+
+
 def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
     # Fixed-edge path with distinct non-twin loss labels (exercises bidirectional
     # dominance reduction and subset memoization; both O(m!) and naive O(2^m) stall).
