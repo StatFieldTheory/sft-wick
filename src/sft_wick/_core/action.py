@@ -27,7 +27,9 @@ class Action:
     def __init__(self, vertices: list[Vertex]) -> None:
         self.vertices = list(vertices)
 
-    def all_vertex_combinations(self, order: int) -> Iterator[tuple[tuple[Vertex, ...], int]]:
+    def all_vertex_combinations(
+        self, order: int
+    ) -> Iterator[tuple[tuple[Vertex, ...], int]]:
         """Generate all ways to pick `order` vertices (with repetition).
 
         S_int^n = (v_0 + v_1 + ...)^n expands via the multinomial theorem.

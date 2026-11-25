@@ -170,6 +170,25 @@ def test_unpairable_stream_preserves_vertex_validation():
         list(system.iter_diagrams(["x(t)", "x(u)"], order=1))
 
 
+def test_short_prefix_does_not_format_unused_vertex_templates(monkeypatch):
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex("F", [1.]), sw.LocalVertex("B", [[1.]]),
+                                 sw.LocalVertex("G", [[[1.]]])])
+    original = Vertex.__repr__
+
+    def show(vertex):
+        assert vertex.coupling != "G", "formatted an unused template while looking for the first term"
+        return original(vertex)
+
+    monkeypatch.setattr(Vertex, "__repr__", show)
+    term, = system.iter_diagrams(["x(t)"], order=2, indices=[0])
+    assert {v[1][0] for v in term.vertex_types} == {"F", "B"}
+
+
 def test_result_has_diagrams():
     """Verify that diagrams are generated."""
     phi = Field("phi", "physical")

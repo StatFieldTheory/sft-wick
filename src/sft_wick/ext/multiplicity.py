@@ -134,23 +134,23 @@ def _weighted_sequences(observable, action, n, target):
     from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
     from .._core.vertices import Vertex
 
-    if not n:
-        return iter(())
+    if n <= 1:  # No multiset subtrees to prune.
+        return _vertex_sequences(observable, action, n, target)
     enumerator = action.all_vertex_combinations
     if (getattr(enumerator, "__self__", None) is not action
             or getattr(enumerator, "__func__", None) is not Action._standard_combinations):
-        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
+        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
     # Preserve layout and binding errors at the first sequence that uses
     # them, including ordering errors for nonstandard external labels.
     if (any(type(op.spatial_arg) is not str for op in observable)
             or any(type(v) is not Vertex or any(type(f) is not Field for f in v.fields)
                    for v in action.vertices)):
-        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
+        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
     try:
         for vertex in action.vertices:
             _type_identity(vertex)
     except (TypeError, ValueError):
-        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
+        return _indexed_vertex_sequences(observable, n, target, enumerate(enumerator(n)))
     balance = sum(1 if op.is_physical else -1 for op in observable)
     combinations = _pairable_combinations(action, n, balance)
     return _indexed_vertex_sequences(observable, n, target, combinations)

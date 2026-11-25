@@ -233,8 +233,7 @@ def _type_identity(vertex: Any) -> tuple:
                 f"vertex {vertex!r}: field names and field types must be str, "
                 f"got {field.name!r} of type {kind!r}"
             )
-        where = f"vertex {vertex!r}: n_components of field {field.name!r}"
-        fields.append((field.name, kind, _count(field.n_components, where)))
+        fields.append((field.name, kind, _count(field.n_components, field.name, vertex=vertex)))
     identity = (
         coupling,
         bool(vertex.local),
@@ -248,7 +247,11 @@ def _type_identity(vertex: Any) -> tuple:
     return identity if symmetry == "none" else (*identity, symmetry)
 
 
-def _count(value: object, name: str) -> int:
+def _count_location(name: str, vertex: Any) -> str:
+    return name if vertex is None else f"vertex {vertex!r}: n_components of field {name!r}"
+
+
+def _count(value: object, name: str, *, vertex: Any = None) -> int:
     """``value`` as a count: an int, or a float with an integral value,
     which compares equal to that int as a ``Field`` does."""
     if isinstance(value, float) and value.is_integer():
@@ -256,9 +259,9 @@ def _count(value: object, name: str) -> int:
     try:
         count = operator.index(value)
     except TypeError:
-        raise TypeError(f"{name} must be an int, got {value!r}") from None
+        raise TypeError(f"{_count_location(name, vertex)} must be an int, got {value!r}") from None
     if count < 0:
-        raise ValueError(f"{name} must be at least 0, got {count}")
+        raise ValueError(f"{_count_location(name, vertex)} must be at least 0, got {count}")
     return count
 
 
