@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from pathlib import Path
 from typing import Any, Callable, Generator, Iterable
 
 import numpy as np
@@ -985,6 +986,8 @@ class System:
                 "list of them, e.g. 2 or [0, 2]."
             )
         orders_list = list(selected)
+        if cache_path is not None:
+            cache_path = Path(cache_path)
         obs_ops, obs_repr, diagonals = self._prepare_expansion(
             observable, max(orders_list), target, collect_topology, diagonals
         )

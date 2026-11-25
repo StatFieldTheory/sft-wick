@@ -143,6 +143,33 @@ def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monke
     assert sorted(v[1][0] for v in term.vertex_types) == sorted(calls)
 
 
+def test_stream_honors_a_combination_method_bound_to_another_action(monkeypatch):
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex("f", [1.]), sw.LocalVertex("g", [2.]),
+                                 sw.LocalVertex("B", [[1.]])])
+    action = system.build_action()
+    action.all_vertex_combinations = Action(action.vertices[1:]).all_vertex_combinations
+    monkeypatch.setattr(type(system), "build_action", lambda self: action)
+    expected = system.expand(["x(t)"], 2, routing="multiplicity").diagrams(2)
+    assert len(expected) == 1 and {v[1][0] for v in expected[0].vertex_types} == {"B", "g"}
+    assert list(system.iter_diagrams(["x(t)"], order=2)) == expected
+
+
+def test_unpairable_stream_preserves_vertex_validation():
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex(7, [[[1.]]])])
+    with pytest.raises(TypeError, match="coupling name must be a str"):
+        list(system.iter_diagrams(["x(t)", "x(u)"], order=1))
+
+
 def test_result_has_diagrams():
     """Verify that diagrams are generated."""
     phi = Field("phi", "physical")

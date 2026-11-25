@@ -241,6 +241,7 @@ def test_invalid_expansion_request_precedes_rate_sampling(demo1_system, method):
         ({order: True}, TypeError), ({"certify": "no"}, TypeError),
         ({"routing": "other"}, ValueError), ({"iso_C": "no"}, TypeError),
         ({"target": "other"}, ValueError), ({"collect_topology": False}, ValueError),
+        ({"cache_path": 123}, TypeError),
     ]:
         with pytest.raises(error):
             call(("phi_a(x)", "phi_b(y)"), **{order: 1, **invalid})

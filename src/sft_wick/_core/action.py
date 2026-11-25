@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from itertools import combinations_with_replacement
-from math import factorial
+from math import factorial, prod
 from typing import Iterator
 
 from .vertices import Vertex
@@ -27,9 +27,7 @@ class Action:
     def __init__(self, vertices: list[Vertex]) -> None:
         self.vertices = list(vertices)
 
-    def all_vertex_combinations(
-        self, order: int
-    ) -> Iterator[tuple[tuple[Vertex, ...], int]]:
+    def all_vertex_combinations(self, order: int) -> Iterator[tuple[tuple[Vertex, ...], int]]:
         """Generate all ways to pick `order` vertices (with repetition).
 
         S_int^n = (v_0 + v_1 + ...)^n expands via the multinomial theorem.
@@ -42,13 +40,13 @@ class Action:
             yield (), 1
             return
 
-        k = len(self.vertices)
-        for combo in combinations_with_replacement(range(k), order):
-            yield self._weighted_combination(combo)
+        for combo in combinations_with_replacement(range(len(self.vertices)), order):
+            yield _weighted_combination(self.vertices, combo)
 
-    def _weighted_combination(self, indices):
-        """Attach the multinomial coefficient to a sorted sequence of types."""
-        coeff = factorial(len(indices))
-        for count in Counter(indices).values():
-            coeff //= factorial(count)
-        return tuple(self.vertices[i] for i in indices), coeff
+    _standard_combinations = all_vertex_combinations
+
+
+def _weighted_combination(vertices, indices):
+    """Attach the multinomial coefficient to a sorted sequence of types."""
+    repeats = prod(factorial(count) for count in Counter(indices).values())
+    return tuple(vertices[i] for i in indices), factorial(len(indices)) // repeats

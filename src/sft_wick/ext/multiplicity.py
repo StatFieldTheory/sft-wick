@@ -3,6 +3,7 @@
 from dataclasses import replace
 from math import comb
 
+from .._core.action import Action, _weighted_combination
 from ..expressions import Product, Rational
 
 
@@ -97,7 +98,7 @@ def _pairable_combinations(action, n, balance):
         return
     if bounds[0][1] is None and balance + n * min(deltas) >= 0:
         # Every completion has the right parity and enough supply.
-        yield from enumerate(action.all_vertex_combinations(n))
+        yield from enumerate(Action._standard_combinations(action, n))
         return
 
     # Walk the nondecreasing type indices in combinations-with-replacement
@@ -122,24 +123,34 @@ def _pairable_combinations(action, n, balance):
             balances[depth] = surplus
             continue
         else:
-            yield ordinal, action._weighted_combination(indices)
+            yield ordinal, _weighted_combination(action.vertices, indices)
             ordinal += 1
         choice += 1
 
 
-def _weighted_sequences(observable, action, n, target, *, tally=None, keep_diagrams=False):
-    from .._core.action import Action
+def _weighted_sequences(observable, action, n, target):
+    from .._canonical import _type_identity
+    from .._core.fields import Field
     from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
+    from .._core.vertices import Vertex
 
-    # Certificate rows cover *all* combinations (also those admitting only
-    # partial R contractions); DiagramInfo exposes the instantiated operators.
-    # Both, and user-defined combination enumerators, keep the original walk.
-    enumerator = getattr(action.all_vertex_combinations, "__func__", None)
-    if tally is not None or keep_diagrams or enumerator is not Action.all_vertex_combinations:
-        return _vertex_sequences(observable, action, n, target,
-                                 combinations=None if tally is None else tally.combinations)
     if not n:
         return iter(())
+    enumerator = action.all_vertex_combinations
+    if (getattr(enumerator, "__self__", None) is not action
+            or getattr(enumerator, "__func__", None) is not Action._standard_combinations):
+        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
+    # Preserve layout and binding errors at the first sequence that uses
+    # them, including ordering errors for nonstandard external labels.
+    if (any(type(op.spatial_arg) is not str for op in observable)
+            or any(type(v) is not Vertex or any(type(f) is not Field for f in v.fields)
+                   for v in action.vertices)):
+        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
+    try:
+        for vertex in action.vertices:
+            _type_identity(vertex)
+    except (TypeError, ValueError):
+        return _vertex_sequences(observable, action, n, target, combinations=enumerator(n))
     balance = sum(1 if op.is_physical else -1 for op in observable)
     combinations = _pairable_combinations(action, n, balance)
     return _indexed_vertex_sequences(observable, n, target, combinations)
@@ -189,7 +200,7 @@ def collect_weighted_terms(
 ):
     """Construct one weighted term per typed orbit without component routing."""
     from ..perturbation import (
-        DiagramInfo, _order_zero, _refuse_empty_observable, _tally_order_zero,
+        DiagramInfo, _order_zero, _refuse_empty_observable, _tally_order_zero, _vertex_sequences,
     )
 
     run = None
@@ -215,8 +226,8 @@ def collect_weighted_terms(
             if tally is not None:
                 _tally_order_zero(tally, observable, target)
                 spans.append((0, 0, len(terms), Rational(1), ()))
-        for seq in _weighted_sequences(observable, action, n, target, tally=tally,
-                                       keep_diagrams=keep_diagrams):
+        for seq in _vertex_sequences(observable, action, n, target,
+                                     combinations=None if tally is None else tally.combinations):
             start = len(terms)
             for term, pairing in _weighted_sequence_terms(
                 seq, observable, method, n_external, response_phase, tally,

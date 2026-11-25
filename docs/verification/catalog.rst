@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9886 tests** in 185 files (parametrised
+The suite has **9888 tests** in 185 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*628 tests in 15 files.*
+*630 tests in 15 files.*
 
 .. list-table::
    :header-rows: 1
@@ -138,7 +138,7 @@ Symbolic engine
      - hand-derived expansions
      - exact analytic
      - exact
-     - 65
+     - 67
      - 1
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
