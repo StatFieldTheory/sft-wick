@@ -212,7 +212,8 @@ def _canonical_c(prefix, group):
 
 
 def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayout,
-                        keyer: Keyer, incidence: ConnectedIncidence | None) -> Iterator[WeightedTopology]:
+                        keyer: Keyer, incidence: ConnectedIncidence | None,
+                        *, prefix_filter=None) -> Iterator[WeightedTopology]:
     """Yield first Wick representatives with their routing and labelled multiplicities.
 
     In Wick order an R is (psi, phi), a C has its smaller endpoint first,
@@ -220,6 +221,8 @@ def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayo
     image gives the least image of the parent: any smaller image of that
     prefix sorts before the proposed child, even after adding its last edge.
     Thus keeping just canonical extensions gives one path per typed class.
+    A connected prefix filter can exclude closed components before the leaf.
+    Without one, connectivity is checked on the completed representative.
     """
     if not operators or layout.n_c < 0:
         return
@@ -250,6 +253,10 @@ def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayo
                     capacity[a] += 1
                 r_edges.pop()
 
+    connected = None
+    if incidence is not None and prefix_filter is not None:
+        connected = prefix_filter(incidence, operators, labels)
+        response = connected.filter(response, r_edges)
     for _ in wick._walk(len(sources), response):
         invariant = order == 1 or images.fixes_completions(r_edges, capacity)
         perms = [()] if invariant else _r_stabilizer(graph, r_edges)
@@ -275,10 +282,13 @@ def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayo
                     c_edges.pop()
             capacity[a] += 1
 
+        if connected is not None:
+            covariance = connected.filter(covariance, c_edges)
         for _ in wick._walk(layout.n_c, covariance):
             c_named = [(labels[a], labels[b]) for a, b in c_edges]
             props, pairing = wick._representative(operators, phi, psi, r_named, c_named)
-            if incidence is None or incidence.is_connected(pairing):
-                aut = stabilisers[-1] if perms is not None else graph.search(props).group_order()
-                copies = 1 if invariant else _exact_quotient(order, aut)
-                yield props, pairing, _routing_count(slots, r_edges, c_edges), copies
+            if connected is None and incidence is not None and not incidence.is_connected(pairing):
+                continue
+            aut = stabilisers[-1] if perms is not None else graph.search(props).group_order()
+            copies = 1 if invariant else _exact_quotient(order, aut)
+            yield props, pairing, _routing_count(slots, r_edges, c_edges), copies

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from itertools import combinations_with_replacement
 from math import factorial
 from typing import Iterator
@@ -43,10 +44,11 @@ class Action:
 
         k = len(self.vertices)
         for combo in combinations_with_replacement(range(k), order):
-            vertex_seq = tuple(self.vertices[i] for i in combo)
-            # Compute multinomial coefficient
-            counts = [combo.count(i) for i in range(k)]
-            coeff = factorial(order)
-            for c in counts:
-                coeff //= factorial(c)
-            yield vertex_seq, coeff
+            yield self._weighted_combination(combo)
+
+    def _weighted_combination(self, indices):
+        """Attach the multinomial coefficient to a sorted sequence of types."""
+        coeff = factorial(len(indices))
+        for count in Counter(indices).values():
+            coeff //= factorial(count)
+        return tuple(self.vertices[i] for i in indices), coeff

@@ -94,6 +94,55 @@ def test_multinomial_coefficients():
     assert sorted(coeffs) == [1, 1, 2]
 
 
+def test_pairable_vertex_combinations_keep_order_and_multinomials():
+    from sft_wick.ext.multiplicity import _pairable_combinations
+
+    phi, psi = Field("x", "physical"), Field("h", "response")
+    types = [Vertex(fields=legs, coupling=name) for name, legs in
+             (("Q", [psi, psi]), ("B", [phi, psi]), ("F", [psi]), ("G", [phi, phi, psi]))]
+    for vertices in (types, types[::-1], [types[1]], []):
+        action = Action(vertices)
+        for n in (1, 3):
+            for external in (-2, -1, 0, 1, 3):
+                expected = []
+                for i, (seq, weight) in enumerate(action.all_vertex_combinations(n)):
+                    surplus = external + sum(v.n_physical - v.n_response for v in seq)
+                    if surplus >= 0 and surplus % 2 == 0:
+                        expected.append((i, (seq, weight)))
+                assert list(_pairable_combinations(action, n, external)) == expected
+
+
+def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monkeypatch):
+    from contextlib import closing
+
+    from sft_wick import (ConstantImpulse, DiagonalA, ExponentialTemporal, FieldSpec,
+                          GaussianNoise, GaussianSpatial, LocalVertex, SeparableTranslation, System)
+    from sft_wick.vertices import VertexInstance
+
+    # A one-point function admits exactly one force: each remaining
+    # response consumes the only physical leg of a linear drift.
+    order = 5
+    system = System(
+        FieldSpec("x", 1), DiagonalA([0.]),
+        GaussianNoise(SeparableTranslation(ExponentialTemporal(0., 1.), GaussianSpatial(1.)),
+                      ConstantImpulse(1.)),
+        vertices=[*(LocalVertex(f"F{i}", [i + 1.]) for i in range(6)), LocalVertex("B", [[1.]])],
+    )
+    original = VertexInstance.instantiate
+    calls = []
+
+    def instantiate(vertex, *args, **kwargs):
+        calls.append(vertex.coupling)
+        assert len(calls) <= order
+        return original(vertex, *args, **kwargs)
+
+    monkeypatch.setattr(VertexInstance, "instantiate", staticmethod(instantiate))
+    with closing(system.iter_diagrams(["x(t)"], order=order)) as terms:
+        term = next(terms)
+    assert calls == ["F0"] + ["B"] * (order - 1)
+    assert sorted(v[1][0] for v in term.vertex_types) == sorted(calls)
+
+
 def test_result_has_diagrams():
     """Verify that diagrams are generated."""
     phi = Field("phi", "physical")

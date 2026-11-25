@@ -229,6 +229,23 @@ def test_diagram_batches_validate_arguments_even_at_empty_orders(demo1_system, o
         list(demo1_system.iter_batches(("phi_a(x)", "phi_b(y)"), **options))
 
 
+@pytest.mark.parametrize("method", ["expand", "iter_diagrams", "iter_batches"])
+def test_invalid_expansion_request_precedes_rate_sampling(demo1_system, method):
+    def rate(t):
+        pytest.fail("invalid request sampled the model's decay rates")
+
+    model = replace(demo1_system, linear=sw.DiagonalA(rate))
+    call = getattr(model, method)
+    order = "orders" if method == "expand" else "order"
+    for invalid, error in [
+        ({order: True}, TypeError), ({"certify": "no"}, TypeError),
+        ({"routing": "other"}, ValueError), ({"iso_C": "no"}, TypeError),
+        ({"target": "other"}, ValueError), ({"collect_topology": False}, ValueError),
+    ]:
+        with pytest.raises(error):
+            call(("phi_a(x)", "phi_b(y)"), **{order: 1, **invalid})
+
+
 def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
     # Fixed-edge path with distinct non-twin loss labels (exercises bidirectional
     # dominance reduction and subset memoization; both O(m!) and naive O(2^m) stall).

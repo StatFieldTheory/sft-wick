@@ -985,7 +985,7 @@ class System:
                 "list of them, e.g. 2 or [0, 2]."
             )
         orders_list = list(selected)
-        obs_ops, obs_repr = self._expansion_observable(
+        obs_ops, obs_repr, diagonals = self._prepare_expansion(
             observable, max(orders_list), target, collect_topology, diagonals
         )
         diag_R, diag_C, iso_R_val, iso_C = diagonals
@@ -1073,27 +1073,30 @@ class System:
             _vertex_aliases=aliases,
         )
 
-    def _expansion_diagonals(self, diag_R, diag_C, iso_R, iso_C, where):
-        return (
-            _flag(diag_R, "diag_R", where),
-            _flag(diag_C, "diag_C", where),
-            self.iso_R if iso_R is None else _flag(iso_R, "iso_R", where),
-            _flag(iso_C, "iso_C", where),
-        )
+    @staticmethod
+    def _expansion_diagonals(diag_R, diag_C, iso_R, iso_C, where):
+        diag_R = _flag(diag_R, "diag_R", where)
+        diag_C = _flag(diag_C, "diag_C", where)
+        iso_C = _flag(iso_C, "iso_C", where)
+        iso_R = None if iso_R is None else _flag(iso_R, "iso_R", where)
+        return diag_R, diag_C, iso_R, iso_C
 
-    def _expansion_observable(self, observable, max_order, target, collect_topology, diagonals):
+    def _prepare_expansion(self, observable, max_order, target, collect_topology, diagonals):
         from sft_wick._connected import validate_target
 
-        diag_R, diag_C, iso_R, _ = diagonals
         if not collect_topology and max_order > 0:
             raise ValueError(_COLLECT_TOPOLOGY_REFUSAL)
+        operators, description = _parse_observable(observable, self, max_order)
+        validate_target(target, operators)
+        # Inferring isotropy can sample a user-provided decay rate.
+        diag_R, diag_C, iso_R, iso_C = diagonals
+        if iso_R is None:
+            iso_R = self.iso_R
         if diag_R and not iso_R and self._r_offdiagonal():
             raise ValueError(_DIAG_R_REFUSAL)
         if diag_C and self._c_offdiagonal():
             raise ValueError(_DIAG_C_REFUSAL)
-        operators, description = _parse_observable(observable, self, max_order)
-        validate_target(target, operators)
-        return operators, description
+        return operators, description, (diag_R, diag_C, iso_R, iso_C)
 
     def iter_diagrams(
         self,

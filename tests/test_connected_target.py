@@ -5,6 +5,8 @@ from __future__ import annotations
 import itertools
 import math
 import pickle
+from contextlib import closing
+from dataclasses import replace
 from fractions import Fraction
 
 import numpy as np
@@ -379,6 +381,26 @@ def _system():
             )
         ),
     )
+
+
+def test_first_connected_tree_skips_closed_external_pairs(monkeypatch):
+    from sft_wick import wick
+
+    system = replace(_system(), vertices=[sw.LocalVertex("F", np.ones((1, 1, 1)))])
+    external = {f"x{i}" for i in range(8)}
+    observable = [f"phi({x})" for x in sorted(external)]
+    representative = wick._representative
+
+    def check(operators, phi, psi, response, covariance):
+        # Both external nodes have degree one. Pairing them to each other
+        # closes a disconnected component regardless of the remaining slots.
+        assert not any(a in external and b in external for a, b in covariance)
+        return representative(operators, phi, psi, response, covariance)
+
+    monkeypatch.setattr(wick, "_representative", check)
+    with closing(system.iter_diagrams(observable, order=6, target="connected")) as terms:
+        first = next(terms)
+    assert len(first.propagators) == 13  # a tree on eight external and six internal nodes
 
 
 def test_public_target_cache_separation_and_old_metadata(tmp_path, monkeypatch):

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9880 tests** in 185 files (parametrised
+The suite has **9886 tests** in 185 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*625 tests in 15 files.*
+*628 tests in 15 files.*
 
 .. list-table::
    :header-rows: 1
@@ -75,7 +75,7 @@ Symbolic engine
      - independent moment partitions, formal vacuum normalization and analytic nonlinear moment coefficients; frozen default-source probes
      - exact analytic
      - exact ordered structure; explicit absolute and relative numerical tolerances
-     - 86
+     - 87
      - 4
    * - ``test_coupling_execution_plan.py``
      - ordered native coupling lowering, phases, mutable bindings/pins, dtypes, nonfinite arithmetic, exception order, fallback and pickle
@@ -138,7 +138,7 @@ Symbolic engine
      - hand-derived expansions
      - exact analytic
      - exact
-     - 63
+     - 65
      - 1
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
@@ -958,7 +958,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2841 tests in 51 files.*
+*2844 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1277,7 +1277,7 @@ Workflow and YAML
      - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
      - exact analytic
      - 1e-6 for numerical values; exact diagram order and counts
-     - 82
+     - 85
      - 3
    * - ``test_workflow_cli.py``
      - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types

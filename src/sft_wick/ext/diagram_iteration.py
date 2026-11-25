@@ -7,12 +7,12 @@ from typing import Any, Generator, Iterable
 
 from .._canonical import resolve_canonical_method
 from ..perturbation import (
-    DiagramTerm, _order_zero_contracts, _order_zero_term, _vertex_sequences,
+    DiagramTerm, _order_zero_contracts, _order_zero_term,
     contract_pair, validate_routing,
 )
 from ..workflow.expansion import _is_integer
 from ..workflow.specs import _flag
-from .multiplicity import _weighted_sequence_terms
+from .multiplicity import _weighted_sequence_terms, _weighted_sequences
 
 
 def iter_diagrams(
@@ -57,7 +57,7 @@ def iter_diagrams(
     phase = _flag(response_phase, "response_phase", where)
     collect = _flag(collect_topology, "collect_topology", where)
     flags = self._expansion_diagonals(diag_R, diag_C, iso_R, iso_C, where)
-    operators, _ = self._expansion_observable(
+    operators, _, flags = self._prepare_expansion(
         observable, order, target, collect, flags
     )
     return _iter_multiplicity_terms(
@@ -142,7 +142,7 @@ def _iter_multiplicity_terms(observable, action, order, target, flags, response_
         method = resolve_canonical_method("auto", stacklevel=3)
         terms = (
             term
-            for seq in _vertex_sequences(observable, action, order, target)
+            for seq in _weighted_sequences(observable, action, order, target)
             for term, _ in _weighted_sequence_terms(seq, observable, method, n_external,
                                                     response_phase, matches=matches)
         )

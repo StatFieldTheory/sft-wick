@@ -1,8 +1,148 @@
 """Weighted native diagram generation and full expansion collection."""
 
 from dataclasses import replace
+from math import comb
 
 from ..expressions import Product, Rational
+
+
+class _ConnectedPrefixes:
+    """Track connected components of occurrence owners along one Wick path."""
+
+    def __init__(self, incidence, operators, labels):
+        by_label = {op.spatial_arg: owner for op, owner in zip(operators, incidence.owners)}
+        # The caller verified that all slots at each label have the same owner.
+        # Several distinct labels of a nonlocal vertex also have the same owner.
+        self.owners = [by_label[label] for label in labels]
+        self.parents = [-1] * incidence.n_nodes  # roots store negative component sizes
+        self.open_slots = [0] * incidence.n_nodes
+        for owner in incidence.owners:
+            self.open_slots[owner] += 1
+        # A connected graph on V vertices can spend at most E - (V - 1)
+        # edges within already connected components, including loops.
+        self.cycles_left = len(operators) // 2 - (incidence.n_nodes - 1)
+
+    def root(self, point):
+        owner = self.owners[point]
+        while self.parents[owner] >= 0:
+            owner = self.parents[owner]
+        return owner
+
+    def filter(self, choices, edges):
+        """Wrap R or C choices. Undo each edge before visiting its sibling."""
+        parents, slots = self.parents, self.open_slots
+
+        def viable(depth):
+            for _ in choices(depth):
+                a, b = edges[-1]
+                left, right = self.root(a), self.root(b)
+                joined = left != right
+                if joined:
+                    if parents[left] > parents[right]:
+                        left, right = right, left
+                    old_size = parents[right]
+                    parents[left] += old_size
+                    parents[right] = left
+                    slots[left] += slots[right]
+                else:
+                    if self.cycles_left <= 0:
+                        continue
+                    self.cycles_left -= 1
+                slots[left] -= 2
+                # A proper component with no open slot can never be joined.
+                if slots[left] or -parents[left] == len(parents):
+                    yield
+                slots[left] += 2
+                if joined:
+                    parents[right] = old_size
+                    parents[left] -= old_size
+                    slots[left] -= slots[right]
+                else:
+                    self.cycles_left += 1
+        return viable
+
+
+def _pairable_combinations(action, n, balance):
+    """Positive-order multinomial choices with their original ordinals.
+
+    Each R consumes one slot of each kind. The remaining physical slots
+    must be nonnegative and even to form C pairs. In a suffix of vertex
+    types, any type may be repeated, so its largest slot surplus gives the
+    maximum attainable balance. To change its parity optimally, replace
+    one copy by the best type of the opposite parity.
+    """
+    deltas = [v.n_physical - v.n_response for v in action.vertices]
+    if not deltas:
+        return
+    maxima = [None, None]
+    bounds = []
+    for delta in reversed(deltas):
+        parity = delta % 2
+        if maxima[parity] is None or delta > maxima[parity]:
+            maxima[parity] = delta
+        other = maxima[1 - parity]
+        maximum = maxima[parity]
+        bounds.append((maximum, None) if other is None else
+                      (max(maximum, other), abs(maximum - other)))
+    bounds.reverse()
+
+    def possible(balance, left, first):
+        maximum, parity_cost = bounds[first]
+        best = balance + left * maximum
+        if best % 2 and left and parity_cost is not None:
+            best -= parity_cost
+        return best >= 0 and best % 2 == 0
+
+    if not possible(balance, n, 0):
+        return
+    if bounds[0][1] is None and balance + n * min(deltas) >= 0:
+        # Every completion has the right parity and enough supply.
+        yield from enumerate(action.all_vertex_combinations(n))
+        return
+
+    # Walk the nondecreasing type indices in combinations-with-replacement
+    # order. A rejected prefix skips a whole multiset simplex in that order.
+    k = len(deltas)
+    indices = [0] * n
+    balances = [balance] * n
+    depth = choice = ordinal = 0
+    while depth >= 0:
+        if choice == k:
+            depth -= 1
+            if depth >= 0:
+                choice = indices[depth] + 1
+            continue
+        indices[depth] = choice
+        surplus = balances[depth] + deltas[choice]
+        left = n - depth - 1
+        if not possible(surplus, left, choice):
+            ordinal += comb(k - choice + left - 1, left)
+        elif left:
+            depth += 1
+            balances[depth] = surplus
+            continue
+        else:
+            yield ordinal, action._weighted_combination(indices)
+            ordinal += 1
+        choice += 1
+
+
+def _weighted_sequences(observable, action, n, target, *, tally=None, keep_diagrams=False):
+    from .._core.action import Action
+    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences
+
+    # Certificate rows cover *all* combinations (also those admitting only
+    # partial R contractions); DiagramInfo exposes the instantiated operators.
+    # Both, and user-defined combination enumerators, keep the original walk.
+    enumerator = getattr(action.all_vertex_combinations, "__func__", None)
+    if tally is not None or keep_diagrams or enumerator is not Action.all_vertex_combinations:
+        return _vertex_sequences(observable, action, n, target,
+                                 combinations=None if tally is None else tally.combinations)
+    if not n:
+        return iter(())
+    balance = sum(1 if op.is_physical else -1 for op in observable)
+    combinations = _pairable_combinations(action, n, balance)
+    return _indexed_vertex_sequences(observable, n, target, combinations)
 
 
 def _weighted_sequence_terms(seq, observable, method, n_external, response_phase,
@@ -24,7 +164,7 @@ def _weighted_sequence_terms(seq, observable, method, n_external, response_phase
     if tally is not None:
         tally.add_r_classes(seq.index, *_r_class_census(seq.operators))
     for props, pairing, routes, copies in weighted_topologies(
-        seq.operators, layout, keyer, seq.incidence,
+        seq.operators, layout, keyer, seq.incidence, prefix_filter=_ConnectedPrefixes,
     ):
         if seq.grouped_time_aliases and not seq.allows_r_edges(
             (p.spatial_left, p.spatial_right) for p in props if p.kind == "R"
@@ -49,7 +189,7 @@ def collect_weighted_terms(
 ):
     """Construct one weighted term per typed orbit without component routing."""
     from ..perturbation import (
-        DiagramInfo, _order_zero, _refuse_empty_observable, _tally_order_zero, _vertex_sequences,
+        DiagramInfo, _order_zero, _refuse_empty_observable, _tally_order_zero,
     )
 
     run = None
@@ -75,10 +215,8 @@ def collect_weighted_terms(
             if tally is not None:
                 _tally_order_zero(tally, observable, target)
                 spans.append((0, 0, len(terms), Rational(1), ()))
-        for seq in _vertex_sequences(
-            observable, action, n, target,
-            combinations=None if tally is None else tally.combinations,
-        ):
+        for seq in _weighted_sequences(observable, action, n, target, tally=tally,
+                                       keep_diagrams=keep_diagrams):
             start = len(terms)
             for term, pairing in _weighted_sequence_terms(
                 seq, observable, method, n_external, response_phase, tally,
