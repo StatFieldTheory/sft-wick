@@ -553,6 +553,7 @@ def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
 #: Package-relative names. The root facade may export either layer; all other
 #: new modules count towards the core budget until explicitly classified.
 EXT_MODULES = frozenset("""
+    ext.certified _ball_result _ball_ou _ball_gl _ball_poisson
     inference sensitivity moment_polynomial _derivative_coordinates _tensor_polynomial
     _covariance_polynomial _indexed_coupling _marked_evaluation _path_moments _path_wick _accurate_sum _pointwise_ou
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell

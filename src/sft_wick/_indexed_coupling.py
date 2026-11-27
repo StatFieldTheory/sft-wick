@@ -148,12 +148,12 @@ def _project(real, imag):
     return real
 
 
-def indexed_weight(term, values, sampled, pins):
-    """Apply the physical MSR phase to the full sum before rounding any product."""
+def _indexed_parts(term, values, sampled, pins, parts, symbol_parts=None):
+    """Exact real and imaginary components before the caller's reality policy."""
     rational = term.rational_prefactor
     pref = Fraction(rational.numerator, rational.denominator)
     phase = term.response_phase_factor() * term.observable_phase_factor()
-    base = _mul((pref, 0), _parts(phase))
+    base = _mul((pref, 0), parts(phase))
     total_re, total_im = 0, 0
     inner = term.coupling_only_indices
     for components in product(*(range(dim) for _, dim in inner)):
@@ -168,14 +168,21 @@ def indexed_weight(term, values, sampled, pins):
                         selected = tensor[(slice(None), *idx)]
                         raw = selected.reshape(len(selected))
                     else:
-                        raw = np.asarray(values[factor.name])[idx].item()
-                    z = _parts(raw)
+                        selected = np.asarray(values[factor.name])[idx]
+                        raw = np.asarray(selected).item()
+                    z = (symbol_parts or parts)(raw)
                 elif isinstance(factor, Rational):
                     z = Fraction(factor.numerator, factor.denominator), 0
                 else:
-                    z = _parts(_eval_symbolic(factor, values, indices))
+                    z = parts(_eval_symbolic(factor, values, indices))
                 current = _mul(current, z)
             total_re, total_im = total_re + current[0], total_im + current[1]
+    return total_re, total_im
+
+
+def indexed_weight(term, values, sampled, pins):
+    """Apply the physical MSR phase to the full sum before rounding any product."""
+    total_re, total_im = _indexed_parts(term, values, sampled, pins, _parts)
     if np.ndim(total_re):
         return np.frompyfunc(_project, 2, 1)(total_re, total_im)
     return _project(total_re, total_im)

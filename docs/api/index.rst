@@ -22,6 +22,7 @@ The remaining helpers are imported from their own module:
    workflow
    path_fisher
    moment_derivatives
+   certified
    closed_forms
    estimate
 

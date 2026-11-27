@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10220 tests** in 194 files (parametrised
+The suite has **10237 tests** in 195 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -416,7 +416,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3081 tests in 75 files.*
+*3098 tests in 76 files.*
 
 .. list-table::
    :header-rows: 1
@@ -457,6 +457,13 @@ Integrators
      - 1e-12 / 1e-3 (QMC)
      - 55
      - 12
+   * - ``test_certified_moments.py``
+     - exact and bounded GL intervals on the same OU diagram and its WickIR; Campbell intervals at distinct and coincident rates
+     - finite-start white-noise mean and direct high-precision Campbell integral
+     - exact analytic
+     - outward interval containment
+     - 17
+     - 0
    * - ``test_coincident_external_labels.py``
      - external operators sharing a spatial label are refused at L1 and L0 rather than silently mis-counted
      - the distinct-label spelling of the same observable
@@ -1631,7 +1638,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 101
+     - 102
    * - independent code
      - 42
    * - simulation

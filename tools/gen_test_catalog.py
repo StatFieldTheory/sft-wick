@@ -1284,6 +1284,13 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "exact Itô moment hierarchy; the pairs by construction",
         "exact / 1e-12",
     ),
+    "tests/test_certified_moments.py": (
+        "Integrators",
+        "exact and bounded GL intervals on the same OU diagram and its WickIR; "
+        "Campbell intervals at distinct and coincident rates",
+        "finite-start white-noise mean and direct high-precision Campbell integral",
+        "outward interval containment",
+    ),
     "tests/test_exact_ou_integrator.py": (
         "Integrators",
         "ordered exponential integrals, finite-start cancellation in the OU mean, "
@@ -2096,6 +2103,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_iso_c_value.py": "self_consistency",
     "tests/test_ito_moments_reference.py": "exact_analytic",
     "tests/test_kernel_argument_copies.py": "independent_code",
+    "tests/test_certified_moments.py": "exact_analytic",
     "tests/test_exact_ou_integrator.py": "exact_analytic",
     "tests/test_kink_split_external_time.py": "exact_analytic",
     "tests/test_kink_split_nquad_couplings.py": "exact_analytic",

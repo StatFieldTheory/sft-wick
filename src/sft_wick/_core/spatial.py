@@ -368,16 +368,14 @@ def _cache_r_type(cache: Any) -> bool | None:
 def _conflicting_group_positions(
     spatial: "SpatialStructure",
     positions: Any,
+    *,
+    dtype: Any = None,
 ) -> tuple[str, str] | None:
-    """The first pair of points of ONE direction group that ``positions``
-    places at different coordinates, or ``None`` when every group has a
-    single position.
+    """Find the first R-connected pair placed at different coordinates.
 
-    A direction group is a set of points that R-propagators identify.  R
-    carries ``δ(n − n')``, so all of them sit at the same spatial point
-    and the group has one coordinate.  Candidates are compared in sorted
-    order, so the pair the caller is told about does not itself depend on
-    set iteration order.
+    The spatial delta gives each group one coordinate. Sorted names keep
+    diagnostics stable. An object dtype preserves exact Python scalars
+    in mixed JSON position vectors.
     """
     if not positions:
         return None
@@ -385,9 +383,9 @@ def _conflicting_group_positions(
         named = [p for p in sorted(group) if p in positions]
         if len(named) < 2:
             continue
-        first = np.asarray(positions[named[0]])
+        first = np.asarray(positions[named[0]], dtype=dtype)
         for p in named[1:]:
-            if not np.array_equal(np.asarray(positions[p]), first):
+            if not np.array_equal(np.asarray(positions[p], dtype=dtype), first):
                 return (named[0], p)
     return None
 

@@ -242,7 +242,9 @@ def _spatial_check(term, positions, integrate_over, external_times, t_final):
 
     check = asdict(spatial)
     check["direction_groups"] = [sorted(group) for group in spatial.direction_groups]
-    conflict = _conflicting_group_positions(spatial, _external_positions(spatial, positions))
+    conflict = _conflicting_group_positions(
+        spatial, _external_positions(spatial, positions), dtype=object
+    )
     if conflict:
         return check, {"code": "r_group_position_conflict", "points": list(conflict)}
     try:
