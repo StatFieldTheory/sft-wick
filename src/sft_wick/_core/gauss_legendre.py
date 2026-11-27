@@ -116,6 +116,8 @@ def _sum_gl_block_totals(totals: Iterable[float]) -> float:
 class GaussLegendreIntegral:
     """Deterministic integration for a diagram with spatial and time factors."""
 
+    _sum_weighted_nodes = staticmethod(np.sum)
+
     def _coupling_pairs_at(self, *args):
         return self._coupling_kink_pairs
 
@@ -432,7 +434,7 @@ class GaussLegendreIntegral:
         def evaluate_nodes(u, node_weights):
             if _reserve_gl_nodes is not None:
                 _reserve_gl_nodes(len(u))
-            times_arr, jacobians = _causal_times(bounds, u, columns)
+            times_arr, jacobians = getattr(self, "_sample_times", _causal_times)(bounds, u, columns)
             time_of = _batch_time_reader(
                 times_arr, columns, fixed_times, lambda_f, spatial.equal_time_aliases, spatial.time_lags
             )
@@ -451,7 +453,7 @@ class GaussLegendreIntegral:
             weighted = values * node_weights
             if _observe_gl_terms is not None:
                 _observe_gl_terms(weighted, n_total, values)
-            return float(np.sum(weighted))
+            return float(self._sum_weighted_nodes(weighted))
 
         blocks = _gl_tensor_blocks(u_1d, w_1d, n_total, gl_chunk_size)
         if gl_chunk_size is None:

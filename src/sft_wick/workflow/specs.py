@@ -34,7 +34,7 @@ from .._core.response import (
     _is_scalar_pair as _is_scalar_pair,
 )
 from .._util import require_bool
-from ..evaluate import _departs_relative, _separation, _table_slack
+from ..evaluate import _separation, _table_slack
 from ..expressions import i_power
 from ..vertices import validate_leg_symmetry
 
@@ -137,18 +137,18 @@ def _owned(value):
 
 
 def _rates_agree(rates: np.ndarray, reference: np.ndarray) -> bool:
-    """True iff ``rates`` are finite and equal ``reference`` to the relative
-    tolerance of an index-free C.
+    """Only identical finite rates define one response for every component."""
+    return bool(np.all(np.isfinite(rates)) and np.all(rates == reference))
 
-    Rates that agree lower to one scalar R, the first component's.  The
-    test has no absolute floor: ``np.allclose`` called ``[1e-9, 5e-9]``
-    equal, and R of the second component came out 55 times too large at
-    ``t = 1e9``.
-    """
-    return bool(
-        np.all(np.isfinite(rates))
-        and not np.any(_departs_relative(rates, reference))
-    )
+
+def _real_rate(rate: Any) -> Any:
+    """A static rate with an exact ratio. Other real scalars are read through float."""
+    try:
+        if hasattr(rate, "as_integer_ratio") or (np.isrealobj(rate) and float(rate) == rate):
+            return rate if hasattr(rate, "as_integer_ratio") else float(rate)
+    except (TypeError, ValueError):
+        pass
+    raise TypeError("static damping rates must be real numbers that equal a float64")
 
 
 def _msr_factor(m: int) -> complex:
@@ -513,9 +513,9 @@ class DiagonalA(LinearOp):
             ``t_min`` when that is lower, so this needs setting only
             when the operator is used on its own.
 
-    Rates equal to 1e-9 relative lower to one scalar R, component 0's;
-    other rates give a matrix R.  For a callable ``gamma``, R is a scalar
-    only if every component equals component 0 in this sense at every time
+    Identical component rates lower to one scalar R. Distinct rates give
+    a matrix R. For a callable ``gamma``, R is a scalar
+    only if every component equals component 0 at every time
     of the spline grid.  Up to 0.4.2
     only ``t = 0`` and ``t = 1`` were compared, and a rate whose
     components agreed there got component 0's rate for every component.
@@ -538,9 +538,23 @@ class DiagonalA(LinearOp):
             return self._build_time_dependent_R()
         return self._build_static_R()
 
+    def _float_rates(self) -> np.ndarray:
+        """Static rates supported by the binary64 pointwise propagator."""
+        rates = self._static_rates()
+        values = np.asarray(rates, dtype=float)
+        for supplied, value in zip(rates, values):
+            try:
+                ratio = supplied.as_integer_ratio()
+            except (ValueError, OverflowError):
+                continue  # Non-finite input remains subject to the existing domain checks.
+            if not np.isfinite(value) or ratio != value.as_integer_ratio():
+                raise ValueError("static damping rates in pointwise R/C must be exactly "
+                                 "representable in float64; rescale the model or supply a custom response")
+        return values
+
     def _build_static_R(self) -> Callable:
-        gamma_arr = np.asarray(self.gamma, dtype=float)
-        if self._iso_from_array(gamma_arr):
+        gamma_arr = self._float_rates()
+        if self.is_iso_R:
             return _StaticIsoR(gamma=float(gamma_arr[0]))
         return _StaticMatR(gamma_arr=gamma_arr)
 
@@ -585,19 +599,24 @@ class DiagonalA(LinearOp):
     def is_iso_R(self) -> bool:
         if callable(self.gamma):
             return self._iso_from_grid(self._gamma_grid[1])
-        return self._iso_from_array(np.asarray(self.gamma, dtype=float))
+        return self._iso_from_array(self._static_rates())
 
     @staticmethod
-    def _iso_from_array(arr: np.ndarray) -> bool:
-        """True iff every rate equals the first, by the relative test of
-        :func:`_rates_agree`."""
-        arr = np.atleast_1d(arr)
-        return arr.shape[0] == 1 or _rates_agree(arr, arr[0])
+    def _iso_from_array(rates) -> bool:
+        if len(rates) == 1:
+            return True
+        try:
+            return len({r.as_integer_ratio() for r in rates}) == 1
+        except (ValueError, OverflowError):
+            return False  # NaN and infinity cannot define identical finite rates.
+
+    def _static_rates(self):
+        """Read each supplied scalar before NumPy chooses a common numeric dtype."""
+        return tuple(_real_rate(np.asarray(r).item()) for r in np.atleast_1d(np.asarray(self.gamma, dtype=object)))
 
     @staticmethod
     def _iso_from_grid(gamma_vals: np.ndarray) -> bool:
-        """True iff every component equals component 0 at every grid time,
-        by the relative test of :func:`_rates_agree`."""
+        """True iff every finite component equals component 0 at every grid time."""
         return gamma_vals.shape[1] == 1 or _rates_agree(
             gamma_vals, gamma_vals[:, :1]
         )

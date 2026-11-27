@@ -73,7 +73,7 @@ def test_native_family_has_copy_stable_identity(kernel, impulse):
     first = _system(np.array([1.0]), kappa2=kernel, sigma2=impulse)
     copied = replace(first, linear=sw.DiagonalA(np.array([1.0])))
     assert native_propagator_identity(first) is not None
-    assert native_propagator_identity(first)[1] == "3"
+    assert native_propagator_identity(first)[1] == "4"
     assert native_propagator_identity(first) == native_propagator_identity(copied)
 
 

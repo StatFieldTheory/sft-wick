@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9892 tests** in 185 files (parametrised
+The suite has **10220 tests** in 194 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -958,7 +958,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2845 tests in 51 files.*
+*2846 tests in 51 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1095,7 +1095,7 @@ Workflow and YAML
      - scipy quad of the rate; Lyapunov equation of the Markov embedding; scipy dblquad of R κ² R
      - exact analytic
      - 1e-5 (spline) / 1e-10 / 1e-9
-     - 38
+     - 39
      - 1
    * - ``test_linear_hawkes.py``
      - marked count increments in overlapping or separated windows, plus jump tensor conventions
@@ -1502,6 +1502,86 @@ Finite Gaussian observables
      - 216
      - 0
 
+Inference
+---------
+
+*327 tests in 9 files.*
+
+.. list-table::
+   :header-rows: 1
+   :widths: 19 29 20 9 9 7 7
+
+   * - File
+     - What is checked
+     - Reference
+     - Kind
+     - Tolerance
+     - Tests
+     - Killed mutants
+   * - ``test_distinct_damping_precision.py``
+     - distinct damping rates, shared quadratic drift and nearly cancelling Brownian modes
+     - transient OU moments and integrated Brownian polynomials in two equivalent bases
+     - exact analytic
+     - recover the analytic score coefficient for each represented physical law
+     - 26
+     - 0
+   * - ``test_marked_contraction.py``
+     - marked contractions and batch-mean errors under a change of field units
+     - independent Brownian variances and the scaling of a sample standard error
+     - exact analytic
+     - finite physical derivatives and invariant unit-normalized results
+     - 7
+     - 0
+   * - ``test_marked_measure_precision.py``
+     - marked products on short and long integration domains
+     - sixth Brownian moment derivative and exact scaling with time and diffusion units
+     - exact analytic
+     - fixed integration and same-seed sampling retain the represented physical derivative
+     - 26
+     - 0
+   * - ``test_mixed_tensor_polynomial.py``
+     - bare tensor coordinates alongside static and time-dependent whole-vertex amplitudes
+     - ordinary Wick contractions, equivalent covariance units and analytic tensor derivatives
+     - exact analytic
+     - mixed parameter requests preserve diagram counts, values and derivatives
+     - 3
+     - 0
+   * - ``test_moment_polynomial.py``
+     - tensor coordinates, cancellation across vertices and channels, and equivalent zero initial laws
+     - directly contracted moments, analytic force sums and Gaussian moment identities
+     - exact analytic
+     - values, gradients and Hessians agree for zero and nonzero coordinates
+     - 67
+     - 0
+   * - ``test_path_fisher.py``
+     - full-state drift scores across time and field scales, joint diffusion and complete observation
+     - finite-time OU and Brownian information; independently exponentiated polynomial generator
+     - exact analytic
+     - all three orders of a three-site four-drift matrix within 1e-10
+     - 68
+     - 0
+   * - ``test_pointwise_modes.py``
+     - observed responses in the presence of independent fast or growing modes
+     - OU variance, a scaled impulse response, and a factored early/late Brownian moment on the same GL rule
+     - exact analytic
+     - the retained component and its marked derivative agree with the analytic or finite-rule reference
+     - 90
+     - 0
+   * - ``test_sensitivity.py``
+     - noise differentials, shared observation times, signed insertions and marked interaction multiplicity
+     - finite-window noise covariance, transient OU and finite-order scalar moments
+     - exact analytic
+     - recover the analytic single-insertion coefficient at its original order
+     - 25
+     - 0
+   * - ``test_tensor_contraction_precision.py``
+     - signed contractions of time-dependent and static coupling tensors
+     - Brownian moment integrals with a unit residual after summing large signed tensor entries
+     - exact analytic
+     - original-order sensitivity, polynomial coefficients and mixed derivatives reproduce the residual
+     - 15
+     - 0
+
 Reference kinds
 ---------------
 
@@ -1551,7 +1631,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 92
+     - 101
    * - independent code
      - 42
    * - simulation

@@ -216,9 +216,7 @@ def _qmc_couplings_in_chunks(promise, label_t, label_x, n_samples, chunk_size):
 
 
 def _qmc_std_error(values: np.ndarray) -> float:
-    """Standard error of the mean of ``values``, from 8 sub-batches, or one
-    per sample below 8.  NaN for a single sample, which has no spread."""
-    n_batches = min(8, len(values))
-    size = len(values) // n_batches
-    means = [np.mean(values[i * size : (i + 1) * size]) for i in range(n_batches)]
-    return float(np.std(means, ddof=1) / np.sqrt(n_batches))
+    """Compatibility alias for the Sobol batch standard error."""
+    from .ext._sampling import _qmc_std_error as standard_error
+
+    return standard_error(values)

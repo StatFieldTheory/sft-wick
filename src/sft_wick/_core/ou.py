@@ -596,13 +596,19 @@ def integrate_exact(
     r_objects = integrand._kept_r_propagator_objects()
     scalar_response = cache.model.iso_R or len(gamma) == 1
     names = [name for name, _ in integrand.diagram_term.propagator_indices]
+    marked = getattr(integrand, "_analytic_coefficients", None)
+    if marked is None:
+        coefficients = ((idx, _real_or_raise(v, integrand._e_psi, where=" (coupling)"))
+                        for idx, v in np.ndenumerate(integrand.coupling_array) if v)
+        cast = float
+    else:
+        from fractions import Fraction
+        coefficients, cast = marked(), Fraction
     resolve = integrand._resolve_component
     values = []
-    for idx in np.ndindex(integrand.coupling_array.shape):
-        coefficient = integrand.coupling_array[idx]
+    for idx, coefficient in coefficients:
         if not coefficient:
             continue
-        coefficient = _real_or_raise(coefficient, integrand._e_psi, where=" (coupling)")
         labels = {**integrand.fixed_indices, **dict(zip(names, idx))}
         r_edges = []
         for r in r_objects:
@@ -622,7 +628,7 @@ def integrate_exact(
                     (a, b) for a, b in entries if a == b or not cache.model.diag_C
                 )
                 isotropic = il is None and ir is None
-                if left < 0 and right < 0:
+                if left < 0 and right < 0 and (marked is None or stationary):
                     if stationary:
                         matrix = _stationary_covariance(
                             gamma, factor, 1 / covariance.sigma_t, covariance.sigma2
@@ -635,11 +641,11 @@ def integrate_exact(
                             bounds[~right] + covariance.t_min,
                         )
                     if isotropic:
-                        coefficient *= _isotropic_C(
+                        coefficient *= cast(_isotropic_C(
                             np.diag(matrix) if cache.model.diag_C else matrix
-                        )
+                        ))
                     else:
-                        coefficient *= fsum(matrix[a, b] for a, b in entries)
+                        coefficient *= (fsum if marked is None else sum)(cast(matrix[a, b]) for a, b in entries)
                     continue
                 if isotropic:
                     white = (
@@ -648,40 +654,11 @@ def integrate_exact(
                         if covariance.sigma2 is not None
                         else 0.0
                     )
+                    rates = left, right, gamma[0], gamma[0], 1 / covariance.sigma_t
                     if white:
-                        choices.append(
-                            [
-                                (
-                                    1.0,
-                                    (
-                                        left,
-                                        right,
-                                        gamma[0],
-                                        gamma[0],
-                                        1 / covariance.sigma_t,
-                                        factor,
-                                        white,
-                                    ),
-                                )
-                            ]
-                        )
+                        choices.append([(1.0, (*rates, factor, white))])
                     elif factor:
-                        choices.append(
-                            [
-                                (
-                                    factor,
-                                    (
-                                        left,
-                                        right,
-                                        gamma[0],
-                                        gamma[0],
-                                        1 / covariance.sigma_t,
-                                        1.0,
-                                        0.0,
-                                    ),
-                                )
-                            ]
-                        )
+                        choices.append([(factor, (*rates, 1.0, 0.0))])
                     else:
                         choices.append([])
                     continue
@@ -729,10 +706,13 @@ def integrate_exact(
             if not coefficient:
                 continue
             for selected in product(*choices):
-                weight = prod(c[0] for c in selected)
+                weight = prod(cast(c[0]) for c in selected)
                 c_edges = tuple(c[1] for c in selected)
-                value = _temporal_integral(
-                    bounds, count, strict, tuple(r_edges), c_edges
-                )
-                values.append(coefficient * weight * value)
+                if marked is None:
+                    value = _temporal_integral(bounds, count, strict, tuple(r_edges), c_edges)
+                    values.append(coefficient * weight * value)
+                else:
+                    values.append((coefficient * weight, (bounds, count, strict, tuple(r_edges), c_edges)))
+    if marked is not None:
+        return integrand._analytic_total(values), 0.0
     return _finite_or_raise(fsum(values), " (exact)"), 0.0

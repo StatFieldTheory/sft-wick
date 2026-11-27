@@ -461,7 +461,9 @@ class System:
 
     @property
     def homogeneity(self) -> str:
-        """Inferred from the noise κ² spec (``'translation'`` / …)."""
+        """Spatial symmetry of the noise used to choose a covariance table."""
+        if getattr(self.noise.sigma2, "homogeneity", None) == "general":
+            return "general"
         return self.noise.kappa2.homogeneity
 
     @property
@@ -867,6 +869,13 @@ class System:
     # --------------------------------------------------------------- #
     # Public operations
     # --------------------------------------------------------------- #
+
+    def sensitivity(self, observable, params, *, orders, propagators, positions, t_final, **options):
+        """Integrate a single MSR insertion per named direction. See :mod:`sft_wick.sensitivity`."""
+        from sft_wick.sensitivity import sensitivity
+
+        return sensitivity(self, observable, params, orders=orders, propagators=propagators,
+                           positions=positions, t_final=t_final, **options)
 
     def expand(
         self,

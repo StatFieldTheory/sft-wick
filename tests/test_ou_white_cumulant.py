@@ -348,11 +348,11 @@ def _base_system(gamma=(0.7, 1.3), lower=0.2, *, field_size=2):
     )
 
 
-def test_factory_uses_actual_collapsed_rates_and_bare_phase():
+def test_factory_uses_actual_component_rates_and_bare_phase():
     system = _base_system(gamma=(1.0, 1.0 + 1e-10))
     amplitude = np.arange(8).reshape((2,) * 3).astype(float)
     law = OUWhiteCumulant.from_system(amplitude, system)
-    np.testing.assert_array_equal(law.gamma, [1.0, 1.0])
+    np.testing.assert_array_equal(law.gamma, [1.0, 1.0 + 1e-10])
     vertex = law.as_vertex("K", system=system)
     assert vertex.order == 3 and vertex.already_R_contracted
     assert vertex.coupling_vectorized and not vertex.equal_time
@@ -362,7 +362,7 @@ def test_factory_uses_actual_collapsed_rates_and_bare_phase():
         vertex.msr_coupling([0] * 3, times), vertex.msr_factor * law([0] * 3, times)
     )
     with pytest.raises(ValueError, match="lowered R"):
-        OUWhiteCumulant(amplitude, [1.0, 1.0 + 1e-10], t_min=0.2).as_vertex(
+        OUWhiteCumulant(amplitude, [1.0, 1.0], t_min=0.2).as_vertex(
             "K", system=system
         )
 

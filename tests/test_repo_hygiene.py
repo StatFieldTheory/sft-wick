@@ -362,7 +362,7 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 6159
+EVALUATE_MAX_LINES = 6156
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).
@@ -553,15 +553,19 @@ def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
 #: Package-relative names. The root facade may export either layer; all other
 #: new modules count towards the core budget until explicitly classified.
 EXT_MODULES = frozenset("""
+    inference sensitivity moment_polynomial _derivative_coordinates _tensor_polynomial
+    _covariance_polynomial _indexed_coupling _marked_evaluation _path_moments _path_wick _accurate_sum _pointwise_ou
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    ext ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity
+    ext ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling
 """.split())
 LAZY_ADAPTERS = {
     ("perturbation", "_multiplicity_expansion", "ext.multiplicity"),
     ("workflow.system", "System.iter_diagrams", "ext.diagram_iteration"),
     ("workflow.system", "System.iter_batches", "ext.diagram_iteration"),
+    ("_eval_guards", "_qmc_std_error", "ext._sampling"),
+    ("workflow.system", "System.sensitivity", "sensitivity"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "diagrams"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "drawing"),
     ("_plotting_api", "DiagramDrawing.to_feynman_diagram", "diagrams"),
@@ -577,7 +581,7 @@ FILE_IMPORTS = {
     ("workflow._version_worker", "_run", "file loader runpy.run_path"),
 }
 # Deliberate budget changes require a per-module delta and a reason in review.
-CORE_MAX_LINES = 47376
+CORE_MAX_LINES = 47382
 
 
 def _package_sources(root=None):

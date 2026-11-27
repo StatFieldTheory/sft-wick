@@ -61,9 +61,9 @@ def builtin_closed_form_for(system: Any, *, ou_cse: bool = False) -> ClosedFormC
     if getattr(system, "explicit_R", None) is not None:
         return None
     linear = system.linear
-    if not isinstance(linear, DiagonalA) or callable(linear.gamma):
+    if type(linear) is not DiagonalA or callable(linear.gamma):
         return None
-    gamma = np.atleast_1d(np.asarray(linear.gamma, dtype=float))
+    gamma = linear._float_rates()
     if gamma.ndim != 1 or not np.all(np.isfinite(gamma)) or np.any(gamma < 0):
         return None
     N = int(system.n_components)
@@ -74,7 +74,7 @@ def builtin_closed_form_for(system: Any, *, ou_cse: bool = False) -> ClosedFormC
     if linear.is_iso_R:
         gamma = np.full(N, float(gamma[0]))
     kappa2 = system.noise.kappa2
-    if not isinstance(kappa2, SeparableTranslation):
+    if type(kappa2) is not SeparableTranslation:
         return None
     temporal = kappa2.temporal
     kinds = (
@@ -98,7 +98,7 @@ def builtin_closed_form_for(system: Any, *, ou_cse: bool = False) -> ClosedFormC
     sigma2_tuple: tuple | None
     if sigma2 is None:
         sigma2_tuple = None
-    elif isinstance(sigma2, (ConstantImpulse, MultiplicativeImpulse)):
+    elif type(sigma2) in (ConstantImpulse, MultiplicativeImpulse):
         # A MultiplicativeImpulse enters C through D0 = g0 g0ᵀ only; its
         # φ-dependent part is vertices.
         amp = np.asarray(sigma2.amplitude, dtype=float)

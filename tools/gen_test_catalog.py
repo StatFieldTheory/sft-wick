@@ -61,6 +61,7 @@ SUBJECTS = [
     "Spectral propagators",
     "Self-consistency",
     "Finite Gaussian observables",
+    "Inference",
 ]
 
 # file -> (subject, what is checked, reference, tolerance)
@@ -316,6 +317,60 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "exact bytes; correctly rounded or certified 1e-12 relative cumulants; "
         "1e-12 / 1e-11 against the traces; peak at most half a matrix above "
         "the earlier expression",
+    ),
+    "tests/test_pointwise_modes.py": (
+        "Inference",
+        "observed responses in the presence of independent fast or growing modes",
+        "OU variance, a scaled impulse response, and a factored early/late Brownian moment on the same GL rule",
+        "the retained component and its marked derivative agree with the analytic or finite-rule reference",
+    ),
+    "tests/test_tensor_contraction_precision.py": (
+        "Inference",
+        "signed contractions of time-dependent and static coupling tensors",
+        "Brownian moment integrals with a unit residual after summing large signed tensor entries",
+        "original-order sensitivity, polynomial coefficients and mixed derivatives reproduce the residual",
+    ),
+    "tests/test_distinct_damping_precision.py": (
+        "Inference",
+        "distinct damping rates, shared quadratic drift and nearly cancelling Brownian modes",
+        "transient OU moments and integrated Brownian polynomials in two equivalent bases",
+        "recover the analytic score coefficient for each represented physical law",
+    ),
+    "tests/test_marked_measure_precision.py": (
+        "Inference",
+        "marked products on short and long integration domains",
+        "sixth Brownian moment derivative and exact scaling with time and diffusion units",
+        "fixed integration and same-seed sampling retain the represented physical derivative",
+    ),
+    "tests/test_marked_contraction.py": (
+        "Inference",
+        "marked contractions and batch-mean errors under a change of field units",
+        "independent Brownian variances and the scaling of a sample standard error",
+        "finite physical derivatives and invariant unit-normalized results",
+    ),
+    "tests/test_sensitivity.py": (
+        "Inference",
+        "noise differentials, shared observation times, signed insertions and marked interaction multiplicity",
+        "finite-window noise covariance, transient OU and finite-order scalar moments",
+        "recover the analytic single-insertion coefficient at its original order",
+    ),
+    "tests/test_moment_polynomial.py": (
+        "Inference",
+        "tensor coordinates, cancellation across vertices and channels, and equivalent zero initial laws",
+        "directly contracted moments, analytic force sums and Gaussian moment identities",
+        "values, gradients and Hessians agree for zero and nonzero coordinates",
+    ),
+    "tests/test_path_fisher.py": (
+        "Inference",
+        "full-state drift scores across time and field scales, joint diffusion and complete observation",
+        "finite-time OU and Brownian information; independently exponentiated polynomial generator",
+        "all three orders of a three-site four-drift matrix within 1e-10",
+    ),
+    "tests/test_mixed_tensor_polynomial.py": (
+        "Inference",
+        "bare tensor coordinates alongside static and time-dependent whole-vertex amplitudes",
+        "ordinary Wick contractions, equivalent covariance units and analytic tensor derivatives",
+        "mixed parameter requests preserve diagram counts, values and derivatives",
     ),
     "tests/test_gaussian_quadratic.py": (
         "Finite Gaussian observables",
@@ -2015,6 +2070,15 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_factorized_public.py": "self_consistency",
     "tests/test_fields.py": "none",
     "tests/test_gauss_legendre_integrator.py": "independent_code",
+    "tests/test_pointwise_modes.py": "exact_analytic",
+    "tests/test_tensor_contraction_precision.py": "exact_analytic",
+    "tests/test_distinct_damping_precision.py": "exact_analytic",
+    "tests/test_marked_measure_precision.py": "exact_analytic",
+    "tests/test_marked_contraction.py": "exact_analytic",
+    "tests/test_sensitivity.py": "exact_analytic",
+    "tests/test_moment_polynomial.py": "exact_analytic",
+    "tests/test_mixed_tensor_polynomial.py": "exact_analytic",
+    "tests/test_path_fisher.py": "exact_analytic",
     "tests/test_gaussian_quadratic.py": "exact_analytic",
     "tests/test_gaussian_quadratic_reuse.py": "exact_analytic",
     "tests/test_generated_docs_in_sync.py": "exact_analytic",

@@ -17,5 +17,5 @@ def sample_coupling(name, fn, positions, times):
     values = np.empty((count,) + first.shape, dtype=first.dtype)
     values[0] = first
     for i in range(1, count):
-        values[i] = fn(points[:, i], times[:, i])
+        values[i] = np.asarray(fn(points[:, i], times[:, i]))
     return values

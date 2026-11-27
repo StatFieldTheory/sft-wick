@@ -96,6 +96,9 @@ if _TYPE_CHECKING:
     from .drawing import DiagramRenderer as DiagramRenderer
     from .drawing_tikz import TikzRenderer as TikzRenderer
     from .latex import LaTeXFormatter as LaTeXFormatter
+    from .inference import PathFisherResult, SpatialImpulse, path_fisher
+    from .moment_polynomial import MomentPolynomial as MomentPolynomial
+    from .sensitivity import Insertion as Insertion, SensitivityResult as SensitivityResult
     from .quadratic import (
         GaussianQuadratic as GaussianQuadratic,
         GaussianQuadraticFamily as GaussianQuadraticFamily,
@@ -165,6 +168,9 @@ from .wick import wick_contract
 
 # Legacy module attributes and high-level exports are loaded on first access.
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "MomentPolynomial": (".moment_polynomial", "MomentPolynomial"),
+    **{name: (".sensitivity", name) for name in ("Insertion", "SensitivityResult")},
+    **{name: (".inference", name) for name in ("path_fisher", "PathFisherResult", "SpatialImpulse")},
     "CertificateError": ("._certificate", "CertificateError"),
     "CountCertificate": ("._certificate", "CountCertificate"),
     "drawing": (".drawing", None),
@@ -241,6 +247,12 @@ for _lazy_name in _LAZY_EXPORTS:
 del _lazy_name
 
 __all__ = [
+    "Insertion",
+    "SensitivityResult",
+    "MomentPolynomial",
+    "path_fisher",
+    "PathFisherResult",
+    "SpatialImpulse",
     "GaussianQuadratic",
     "GaussianQuadraticFamily",
     "GaussianQuadraticStatistics",

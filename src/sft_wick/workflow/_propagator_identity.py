@@ -651,7 +651,7 @@ def _encode(value: Any, active: set[int]) -> tuple:
 
 
 def native_propagator_identity(system: Any) -> tuple | None:
-    """Return a complete version-3 native identity, or bypass with ``None``.
+    """Return a complete version-4 native identity, or bypass with ``None``.
 
     Only constant ``DiagonalA`` and the package's native separable kernels
     (optionally ``ConstantImpulse``) are admitted.  Interaction vertices and
@@ -699,7 +699,7 @@ def native_propagator_identity(system: Any) -> tuple | None:
         active: set[int] = set()
         return (
             "sft-wick-native-propagator",
-            "3",
+            "4",  # Exact isotropy and the binary64 input domain changed static R/C.
             ("n_components", _encode(field_state["n_components"], active)),
             ("t_min", _encode(state["t_min"], active)),
             ("explicit_R", ("none",)),

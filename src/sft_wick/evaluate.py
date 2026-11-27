@@ -166,14 +166,6 @@ from ._dense_contraction import (
     validate_contraction_options,
 )
 
-# ---------------------------------------------------------------------------
-# Step 2: Spatial Structure Analysis
-# ---------------------------------------------------------------------------
-
-
-#: ``ValueError`` text for each kind of :func:`_r_index_mismatch`.
-
-
 #: Accepted ``c_method`` values and homogeneity modes, and the default grid
 #: and node count of a C table.  The cache, :class:`Propagators`, the YAML
 #: parser and the workflow schema read them from here.
@@ -4388,6 +4380,10 @@ class DynamicCouplingPromise:
             for name, fn in self.dynamic_values.items()
         }
 
+        return self._contract_samples(per_sample_tensors, n_samples)
+
+    def _contract_samples(self, per_sample_tensors, n_samples):
+        """Contract already sampled vertex tensors, preserving the scalar convention."""
         # Keep scalar-first errors unless native shape/index/arithmetic checks
         # prove sample zero succeeds. No tensor callbacks are repeated.
         sample_cv0 = dict(self.static_values)
@@ -5081,8 +5077,7 @@ class DiagramIntegrand(AutoGaussLegendre, CoreDiagramIntegrand):
         # nquad integrates index 0 innermost, and a variable can only be
         # bounded by one at a HIGHER index, so a swept-to-swept causal ordering
         # needs the EARLIER external placed last.  The bounds draw them
-        # earliest-first; with no such ordering they stay in the caller's
-        # order.
+        # earliest-first; independent externals stay in caller order.
         if _shifted_panel is not None:
             all_vars = list(reversed(_shifted_panel.names))
         else:
@@ -5092,10 +5087,13 @@ class DiagramIntegrand(AutoGaussLegendre, CoreDiagramIntegrand):
                 ext_ordered.reverse()
             all_vars = int_vars + ext_ordered
 
+        unit_integrand = getattr(self, "_unit_cube_integrand", None)
+        if unit_integrand is not None:
+            sample = unit_integrand(bounds, all_vars, fixed_times, cache, directions, leg_x)
+            return _nquad(sample, [(0.0, 1.0)] * len(all_vars))
+
         def f(*args: float) -> float:
-            times = dict(fixed_times)
-            for i, var in enumerate(all_vars):
-                times[var] = args[i]
+            times = {**fixed_times, **dict(zip(all_vars, args))}
             ca = self.dynamic_coupling_array(times, leg_x) if dyn else None
             result = self.evaluate(times, directions, cache, coupling_array=ca)
             return _real_or_raise(result, self._e_psi, where=" (nquad)")
@@ -5107,8 +5105,7 @@ class DiagramIntegrand(AutoGaussLegendre, CoreDiagramIntegrand):
                 return f(*args)
 
             integrand = shifted_f
-        val, err = _nquad(integrand, _nquad_ranges(bounds, all_vars))
-        return (val, err)
+        return _nquad(integrand, _nquad_ranges(bounds, all_vars))
 
 
 _GL_EXACT_METHODS = _integration_methods(PropagatorCache, DiagramIntegrand)

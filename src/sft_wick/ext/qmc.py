@@ -7,8 +7,9 @@ from typing import Any, Callable
 import numpy as np
 
 from .._core.causal_times import _batch_time_reader, _causal_bounds, _causal_times
-from .._eval_guards import _qmc_couplings_in_chunks, _qmc_std_error, _validate_qmc_coupling_chunk_size
+from .._eval_guards import _qmc_couplings_in_chunks, _validate_qmc_coupling_chunk_size
 from .._core.reality import _finite_or_raise, _real_or_raise
+from ._sampling import _qmc_std_error
 
 
 def integrate_moment_qmc(
@@ -78,7 +79,8 @@ def integrate_moment_qmc(
     bounds = _causal_bounds(
         spatial, int_vars_pf, ext_integrated, fixed_times, lambda_f, t_ceiling, t_min
     )
-    sampled, jacobians = _causal_times(
+    weighted = getattr(self, "_weighted_value", None)
+    sampled, jacobians = getattr(self, "_sample_times", _causal_times)(
         bounds, u, {var: i for i, var in enumerate(sobol_vars)}
     )
 
@@ -88,6 +90,9 @@ def integrate_moment_qmc(
             continue
         times = {**fixed_times, **dict(zip(sobol_vars, row))}
         ca = self.dynamic_coupling_array(times, leg_x) if dyn else None
+        if weighted is not None:
+            values[s] = weighted(times, directions, cache, ca, jacobian)
+            continue
         result = self.evaluate(times, directions, cache, coupling_array=ca)
         val = _real_or_raise(result, self._e_psi, where=" (qmc)")
         values[s] = val * jacobian
@@ -144,7 +149,7 @@ def integrate_moment_qmc_vectorized(
     # Sobol samples (bits=64: see integrate_moment_qmc)
     u = qmc.Sobol(d=n_total, seed=seed, bits=64).random(n_samples)
     columns = {var: i for i, var in enumerate(sobol_vars)}
-    times_arr, jacobians = _causal_times(
+    times_arr, jacobians = getattr(self, "_sample_times", _causal_times)(
         _causal_bounds(
             spatial,
             int_vars_pf,

@@ -27,10 +27,13 @@ class ReviewedCalculation(NamedTuple):
 # same algorithm (e.g. scalar and vectorized Sobol) use separate entries.
 _CALCULATIONS = (
     ReviewedCalculation(
-        "gauss-legendre", "np.sum(weighted)",
+        "gauss-legendre", "values * node_weights",
         {
+            # Fixed and automatic public dispatch both call the audited node reduction.
+            "sft_wick._adaptive_gl:AutoGaussLegendre.integrate_moment_gauss_legendre": (),
             "sft_wick._core.gauss_legendre:GaussLegendreIntegral.integrate_moment_gauss_legendre": (
                 "4da10fe71491227f25a97e8a5a152ee20e3307c2b61fdbd2941345e32dcce745",
+                "d92c1971daea47ffdccfde2df45c122af5fd204feef023565f5a6944c6006bb7",
             ),
             "sft_wick.evaluate:DiagramIntegrand.integrate_moment_gauss_legendre": (
                 "904a22d64def20dc773d52c49f889e35ef0d170600f866cee9cae68363f8f33d",
@@ -42,6 +45,7 @@ _CALCULATIONS = (
         {
             "sft_wick._core.ou:integrate_exact": (
                 "e09627f2591f49a210909f80e3bed401605d2c69655099412cd65f76e341411d",
+                "74fd4e05131a9471575fafc906c22c3f470eb06bd08a239e0b5d55be71f90a21",
             ),
             "sft_wick._exact:integrate_exact": (
                 "ffe8c15955b4568372a1f527dd2fb305ccdc0785d067bc1dcadd996192edef34",
@@ -53,6 +57,7 @@ _CALCULATIONS = (
         {
             "sft_wick.evaluate:DiagramIntegrand.integrate_moment_nquad": (
                 "3415ac34b5352782f6e1c2364817af29083d5b963075c22cadce07040debc485",
+                "432cc39561cd1f3aed17d49c5f426e4e0b9946a5d03dad1910aa3e491ac8fde5",
             ),
         },
     ),
@@ -64,6 +69,7 @@ _CALCULATIONS = (
             ),
             "sft_wick.ext.qmc:integrate_moment_qmc": (
                 "2f1ab9799943461a3ec05e5484d60f0fc3c8a5016e8e3a4d27b24e89a2bb3b11",
+                "4ae0fd82c8866559c8ba3476e3a4f741f00f11cc7f64c15ff77eeda08ee5b4a4",
             ),
         },
     ),
@@ -75,6 +81,7 @@ _CALCULATIONS = (
             ),
             "sft_wick.ext.qmc:integrate_moment_qmc_vectorized": (
                 "f6d79625e0a74e21c09221078b69f054ed341012ce984f524fe317eaf9acd928",
+                "9221dc415327d0e9d2f22682d1ff45c14e828ae7bc6335eb19f2a709fc569558",
             ),
         },
     ),
