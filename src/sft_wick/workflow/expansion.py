@@ -533,7 +533,7 @@ class Expansion(ExpansionDrawing):
         observable_repr: hashable description of the observable.
         raw_result: the underlying :class:`PerturbativeResult`
             (advanced users).
-        target: ``'moment'`` or ``'connected'`` (see :meth:`System.expand`).
+        target: The diagram selection (see :meth:`System.expand`).
         diag_C: the ``diag_C`` flag :meth:`System.expand` built the diagrams
             with, or ``None`` when it is not recorded (an expansion pickled
             before the field existed).  :meth:`evaluate` and :meth:`sweep`
@@ -551,6 +551,7 @@ class Expansion(ExpansionDrawing):
     # Likewise for expansions pickled before the flag was recorded.
     diag_C: bool | None = None
     _vertex_aliases: dict[str, str | None] | None = None
+    _line_diagonals: tuple[bool, bool, bool, bool] | None = None
 
     @property
     def certificate(self) -> Any:
@@ -569,6 +570,21 @@ class Expansion(ExpansionDrawing):
     def diagrams(self, order: int) -> list:
         """All :class:`DiagramTerm` objects at this order."""
         return list(self.dts_by_order[order])
+
+    def amputated_terms(self, order: int):
+        """Open both external response lines of this order's self-energy diagrams."""
+        from ..ext.amputation import amputate
+
+        if self.target not in ("self_energy", "skeleton"):
+            raise ValueError("amputated_terms requires a self_energy or skeleton expansion")
+        return tuple(amputate(term, self.observable_repr) for term in self.diagrams(order))
+
+    def self_energy(self, grid, *, order=None, response=None, covariance=None, n_gauss=8,
+                    propagators=None, backend="ordered"):
+        """Evaluate one order's amputated kernels and local delta coefficients on a time grid."""
+        from ..ext.self_energy import expansion_grid
+        return expansion_grid(self, grid, order=order, response=response, covariance=covariance,
+                              n_gauss=n_gauss, propagators=propagators, backend=backend)
 
     def summary(self) -> dict[int, dict[str, int]]:
         """Per-order count, plus a ``vertex_type`` histogram."""
@@ -1566,7 +1582,7 @@ class Expansion(ExpansionDrawing):
         :meth:`SweepResult.totals` then raised ``KeyError`` after the
         propagators and the sweep had run.
         """
-        if self.target == "connected":
+        if self.target != "moment":
             return list(orders_list)
         return [order for order in orders_list if not self.dts_by_order[order]]
 
@@ -1604,7 +1620,7 @@ class Expansion(ExpansionDrawing):
                     tasks.append((order, i, vtype, dt))
         absent = sorted(set(vtype_filter or ()) - present)
         possible = None
-        if absent and self.target == "connected":
+        if absent and self.target != "moment":
             possible = self._possible_labels(orders)
             absent = [lbl for lbl in absent if lbl not in possible]
         if absent:

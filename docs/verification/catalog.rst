@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10237 tests** in 195 files (parametrised
+The suite has **10274 tests** in 200 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*633 tests in 15 files.*
+*639 tests in 16 files.*
 
 .. list-table::
    :header-rows: 1
@@ -70,6 +70,13 @@ Symbolic engine
      - Tolerance
      - Tests
      - Killed mutants
+   * - ``test_amputation.py``
+     - open time and component slots, Dyson signs and bare-kernel requirements
+     - the amputated one-vertex response equals its input matrix entry by entry
+     - exact analytic
+     - exact equality and explicit refusal
+     - 6
+     - 0
    * - ``test_connected_target.py``
      - occurrence-connected targets, hyperedge ownership, early arity pruning, label collisions, normalized formal cumulants, scalar coupling indices, cache/YAML separation and structural-zero scans
      - independent moment partitions, formal vacuum normalization and analytic nonlinear moment coefficients; frozen default-source probes
@@ -179,7 +186,7 @@ Symbolic engine
 Multiplicities and canonical forms
 ----------------------------------
 
-*581 tests in 9 files.*
+*589 tests in 10 files.*
 
 .. list-table::
    :header-rows: 1
@@ -240,6 +247,13 @@ Multiplicities and canonical forms
      - independent code
      - exact
      - 212
+     - 0
+   * - ``test_self_energy_targets.py``
+     - signed quartic weights through order four, nonlocal incidences and local mean insertions
+     - fixed integer kernel weights, WickIR round trip and streaming parity
+     - exact analytic
+     - exact
+     - 8
      - 0
    * - ``test_typed_canonical_key.py``
      - typed canonical keys of compute_moment_numerical, built-in and pynauty: class counts with two vertex types, and with one coupling name and other fields or flags; point automorphism orders without swaps of parallel propagators and their orbit sum; partition and automorphism order on engine sequences (several instances of one non-local vertex included), on regular graphs that colour refinement cannot split and on an R cycle against its reverse; a join of two strongly regular graphs under 20 relabellings; all 738,900 cubic topologies at order 6 (heavy); equal coupling values within a class; a time cap, in a child process, on a symmetric star and on R self-loops beside R 2-cycles; one block per class in the engine output; the term order of one local vertex type; degenerate vertices accepted
@@ -416,7 +430,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3098 tests in 76 files.*
+*3116 tests in 78 files.*
 
 .. list-table::
    :header-rows: 1
@@ -835,6 +849,20 @@ Integrators
      - 1e-12
      - 90
      - 7
+   * - ``test_scalar_kernel_grid.py``
+     - two pinned times on an irregular grid for the response and noise channels
+     - separately implemented ordered GL integrals using the supplied amputated diagrams and weights
+     - independent code
+     - 5e-14 absolute and 3e-14 relative
+     - 2
+     - 0
+   * - ``test_self_energy_grid.py``
+     - local and nonlocal self-energies, dense components, finite history, delays and callback scratch
+     - Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results
+     - exact analytic
+     - exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity
+     - 16
+     - 0
    * - ``test_shifted_times.py``
      - fixed delays with causal cuts, unequal and integrated external times
      - retarded OU integrals and Gaussian pairings
@@ -1384,7 +1412,7 @@ Drawing and LaTeX
 Spectral propagators
 --------------------
 
-*103 tests in 2 files.*
+*108 tests in 3 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1397,6 +1425,13 @@ Spectral propagators
      - Tolerance
      - Tests
      - Killed mutants
+   * - ``test_quenched_spectral.py``
+     - site-cubic variance coefficients through second order, finite-size slope and slow modes
+     - rotated two-component Itô hierarchies, scalar OU variance and the free-diffusion limit
+     - exact analytic
+     - 1e-11 absolute for the hierarchy and 2e-6 relative for the size slope
+     - 5
+     - 0
    * - ``test_spectral.py``
      - disorder-averaged R*, C* from a spectral density; averaging; delta-density reduction to OU
      - OU closed form at a delta density; Marchenko-Pastur convergence
@@ -1638,9 +1673,9 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 102
+     - 106
    * - independent code
-     - 42
+     - 43
    * - simulation
      - 0
    * - self consistency

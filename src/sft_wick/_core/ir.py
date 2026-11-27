@@ -172,8 +172,10 @@ def _decode_fields(value, fields):
 
 
 def _conventions(term, *, target, iso_C, iso_R, t_min, integrate_over):
-    if target not in ("moment", "connected"):
-        raise ValueError("WickIR target must be moment or connected")
+    from ._connected import TARGETS
+
+    if target not in TARGETS:
+        raise ValueError(f"WickIR target must be one of {TARGETS}")
     for name, value in (("iso_C", iso_C), ("iso_R", iso_R)):
         if value is not None and type(value) is not bool:
             raise ValueError(f"WickIR {name} must be a boolean or null")

@@ -324,7 +324,8 @@ def _order_zero_terms(cfg: WorkflowConfig, system) -> Iterator:
     target keeps the one pairing of a two-point observable and no pairing
     above two points, which leave too few edges to connect them.
     """
-    from sft_wick._connected import connected_sequence_possible, validate_target
+    from sft_wick._connected import validate_target
+    from sft_wick._core.sequences import _order_zero_contracts
     from sft_wick.perturbation import (
         _order_zero_term,
         check_literal_component_labels,
@@ -340,9 +341,7 @@ def _order_zero_terms(cfg: WorkflowConfig, system) -> Iterator:
     operators, _ = _parse_observable(expand.observable, system, 0)
     validate_target(expand.target, operators)
     check_literal_component_labels(operators)
-    if expand.target == "connected" and not connected_sequence_possible(
-        len(operators), ()
-    ):
+    if not _order_zero_contracts(operators, expand.target):
         return
     n_response = sum(op.is_response for op in operators)
     for kept, _ in _observable_subsets(system, operators, expand.target):

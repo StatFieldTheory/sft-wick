@@ -11,9 +11,10 @@ dominates a per-instance matrix calculation disappears.
 
 .. warning::
 
-   Above order 0 this is an **annealed** substitution, not a controlled
-   quenched average; see the module docstring. Exact at order 0; measured
-   35 % off above it.
+   Using ``spectral_cache`` inside an interacting diagram averages each line
+   separately. For a site-local cubic drift, ``QuenchedSpectral`` keeps the
+   common orthogonal eigenbasis when calculating the traced variance through
+   second order. Its finite-size correction holds the spectrum fixed.
 
 .. automodule:: sft_wick.spectral
    :members:

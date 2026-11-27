@@ -131,6 +131,7 @@ if _TYPE_CHECKING:
         solve_self_consistency as solve_self_consistency,
     )
     from .spectral import (
+        QuenchedSpectral as QuenchedSpectral,
         SpectralDensity as SpectralDensity,
         SpectralPropagatorCache as SpectralPropagatorCache,
         spectral_cache as spectral_cache,
@@ -230,6 +231,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "SelfConsistencyResult": (".selfconsistency", "SelfConsistencyResult"),
     "max_abs_distance": (".selfconsistency", "max_abs_distance"),
     "solve_self_consistency": (".selfconsistency", "solve_self_consistency"),
+    "QuenchedSpectral": (".spectral", "QuenchedSpectral"),
     "SpectralDensity": (".spectral", "SpectralDensity"),
     "SpectralPropagatorCache": (".spectral", "SpectralPropagatorCache"),
     "spectral_cache": (".spectral", "spectral_cache"),
@@ -261,6 +263,7 @@ __all__ = [
     "SelfConsistencyResult",
     "max_abs_distance",
     "solve_self_consistency",
+    "QuenchedSpectral",
     "SpectralDensity",
     "SpectralPropagatorCache",
     "spectral_cache",

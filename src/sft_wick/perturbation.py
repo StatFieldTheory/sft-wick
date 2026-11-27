@@ -24,7 +24,7 @@ from ._util import require_bool
 from ._connected import (
     ConnectedIncidence as ConnectedIncidence,
     connected_sequence_possible as connected_sequence_possible,
-    validate_target,
+    kernel_incidence_for, validate_target,
 )
 from ._dense_contraction import DEFAULT_CONTRACTION_MAX_BYTES
 from ._coupling_plan import (
@@ -109,11 +109,16 @@ from ._core.sequences import (
     _VertexSequence as _VertexSequence, _collect_r_absorbed_pairs as _collect_r_absorbed_pairs, _diagram_expression, _expression_sum,
     _instance_structure as _instance_structure, _order_zero_contracts as _order_zero_contracts,
     _pin_absorbed_leg_indices, _pure_coupling, _r_class_census, _refuse_empty_observable,
-    _split_by_instance_structure as _split_by_instance_structure, _tally_order_zero, _vertex_sequences,
+    _split_by_instance_structure as _split_by_instance_structure, _tally_order_zero, _vertex_sequences as _core_vertex_sequences,
     _wick_contract_target as _wick_contract_target, _diagram_terms as _make_diagram_terms,
     _order_zero as _make_order_zero, _order_zero_term as _make_order_zero_term,
 )
 from ._plotting_api import DiagramDrawing, ResultDrawing, TermDisplay, _coeff_latex as _coeff_latex
+
+def _vertex_sequences(observable, action, n, target, combinations=None):
+    return _core_vertex_sequences(observable, action, n, target, combinations,
+                                  kernel_incidence=kernel_incidence_for(target))
+
 
 class DiagramInfo(DiagramDrawing, _SymbolicInfo):
     __doc__ = _SymbolicInfo.__doc__
@@ -751,7 +756,11 @@ def compute_moment(
         iso_R: Imply diagonal response and drop its remaining component index.
         iso_C: Apply the same isotropic convention to covariance.
         target: ``'moment'`` gives the raw series. ``'connected'`` keeps graphs
-            joining all source insertions and complete vertex instances.
+            joining all source insertions and complete vertex instances. For
+            two external operators, ``self_energy`` keeps insertions reached
+            through two R legs with no single-line cut between their attachments.
+            ``skeleton`` omits two-leg corrections to a dressed internal line.
+            The symbolic terms retain the external propagators.
         routing: ``'enumerate'`` expands component routings. ``'multiplicity'``
             averages same-role local legs and emits one weighted representative per
             typed class. Positive orders require ``collect_topology=True`` in this mode.
@@ -806,7 +815,7 @@ def compute_moment(
         records=RecordTypes(PerturbativeResult, DiagramInfo, DiagramTerm, _diagram_terms),
         run=run,
         class_tap=class_tap, route_components=_enumerate_component_routings,
-        collect_diagrams=collect_by_diagram,
+        collect_diagrams=collect_by_diagram, vertex_sequences=_vertex_sequences,
     )
 
 def _moment_certificate_run(observable, action, target, collect_topology, value_flags):

@@ -157,7 +157,9 @@ def _plain_slot_model(observable, vertices):
 
 
 def _weighted_sequences(observable, action, n, target):
-    from .._core.sequences import _indexed_vertex_sequences, _vertex_sequences, observable_labels
+    from .._core.sequences import _indexed_vertex_sequences, observable_labels
+    from ..perturbation import _vertex_sequences
+    from .._connected import kernel_incidence_for
 
     # An override (including a delegated method or descriptor) must keep the
     # original order of label validation, method lookup and iteration.
@@ -170,7 +172,8 @@ def _weighted_sequences(observable, action, n, target):
     reserved_labels = observable_labels(observable)
     balance = sum(1 if op.is_physical else -1 for op in observable)
     combinations = _pairable_combinations(action, n, balance)
-    return _indexed_vertex_sequences(observable, n, target, reserved_labels, combinations)
+    return _indexed_vertex_sequences(observable, n, target, reserved_labels, combinations,
+                                     kernel_incidence_for(target))
 
 
 def _weighted_sequence_terms(seq, observable, method, n_external, response_phase,

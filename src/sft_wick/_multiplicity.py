@@ -254,7 +254,7 @@ def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayo
                 r_edges.pop()
 
     connected = None
-    if incidence is not None and prefix_filter is not None:
+    if incidence is not None and type(incidence) is ConnectedIncidence and prefix_filter is not None:
         connected = prefix_filter(incidence, operators, labels)
         response = connected.filter(response, r_edges)
     for _ in wick._walk(len(sources), response):
@@ -287,7 +287,7 @@ def weighted_topologies(operators: Sequence[FieldOperator], layout: SequenceLayo
         for _ in wick._walk(layout.n_c, covariance):
             c_named = [(labels[a], labels[b]) for a, b in c_edges]
             props, pairing = wick._representative(operators, phi, psi, r_named, c_named)
-            if connected is None and incidence is not None and not incidence.is_connected(pairing):
+            if connected is None and incidence is not None and not incidence.accepts(pairing):
                 continue
             aut = stabilisers[-1] if perms is not None else graph.search(props).group_order()
             copies = 1 if invariant else _exact_quotient(order, aut)

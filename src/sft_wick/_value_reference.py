@@ -119,14 +119,17 @@ def contract(factors):
     return coefficient * np.einsum(*args, [], optimize=path).item()
 
 
-def reference_value(slots, couplings, n_owners, connected, prefactor, matrix, diagonal):
+def reference_value(slots, couplings, n_owners, target, prefactor, matrix, diagonal):
     """Sum labelled pairings with a direct definition of the MSR phase.
 
     ``matrix(kind, left, right)`` provides the shared numeric fixture.
     ``couplings`` lists independent tensors and their operator-axis labels.
     """
-    if len(slots) % 2 or connected and len(slots) // 2 < n_owners - 1:
+    if len(slots) % 2 or target != "moment" and len(slots) // 2 < n_owners - 1:
         return 0j
+    kernel = target in ("self_energy", "skeleton")
+    if kernel:
+        from .ext.kernel_count import reference_kernel
     n_response = sum(s.response for s in slots)
 
     def values():
@@ -142,8 +145,12 @@ def reference_value(slots, couplings, n_owners, connected, prefactor, matrix, di
                 propagators.append(("R" if b.response else "C", a, b))
             if not _acyclic(response_edges):
                 continue
-            if connected and not _connected(pairs, slots, n_owners):
+            if target == "connected" and not _connected(pairs, slots, n_owners):
                 continue
+            if kernel:
+                edges = [(a.owner, b.owner, kind == "R") for kind, a, b in propagators]
+                if not reference_kernel(edges, n_owners, target == "skeleton"):
+                    continue
             factors = list(couplings)
             for kind, a, b in propagators:
                 absorbed = kind == "R" and b.absorbed

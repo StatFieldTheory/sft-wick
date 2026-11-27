@@ -95,3 +95,116 @@ generation now omits those ``None`` entries. This changes a failing scalar
 evaluation into the supported scalar value for both targets; it is separate
 from connected filtering. Native two- and three-component ordered terms were
 checked against the frozen preimplementation source on bounded probes.
+
+
+Two-point self-energy targets
+-----------------------------
+
+For a pair of fields, ``target="self_energy"`` selects diagrams in which two
+external response propagators attach to a connected interaction graph.
+Cutting one internal propagator must leave the two attachments connected.
+Use a physical and a response field for the rate kernel, or two physical
+fields for the noise kernel. The two external positions may have any
+distinct names.
+
+Use ``target="skeleton"`` when dressing the internal propagators. This
+also removes a connected subdiagram carrying neither external attachment
+when it joins the rest through exactly two internal lines. A one-line
+branch that corrects the mean survives. Each non-local vertex owns all of
+its legs, including legs at different times.
+
+``Expansion.diagrams(order)`` returns the selected terms with their external
+propagators and ordinary Wick weights. Both targets give zero at order zero.
+
+Call ``Expansion.amputated_terms(order)`` to remove the two external
+response lines. Each term supplies its open vertex legs, surviving
+propagators, internal time variables and component sums. In the response
+channel the response-field vertex leg comes first, even when the input
+observable starts with the response field. Multiply the source coupling
+weight by ``dyson_factor`` for the convention
+:math:`R=(K+\Sigma_R)^{-1}`, :math:`C=R(D+\Sigma_C)R^T`.
+
+Use distinct component labels to recover the full matrix from an isotropic
+response. For a vertex with an external response already folded into the
+coupling, supply its bare kernel when building the expansion. Each end
+records its time anchor and lag. Two ends sharing an anchor and lag give a
+local delta. Different lags on one anchor give a shifted delta.
+
+
+Tabulating a Dyson kernel
+-------------------------
+
+For a single-site system, use the physical and response names defined in
+its field specification. For example, with fields named ``x`` and ``psi``::
+
+    rate = system.expand(["x_i(t)", "psi_j(s)"], [1, 2, 3], target="skeleton")
+    product = rate.self_energy(times, order=3, response=R, covariance=C, n_gauss=8)
+    sigma_R = product.sigma_R
+    rate_delta = product.local_rate
+
+Use two physical observables for the noise channel. Omit ``response`` and
+``covariance`` to use the system’s native free propagators at position zero,
+or pass a compatible precomputed ``propagators`` object. ``target="self_energy"``
+evaluates the bare-order expansion. A multi-order expansion requires an
+explicit ``order``. Each call returns one ``SelfEnergyGrid`` with the contract
+identifier ``sft-wick/self-energy-grid/v1`` and its ``grid``, ``order``,
+``target`` and ``channel`` (``"R"`` or ``"C"``).
+
+``sigma_R`` and ``sigma_C`` have axes ``(t, s)`` for a scalar and
+``(t, s, i, j)`` for a matrix. Index ``i`` belongs to the first time.
+``local_rate`` and ``local_noise`` have axes ``(t,)`` or ``(t, i, j)``
+and multiply :math:`\delta(t-s)`. The inactive channel contains zero
+arrays. The rate enters :math:`R=(K+\Sigma_R)^{-1}` and the noise enters
+:math:`C=R(D+\Sigma_C)R^T`. A consumer supplies time-step weights when
+integrating a regular kernel. The returned coefficients include the ordered
+couplings, diagram multiplicities, MSR phases and Dyson sign.
+
+Supply dressed propagators as full arrays on the strictly increasing
+evaluation grid, starting at ``system.t_min``, or as vectorized callables
+``f(t, s)``. A callable receives two one-dimensional arrays and returns a
+batch of scalars or a batch of matrices with trailing axes ``(i, j)``.
+A constant scalar or matrix of the corresponding dimension is also valid.
+The covariance must obey :math:`C(t,s)=C(s,t)^T`. Retarded lines use the
+identity at the causal-side limit :math:`t=s^+` and vanish for :math:`t<s`.
+A response loop tied to one physical clock remains zero by the Itô rule.
+Choose unrestricted component routing when dressed propagators break a
+diagonal or isotropic reduction of the original expansion. The reduction
+check measures deviations against the largest entry at each time pair.
+
+The default ``backend="ordered"`` splits Gauss–Legendre quadrature at both
+external times, internal ordering boundaries, and any tabulation knots.
+``n_gauss`` gives the number of nodes per integrated clock on a panel.
+Panel geometry uses elapsed times. Propagator and coupling callbacks
+receive the absolute clock, and evaluation raises if different nodes
+cannot be distinguished at its floating-point precision.
+Tabulated propagators use bilinear interpolation on separate time panels
+and triangular linear interpolation on a shared panel. A causal response
+keeps its one-sided diagonal value during interpolation. For static scalar
+vertices and tabulated inputs, opt in to ``backend="scalar_grid"`` to group
+equivalent scalar products and perform panel contractions using matrix
+operations. The two GL backends can differ in floating-point rounding.
+``backend="scalar_trapezoid"`` implements the historical scalar nodal-product
+Volterra trapezoid for supported first- and second-order graphs. It requires
+tabulated lines and static scalar couplings. It refuses higher orders and
+unsupported graphs.
+
+This evaluator uses a finite time history ending at the last requested time
+and evaluates spatial arguments at a single site. Raw unequal-time vertices
+retain the time of each individual leg. Fixed delays are supported when
+amputation pins all independent clocks. A pin on a delayed leg fixes its
+root at the requested time plus the delay. The contribution vanishes if
+any reconstructed clock lies outside the finite history. Fixed-delay terms
+with independently integrated clocks require a shifted quadrature domain
+and raise an error here. A shifted delta on a single anchor also raises an
+error because this product can store only an ordinary two-time kernel or
+a delta at equal times.
+
+With an existing sequence of amputated terms, use
+``sft_wick.ext.self_energy.evaluate_self_energy``. Supply the order,
+target, channel, component count, dressed lines and ``coupling_values``
+in the MSR action convention. For multiple components, also supply the
+four boolean routing flags
+``line_diagonals=(diag_R, diag_C, iso_R, iso_C)`` used to generate the
+terms. Raw unrestricted routing uses ``(False, False, False, False)``.
+The workflow method supplies these flags and converts its physical
+couplings automatically.

@@ -9,6 +9,7 @@ from typing import Iterable, Iterator, NamedTuple
 from . import wick as _wick
 from ._connected import (
     ConnectedIncidence,
+    SELF_ENERGY_TARGETS,
     connected_sequence_possible,
 )
 from .action import Action
@@ -247,7 +248,7 @@ class _VertexSequence(NamedTuple):
 
     def keeps_pairing(self, pairing):
         operators = self.operators
-        if self.incidence is not None and not self.incidence.is_connected(pairing):
+        if self.incidence is not None and not self.incidence.accepts(pairing):
             return False
         return self.allows_r_edges(
             (operators[i].spatial_arg, operators[j].spatial_arg)
@@ -260,7 +261,7 @@ def _vertex_sequences(
     action: Action,
     n: int,
     target: str,
-    combinations=None,
+    combinations=None, *, kernel_incidence=None,
 ) -> Iterator[_VertexSequence]:
     """The vertex sequences of order ``n >= 1`` that ``target`` can keep.
 
@@ -274,12 +275,12 @@ def _vertex_sequences(
     reserved_labels = observable_labels(observable)
     if combinations is None:
         combinations = action.all_vertex_combinations(n)
-    yield from _indexed_vertex_sequences(observable, n, target, reserved_labels, enumerate(combinations))
+    yield from _indexed_vertex_sequences(observable, n, target, reserved_labels, enumerate(combinations), kernel_incidence)
 
 
-def _indexed_vertex_sequences(observable, n, target, reserved_labels, indexed_combinations):
+def _indexed_vertex_sequences(observable, n, target, reserved_labels, indexed_combinations, kernel_incidence=None):
     for index, (vertex_seq, multinomial) in indexed_combinations:
-        if target == "connected" and not connected_sequence_possible(
+        if target != "moment" and not connected_sequence_possible(
             len(observable), vertex_seq
         ):
             continue
@@ -292,14 +293,16 @@ def _indexed_vertex_sequences(observable, n, target, reserved_labels, indexed_co
             for k, v in enumerate(vertex_seq)
         ]
         points = frozenset(var for vi in instances for var in vi.spatial_variables)
+        if target in SELF_ENERGY_TARGETS:
+            if kernel_incidence is None:
+                raise ValueError(f"{target} requires the two-point incidence classifier")
+            incidence = kernel_incidence(observable, instances, target)
+        else:
+            incidence = ConnectedIncidence.from_instances(observable, instances) if target == "connected" else None
         yield _VertexSequence(
             instances=instances,
             operators=all_operators(observable, instances),
-            incidence=(
-                ConnectedIncidence.from_instances(observable, instances)
-                if target == "connected"
-                else None
-            ),
+            incidence=incidence,
             prefactor=Rational((-1) ** n * multinomial, factorial(n)),
             points=points,
             integration_vars=tuple(sorted(points)),
@@ -344,7 +347,9 @@ def _r_class_census(operators) -> tuple[int, int]:
 
 def _order_zero_contracts(observable, target: str) -> bool:
     """Whether :func:`_order_zero` contracts the observable."""
-    return target != "connected" or connected_sequence_possible(len(observable), ())
+    if target in SELF_ENERGY_TARGETS:
+        return False
+    return target == "moment" or connected_sequence_possible(len(observable), ())
 
 
 _EMPTY_OBSERVABLE_REFUSAL = (
@@ -433,7 +438,7 @@ def _wick_contract_target(operators, incidence):
     their propagator products.
     """
     return wick_contract(
-        operators, keep=None if incidence is None else incidence.is_connected
+        operators, keep=None if incidence is None else incidence.accepts
     )
 
 
@@ -445,7 +450,7 @@ def _order_zero(
     *, term_type=DiagramTerm,
 ) -> tuple[Expr, list[Pairing], list[DiagramTerm]]:
     """``<O>_{S_0}``: its expression, its pairings and their diagrams."""
-    if target == "connected" and not connected_sequence_possible(len(observable), ()):
+    if not _order_zero_contracts(observable, target):
         return ZERO, [], []
     incidence = (
         ConnectedIncidence.from_instances(observable, [])

@@ -59,6 +59,7 @@ def expand_orders(
     diag_R=False, diag_C=False, iso_R=False, iso_C=False, target="moment",
     records=RecordTypes(), run=None, class_tap=None,
     route_components=_enumerate_component_routings, collect_diagrams=collect_by_diagram,
+    vertex_sequences=_vertex_sequences,
 ):
     """Expand a validated observable by Wick enumeration and group its terms."""
     # E_psi: response legs carried by the observable itself.  Fixes the
@@ -93,7 +94,7 @@ def expand_orders(
                 spans.append((0, 0, len(order_dterms), 0, len(order_diagrams),
                               Rational(1), ()))
 
-        for seq in _vertex_sequences(
+        for seq in vertex_sequences(
             observable, action, n, target,
             combinations=None if tally is None else tally.combinations,
         ):

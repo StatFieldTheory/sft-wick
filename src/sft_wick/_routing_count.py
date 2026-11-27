@@ -25,8 +25,7 @@ def _preflight_counts(observable, action, orders, target, *, routing="enumerate"
     no typed class census.
     """
     from ._canonical import BUILTIN_METHOD, BuiltinKeyer, SequenceLayout
-    from ._certificate import OrderCount, SequenceCount, counter_inputs
-    from ._certify import count_valid_pairings
+    from ._certificate import OrderCount, SequenceCount, count_valid_pairings, counter_inputs
     from ._multiplicity import weighted_topologies
 
     for n in orders:
@@ -53,7 +52,7 @@ def _preflight_counts(observable, action, orders, target, *, routing="enumerate"
                     topologies = _wick.wick_contract_spatial(seq.operators)
                     classes[seq.index] = len({
                         keyer.key(props) for props, pairing in topologies.values()
-                        if incidence is None or incidence.is_connected(pairing)
+                        if incidence is None or incidence.accepts(pairing)
                     })
                     del topologies
         rows = tuple(

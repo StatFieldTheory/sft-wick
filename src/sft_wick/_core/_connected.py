@@ -21,13 +21,20 @@ if TYPE_CHECKING:
 
 
 #: The expansion targets; the workflow schema reads them from here.
-TARGETS = ("moment", "connected")
+SELF_ENERGY_TARGETS = ("self_energy", "skeleton")
+TARGETS = ("moment", "connected", *SELF_ENERGY_TARGETS)
 
 
 def validate_target(target: str, observable: Sequence[object]) -> None:
     """Validate the target without changing the legacy moment contract."""
-    if target not in TARGETS:
-        raise ValueError("target must be 'moment' or 'connected'")
+    if not isinstance(target, str) or target not in TARGETS:
+        raise ValueError(f"target must be one of {TARGETS}")
+    if target in SELF_ENERGY_TARGETS:
+        if len(observable) != 2:
+            raise ValueError(f"target={target!r} requires two external operators")
+        # The YAML shape check runs before the field names are resolved.
+        if all(getattr(op, "is_response", False) for op in observable):
+            raise ValueError(f"target={target!r} needs at least one physical external operator")
     if target == "connected" and not observable:
         raise ValueError(
             "target='connected' requires at least one observable occurrence"
@@ -96,6 +103,9 @@ class ConnectedIncidence:
                 components -= 1
         return components == 1
 
+    def accepts(self, pairing: Pairing) -> bool:
+        return self.is_connected(pairing)
+
     def prune_topologies(
         self,
         spatial_results: dict[SpatialSignature, tuple[list[Propagator], Pairing]],
@@ -106,7 +116,7 @@ class ConnectedIncidence:
         return {
             sig: record
             for sig, record in spatial_results.items()
-            if self.is_connected(record[1])
+            if self.accepts(record[1])
         }
 
     def select_routings(
@@ -116,4 +126,4 @@ class ConnectedIncidence:
         """Exact fallback for labels shared by different slot owners."""
         if self.disjoint_labels:
             return routings
-        return [record for record in routings if self.is_connected(record[1])]
+        return [record for record in routings if self.accepts(record[1])]

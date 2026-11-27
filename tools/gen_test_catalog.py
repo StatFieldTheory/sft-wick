@@ -860,6 +860,36 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "scipy quad of a nonlinear rate, sharing no code with the package",
         "1e-7 (spline, 301 nodes) / exact (unread t_final)",
     ),
+    "tests/test_amputation.py": (
+        "Symbolic engine",
+        "open time and component slots, Dyson signs and bare-kernel requirements",
+        "the amputated one-vertex response equals its input matrix entry by entry",
+        "exact equality and explicit refusal",
+    ),
+    "tests/test_self_energy_targets.py": (
+        "Multiplicities and canonical forms",
+        "signed quartic weights through order four, nonlocal incidences and local mean insertions",
+        "fixed integer kernel weights, WickIR round trip and streaming parity",
+        "exact",
+    ),
+    "tests/test_quenched_spectral.py": (
+        "Spectral propagators",
+        "site-cubic variance coefficients through second order, finite-size slope and slow modes",
+        "rotated two-component Itô hierarchies, scalar OU variance and the free-diffusion limit",
+        "1e-11 absolute for the hierarchy and 2e-6 relative for the size slope",
+    ),
+    "tests/test_scalar_kernel_grid.py": (
+        "Integrators",
+        "two pinned times on an irregular grid for the response and noise channels",
+        "separately implemented ordered GL integrals using the supplied amputated diagrams and weights",
+        "5e-14 absolute and 3e-14 relative",
+    ),
+    "tests/test_self_energy_grid.py": (
+        "Integrators",
+        "local and nonlocal self-energies, dense components, finite history, delays and callback scratch",
+        "Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results",
+        "exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity",
+    ),
     "tests/test_spectral.py": (
         "Spectral propagators",
         "disorder-averaged R*, C* from a spectral density; averaging; "
@@ -2006,6 +2036,7 @@ REFERENCE_KINDS = ("exact_analytic", "independent_code", "simulation",
 #: Keys in alphabetical order.
 REFERENCE_KIND: dict[str, str] = {
     "tests/test_R_contracted_vertex.py": "exact_analytic",
+    "tests/test_amputation.py": "exact_analytic",
     "tests/test_ambiguous_user_names.py": "self_consistency",
     "tests/test_batch_reduction_reuse.py": "independent_code",
     "tests/test_c_propagator_gauss_legendre.py": "exact_analytic",
@@ -2152,7 +2183,11 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_repo_hygiene.py": "none",
     "tests/test_resource_compare.py": "self_consistency",
     "tests/test_resource_controls.py": "none",
+    "tests/test_quenched_spectral.py": "exact_analytic",
     "tests/test_scalar_coupling_reads.py": "self_consistency",
+    "tests/test_scalar_kernel_grid.py": "independent_code",
+    "tests/test_self_energy_grid.py": "exact_analytic",
+    "tests/test_self_energy_targets.py": "exact_analytic",
     "tests/test_selfconsistency.py": "exact_analytic",
     "tests/test_simplify.py": "exact_analytic",
     "tests/test_spec_wrapper_aliasing.py": "exact_analytic",

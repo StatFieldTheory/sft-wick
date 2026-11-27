@@ -1414,7 +1414,7 @@ Section reference: ``expand``
    * - ``target``
      - ``str``
      - ``"moment"``
-     - ``"moment"`` or ``"connected"``, which keeps the incidence-connected diagrams; see :doc:`connected_targets`
+     - ``"moment"``, ``"connected"``, ``"self_energy"``, or ``"skeleton"``. The latter two select two-point self-energy insertions. See :doc:`connected_targets`.
 
 .. _two-time-observables:
 

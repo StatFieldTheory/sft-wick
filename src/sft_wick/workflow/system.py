@@ -923,7 +923,9 @@ class System:
             progress: progress-bar setting for the per-order expansion
                 (``True`` / ``False`` / callable / ``None`` = inherit);
                 see :mod:`sft_wick.progress`.
-            target: ``'moment'`` (default) or ``'connected'``. Each observable
+            target: ``'moment'`` (default), ``'connected'``, ``'self_energy'``, or
+                ``'skeleton'``. The latter two select two-point insertions with
+                both external R legs attached. Each observable
                 occurrence is one source insertion. Connected diagrams give
                 formal joint cumulants for the normalized causal Itô MSR
                 system; see :func:`~sft_wick.perturbation.compute_moment` for
@@ -1083,6 +1085,7 @@ class System:
             target=target,
             diag_C=diag_C,
             _vertex_aliases=aliases,
+            _line_diagonals=diagonals,
         )
 
     @staticmethod

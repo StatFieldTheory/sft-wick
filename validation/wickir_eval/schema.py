@@ -385,7 +385,7 @@ def _validate_conventions(conv: Any) -> ConventionsRecord:
             "WickIR v1 requires ito=true and integer theta_at_zero=0",
         )
     target = conv["target"]
-    if target not in ("moment", "connected"):
+    if target not in ("moment", "connected", "self_energy", "skeleton"):
         raise WickIRError(
             "unsupported_conventions", f"unsupported target {target!r}", target=target
         )

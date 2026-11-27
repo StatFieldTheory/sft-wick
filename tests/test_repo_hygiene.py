@@ -559,9 +559,14 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    ext ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling
+    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling
 """.split())
 LAZY_ADAPTERS = {
+    ("workflow.expansion", "Expansion.self_energy", "ext.self_energy"),
+    ("workflow.expansion", "Expansion.amputated_terms", "ext.amputation"),
+    ("_connected", "kernel_incidence_for", "ext.kernel_targets"),
+    ("_certificate", "count_valid_pairings", "ext.kernel_count"),
+    ("_value_reference", "reference_value", "ext.kernel_count"),
     ("perturbation", "_multiplicity_expansion", "ext.multiplicity"),
     ("workflow.system", "System.iter_diagrams", "ext.diagram_iteration"),
     ("workflow.system", "System.iter_batches", "ext.diagram_iteration"),
@@ -582,7 +587,9 @@ FILE_IMPORTS = {
     ("workflow._version_worker", "_run", "file loader runpy.run_path"),
 }
 # Deliberate budget changes require a per-module delta and a reason in review.
-CORE_MAX_LINES = 47382
+# The two-point targets add core dispatch, input checks, certificate and IR
+# support, and a lazy workflow adapter. Graph cuts and amputation live in ext.
+CORE_MAX_LINES = 47450
 
 
 def _package_sources(root=None):
