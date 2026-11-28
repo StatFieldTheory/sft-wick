@@ -213,11 +213,17 @@ def test_spectral_scales_and_invalid_real_inputs():
     np.testing.assert_allclose(result, [5e-309, 5e-309, 0.], rtol=1e-13, atol=0)
     assert bright.spectrum(1.) == pytest.approx(2e50, rel=1e-13, abs=0.)
 
-    for pole in (1e75, 1e150):
-        resonant = compress_temporal(DampedCosineTemporal(lam=1., sigma_t=1., omega=pole))
-        # The other Lorentzian is negligible at either center, where one
-        # Lorentzian has unit height despite the huge central frequency.
-        np.testing.assert_allclose(resonant.spectrum([-pole, pole]), [1., 1.], rtol=1e-13, atol=0)
+    for width in (1., .7):
+        for pole in (1e20, 1e75, 1e150):
+            kernel = DampedCosineTemporal(lam=1., sigma_t=width, omega=pole)
+            resonant = compress_temporal(kernel)
+            # The other Lorentzian is negligible at either center. The
+            # physical carrier survives multiplication by a non-binary width.
+            np.testing.assert_allclose(
+                resonant.spectrum([-pole, pole]), [width, width], rtol=1e-13, atol=0,
+            )
+            assert resonant.state_space()[0][1, 0] == pole
+            assert resonant(1/pole) == pytest.approx(kernel(1/pole), rel=1e-13, abs=0.)
 
     omega = np.linspace(0., 1., 40)
     with pytest.raises(ValueError, match="must be real"):

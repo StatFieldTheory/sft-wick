@@ -35,7 +35,7 @@ __all__ = ["CarmaTemporal", "compress_temporal", "compress_spectrum"]
 class _Mode:
     """Real transfer block with numerator residue*(s-rate)+constant."""
     rate: float
-    frequency: float
+    frequency: float | Fraction
     residue: Fraction
     constant: Fraction = Fraction()
     size: int = 1
@@ -152,26 +152,38 @@ class CarmaTemporal:
 
     def state_space(self):
         """Return fresh (A, B, H, P): drift, noise column, output and stationary covariance."""
-        a, b, h = self._unit_state
-        # Factor amplitude at the readout and time at the drift and diffusion.
+        drift, b, h = self._physical_state
+        # Put the amplitude in the readout and the time unit in the noise.
         with np.errstate(over="ignore", invalid="ignore"):
-            drift, white, readout = (
-                a / self.time_scale, b / sqrt(self.time_scale), h * sqrt(self.amplitude),
-            )
+            white, readout = b / sqrt(self.time_scale), h * sqrt(self.amplitude)
         if not all(np.all(np.isfinite(value)) for value in (drift, white, readout)):
             raise ValueError("CARMA state space is outside the representable numerical range")
-        return drift, white, readout, self._unit_stationary.copy()
+        return drift.copy(), white, readout, self._unit_stationary.copy()
 
     @cached_property
     def _exact_blocks(self):
         return tuple(mode.exact_block() for mode in self._modes)
 
     @cached_property
-    def _unit_state(self):
+    def _physical_state(self):
         a, b, h = zip(*self._exact_blocks)
-        return (block_diag(*(np.array(x, dtype=float) for x in a)),
+        scale = Fraction(self.time_scale)
+        try:
+            blocks = [np.array([[v/scale for v in row] for row in block], dtype=float) for block in a]
+        except OverflowError as exc:
+            raise ValueError("CARMA state space is outside the representable numerical range") from exc
+        return (block_diag(*blocks),
                 np.asarray([y for x in b for y in x], dtype=float),
                 np.asarray([y for x in h for y in x], dtype=float))
+
+    @cached_property
+    def _physical_poles(self):
+        scale = Fraction(self.time_scale)
+        try:
+            return tuple(complex(float(Fraction(m.rate)/scale), float(Fraction(m.frequency)/scale))
+                         for m in self._modes)
+        except OverflowError as exc:
+            raise ValueError("CARMA poles are outside the representable numerical range") from exc
 
     @cached_property
     def _exact_stationary(self):
@@ -221,7 +233,11 @@ class CarmaTemporal:
             scaled = np.abs(lag) / self.time_scale
             finite = np.isfinite(scaled)
             t = np.where(finite, scaled, 0.)
-            out = sum(np.real((c + d*t) * np.exp(p*t)) for p, c, d in self._terms)
+            age = np.where(finite, np.abs(lag), 0.)
+            out = sum(
+                np.real((c + d*t) * np.exp(p.real*t + 1j*(pole.imag*age)))
+                for (p, c, d), pole in zip(self._terms, self._physical_poles)
+            )
         with np.errstate(invalid="ignore", over="ignore"):
             value = np.where(np.isnan(lag), np.nan, np.where(finite, self.amplitude * out, 0.))
         if np.any(np.isfinite(lag) & ~np.isfinite(value)):
@@ -266,9 +282,10 @@ class CarmaTemporal:
                     if mode.size == 1:
                         transfer += float(mode.residue) / relative
                     else:
+                        carrier = float(mode.frequency)
                         transfer += (
                             float(mode.residue) + float(mode.constant) / relative
-                        ) / (relative + (mode.frequency / relative) * mode.frequency)
+                        ) / (relative + (carrier / relative) * carrier)
                 a, a_exp = frexp(self.amplitude)
                 scale, scale_exp = frexp(self.time_scale)
                 modulus = abs(transfer)
@@ -350,8 +367,8 @@ class _CarmaCovariance(ClosedFormC):
             return out
         u, v, g = t1[live], t2[live], gamma[live]
         value = np.zeros_like(u)
-        for p, c, d in self.kernel._terms:
-            decay = np.full_like(u, -p / self.sigma_t, dtype=complex)
+        for (_, c, d), pole in zip(self.kernel._terms, self.kernel._physical_poles):
+            decay = np.full_like(u, -pole, dtype=complex)
             phi = _exponential_positive_lag(g, g, u, v, decay, None)
             phi += _exponential_positive_lag(g, g, v, u, decay, None)
             if d:
@@ -572,10 +589,16 @@ def compress_temporal(temporal, *, tol=1e-8, max_modes=12) -> CarmaTemporal:
         rate = sqrt(3.)
         modes = (_Mode(-rate, 0., Fraction(), Fraction(sqrt(4*rate**3)), 2),)
     else:
-        freq = abs(float(temporal.omega)) * sigma
+        # Preserve the physical carrier exactly through normalization. A
+        # rounded product can shift a narrow line by many damping widths.
+        exact_freq = Fraction(abs(float(temporal.omega))) * Fraction(sigma)
+        try:
+            freq = float(exact_freq)
+        except OverflowError as exc:
+            raise ValueError("damped cosine frequency is outside the representable CARMA scale") from exc
         gain = sqrt(2.)
         constant = gain * (freq/(hypot(1., freq) + 1.)) * freq
         if not isfinite(constant):
             raise ValueError("damped cosine frequency is outside the representable CARMA scale")
-        modes = (_Mode(-1., freq, Fraction(gain), Fraction(constant), 2),)
+        modes = (_Mode(-1., exact_freq, Fraction(gain), Fraction(constant), 2),)
     return CarmaTemporal(modes, lam, sigma, 0.)
