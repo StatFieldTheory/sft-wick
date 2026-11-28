@@ -896,8 +896,8 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_self_energy_grid.py": (
         "Integrators",
-        "local and nonlocal self-energies, dense components, finite history, delays and callback scratch",
-        "Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results",
+        "local and nonlocal self-energies, dense components, finite history, delays and callback scratch; TCL response and covariance",
+        "Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results; Gaussian opacity and linear drift",
         "exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity",
     ),
     "tests/test_spectral.py": (

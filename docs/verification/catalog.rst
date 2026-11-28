@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10309 tests** in 202 files (parametrised
+The suite has **10313 tests** in 202 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -430,7 +430,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3121 tests in 78 files.*
+*3125 tests in 78 files.*
 
 .. list-table::
    :header-rows: 1
@@ -857,11 +857,11 @@ Integrators
      - 2
      - 0
    * - ``test_self_energy_grid.py``
-     - local and nonlocal self-energies, dense components, finite history, delays and callback scratch
-     - Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results
+     - local and nonlocal self-energies, dense components, finite history, delays and callback scratch; TCL response and covariance
+     - Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results; Gaussian opacity and linear drift
      - exact analytic
      - exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity
-     - 21
+     - 25
      - 0
    * - ``test_shifted_times.py``
      - fixed delays with causal cuts, unequal and integrated external times

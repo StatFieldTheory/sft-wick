@@ -508,18 +508,32 @@ def _integrate(
     ix, jx = (
         np.diag_indices(size) if amp.local else np.indices((size, size)).reshape(2, -1)
     )
-    result = np.zeros((len(ix), dim, dim))
+    result = _integrate_pairs(
+        term, grid[ix], grid[jx], history, grid[-1], response, covariance, nodes,
+        weights, knots=grid if split_grid else None, callback_clock=callback_clock,
+    )
+    shape = (size,) if amp.local else (size, size)
+    return result.reshape(shape + (() if dim == 1 else (dim, dim)))
+
+
+def _integrate_pairs(
+    term, later, earlier, history, final, response, covariance, nodes, weights,
+    *, knots=None, callback_clock=None,
+):
+    """Evaluate aligned pairs, retaining the causal quadrature panels."""
+    amp, dim = term.amp, term.dim
+    result = np.zeros((len(later), dim, dim))
     a, b = (e.anchor for e in amp.ends)
     variables = amp.integration_times
     nd = len(variables)
     if not nd:
-        for start in range(0, len(ix), 2048):
+        for start in range(0, len(later), 2048):
             section = slice(start, start + 2048)
             keep, val = term.pinned_blocks(
-                grid[ix[section]],
-                grid[jx[section]],
+                later[section],
+                earlier[section],
                 history,
-                grid[-1],
+                final,
                 response,
                 covariance,
                 callback_clock=callback_clock,
@@ -533,16 +547,16 @@ def _integrate(
         preceding_nodes = np.r_[0.0, nodes[:-1]]
         ncomb = nq**nd
         batch = max(1, 4096 // min(ncomb, 4096))
-        for start in range(0, len(ix), batch):
-            loc = np.arange(start, min(start + batch, len(ix)))
-            t, s = grid[ix[loc]], grid[jx[loc]]
+        for start in range(0, len(later), batch):
+            loc = np.arange(start, min(start + batch, len(later)))
+            t, s = later[loc], earlier[loc]
             horizon = (
                 np.maximum(t, s)
                 if term.causally_bounded
-                else np.full(len(loc), grid[-1])
+                else np.full(len(loc), final)
             )
-            if split_grid:
-                breaks = [np.full(len(loc), x) for x in grid]
+            if knots is not None:
+                breaks = [np.full(len(loc), x) for x in knots]
             else:
                 breaks = [
                     np.full(len(loc), history),
@@ -599,8 +613,7 @@ def _integrate(
                             tile = np.zeros((len(keep), dim, dim))
                             tile[keep] = val * w.ravel()[keep, None, None]
                             result[sub] += tile.reshape(*shape, dim, dim).sum(axis=1)
-    shape = (size,) if amp.local else (size, size)
-    return result.reshape(shape + (() if dim == 1 else (dim, dim)))
+    return result
 
 
 def evaluate_self_energy(

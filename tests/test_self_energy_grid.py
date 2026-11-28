@@ -445,3 +445,120 @@ def test_shifted_delta_cannot_be_a_sampled_kernel():
         expansion.self_energy(
             [0.5, 1.0], response=lambda t, s: 1.0, covariance=lambda t, s: 1.0
         )
+
+
+def _tcl_ou(coupling, *, initial_variance=0, initial_mean=0, t_min=1.25):
+    tensor = np.zeros((2, 2, 2))
+    tensor[0, 0, 1] = tensor[0, 1, 0] = -coupling / 2
+    return sw.System(
+        sw.FieldSpec("opacity_field", n_components=2),
+        sw.DiagonalA([0.05, 1.0]),
+        sw.GaussianNoise(
+            sw.SeparableTranslation(
+                sw.ExponentialTemporal(lam=0, sigma_t=1),
+                sw.ExponentialSpatial(sigma_x=1),
+            ),
+            sw.ConstantImpulse(np.diag([0, 0.2])),
+        ),
+        vertices=[sw.LocalVertex("op", tensor)],
+        initial_state=sw.InitialState(
+            mean=[initial_mean, 0],
+            covariance=np.diag([initial_variance, 0.1]),
+        ),
+        t_min=t_min,
+    )
+
+
+def test_tcl_opacity_response_restarts_at_the_impulse():
+    from sft_wick.ext.resum import tcl
+
+    system = _tcl_ou(1, initial_mean=1)
+    a = system.t_min
+    closure = tcl(system, 2, t_max=a + 50)
+    delays = np.array([0, 0.5, 1, 2, 10, 25, 50])
+    starts = a + np.array([0, 1, 0, 0, 1, 2, 0])
+    r = closure.linear.R_time(starts + delays, starts)
+    expected = np.exp(-0.05 * delays + 0.1 * (delays + np.expm1(-delays)))
+    np.testing.assert_allclose(r[:, 0, 0], expected, atol=1e-9, rtol=1e-10)
+    np.testing.assert_allclose(r[:, 1, 1], np.exp(-delays), rtol=1e-12, atol=0)
+    np.testing.assert_array_equal(r[0], np.eye(2))
+    np.testing.assert_array_equal(closure.response(a, a + 1), np.zeros((2, 2)))
+    assert closure.response(a + 2, a)[0, 0] > (
+        closure.response(a + 2, a + 1)[0, 0] * closure.response(a + 1, a)[0, 0]
+    )
+    assert closure.generator(a + 0.5, a)[0, 0] < 0 < closure.generator(a + 1, a)[0, 0]
+
+
+def test_tcl_opacity_covariance_retains_the_second_order_noise_kernel():
+    from sft_wick.ext.resum import tcl
+
+    t, s = 2.0, 1.2
+
+    def half_variance(duration):
+        return 0.1 * (duration + np.expm1(-duration))
+
+    seed = 0.4
+    cross = half_variance(t) + half_variance(s) - half_variance(t - s)
+    errors = []
+    for coupling in (0.2, 0.1):
+        system = _tcl_ou(coupling, initial_variance=seed)
+        a = system.t_min
+        closure = tcl(system, 2, t_max=a + t, n_gauss=8)
+        actual = closure.covariance(a + t, a + s)
+        np.testing.assert_array_equal(closure.covariance(a + s, a + t), actual.T)
+        np.testing.assert_array_equal(closure.covariance(a, a), np.diag([seed, 0.1]))
+        np.testing.assert_allclose(actual[1, 1], 0.1 * np.exp(s - t), atol=1e-13)
+        np.testing.assert_array_equal([actual[0, 1], actual[1, 0]], 0)
+        driven_mean_product = np.exp(-0.05 * (t + s) + coupling**2 * (
+            half_variance(t) + half_variance(s)
+        ))
+        expected = seed * driven_mean_product * np.exp(coupling**2 * cross)
+        errors.append(abs(actual[0, 0] - expected))
+        assert errors[-1] < 0.01 * abs(seed * driven_mean_product - expected)
+    assert 15 < errors[0] / errors[1] < 17
+
+
+def test_tcl_local_rate_with_shared_bare_drift_and_no_memory():
+    from sft_wick.ext.resum import tcl
+
+    model = _tcl_ou(0)
+    drift = np.array([[0, 0.3], [0, -0.1]])
+    system = replace(
+        model, linear=sw.DiagonalA([100.0]), vertices=[sw.LocalVertex("linear", drift)],
+    )
+    a = system.t_min
+    closure = tcl(system, 1, t_max=a + 20)
+    expected = drift - 100 * np.eye(2)
+    np.testing.assert_allclose(closure.generator(a + 20, a), expected)
+    np.testing.assert_allclose(closure.generator(np.nextafter(a, np.inf), a), expected)
+    np.testing.assert_allclose(
+        closure.response(a + 0.1, a),
+        np.exp(-10) * np.array([[1, -3 * np.expm1(-0.01)], [0, np.exp(-0.01)]]),
+        rtol=1e-11, atol=1e-14,
+    )
+
+
+def test_tcl_initial_covariance_and_reusable_noise_buffers():
+    from sft_wick.ext.resum import tcl
+
+    buffer = np.empty((1, 1))
+
+    def colored(x, t, y, s):
+        buffer[0, 0] = t * s
+        return buffer
+
+    def white(x, t, y):
+        buffer[0, 0] = 1 + t
+        return buffer
+
+    system = sw.System(
+        sw.FieldSpec("x"),
+        sw.DiagonalA([0.0]),
+        sw.GaussianNoise(sw.GeneralKappa2(colored), sw.CustomImpulse(white)),
+        initial_state=sw.InitialState(covariance=[[2.0]]),
+        t_min=0,
+    )
+    closure = tcl(system, 2, t_max=2, n_gauss=5)
+    assert closure.covariance(2, 1) == pytest.approx(2 + 1 + 1.5)
+    damped = tcl(replace(system, linear=sw.DiagonalA([0.5])), 2, t_max=2, n_gauss=5)
+    assert damped.covariance(0.6, 0) == pytest.approx(2 * np.exp(-0.3))
