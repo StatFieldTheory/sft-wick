@@ -167,11 +167,10 @@ def _exponential_positive_lag(ga, gb, t1, t2, decay, polynomial):
     if polynomial is not None:
         with np.errstate(over="ignore"):
             lag_scaled = polynomial[steady] * d[steady]
-        lag_prefactor = lag_scaled * np.exp(-np.where(np.isfinite(lag_scaled), lag_scaled, 0.0))
-        lag_prefactor[~np.isfinite(lag_scaled)] = 0.0
+        lag_prefactor = np.where(np.isfinite(lag_scaled), lag_scaled, 0.0) * decay_term[steady]
         triangle[steady] = steady_base * (
             decay_term[steady] * (1.0 + polynomial[steady] / steady_a)
-            + np.exp(-gb[steady] * other[steady]) * lag_prefactor
+            + lag_prefactor
         )
     else:
         triangle[steady] = steady_base * decay_term[steady]

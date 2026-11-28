@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from fractions import Fraction
 from functools import lru_cache
 from itertools import permutations, product
 from math import frexp, ldexp, prod
@@ -13,7 +14,10 @@ from scipy.integrate import solve_ivp
 from scipy.interpolate import CubicSpline, PPoly
 from scipy.sparse import csr_matrix
 
+from .._core.coupling import _resolve_index
 from .._eval_guards import _has_complex_values
+from .._indexed_coupling import _indexed_parts, _parts
+from ..evaluate import DiagramIntegrand
 from ..workflow.expansion import _component_indices, _component_tuple
 from ..workflow.specs import (
     ConstantImpulse,
@@ -177,43 +181,89 @@ def _assemble_sector(
         active, slots = after, new_slots
 
 
-def _routes(term, integrand, fixed, spatial, groups, noise_channel):
-    """Read the existing ordered MSR coefficient and impose diagonal lines."""
-    names = tuple(name for name, _ in term.propagator_indices)
-    coefficients = integrand.coupling_array
-    for choice, weight in np.ndenumerate(coefficients):
-        if weight == 0:
-            continue
-        if not np.isfinite(weight) or weight.imag != 0:
-            raise ValueError("diagram ODE requires finite real order-2 coefficients")
-        indices = dict(zip(names, choice)) | fixed
+def _vertex_parts(value):
+    """Preserve the precision and range of the original tensor scalar."""
+    return Fraction(*value.real.as_integer_ratio()), Fraction(*value.imag.as_integer_ratio())
+
+
+def _binary_weight(term, couplings, indices):
+    """Reduce the signed MSR sum and round only its scaled mantissa."""
+    try:
+        real, imag = _indexed_parts(term, couplings, {}, indices, _parts, symbol_parts=_vertex_parts)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("diagram ODE requires finite real order-2 coefficients") from exc
+    if imag:
+        raise ValueError("diagram ODE requires finite real order-2 coefficients")
+    if not real:
+        return 0., 0
+
+    numerator, denominator = real.numerator, real.denominator
+    shift = abs(numerator).bit_length() - denominator.bit_length()
+    if shift >= 0:
+        denominator <<= shift
+    else:
+        numerator <<= -shift
+    mantissa, exponent = frexp(numerator / denominator)
+    return mantissa, exponent + shift
+
+
+def _scaled_channel(channel):
+    if channel is None:
+        return None, 0
+    component, colored, white = channel
+    exponent = max(e for amplitude, e in (colored, white) if amplitude)
+    strength = ldexp(colored[0], colored[1] - exponent)
+    white_strength = ldexp(white[0], white[1] - exponent)
+    if (colored[0] and not strength) or (white[0] and not white_strength):
+        raise ValueError("diagram ODE covariance channels have incompatible numerical scales")
+    return (component, strength, white_strength), exponent
+
+
+def _routes(term, couplings, unit, fixed, spatial, groups, noise_channel):
+    """Combine vertex, clock and covariance scales on each feasible route."""
+    prop_indices = term.propagator_indices
+    names = tuple(name for name, _ in prop_indices)
+    for choice in np.ndindex(*(size for _, size in prop_indices)):
+        indices = fixed | dict(zip(names, choice))
 
         def component(label):
-            return 0 if label is None else indices[label] if label in indices else int(label)
+            return 0 if label is None else _resolve_index(label, indices)
 
-        lines = []
-        mantissa, exponent = frexp(float(weight.real))
+        route = []
         for prop in term.propagators:
             left, right = component(prop.index_left), component(prop.index_right)
             if left != right:
                 break
-            a, b = prop.spatial_left, prop.spatial_right
-            if prop.kind == "R":
-                lines.append(_Line(b, a, left, None))
-            else:
+            route.append((prop, left))
+        else:
+            mantissa, exponent = _binary_weight(term, couplings, indices)
+            if not mantissa:
+                continue
+            # A zero vertex can eliminate a route before any spatial or
+            # numerical covariance factor needs to be evaluated.
+            raw_lines = []
+            for prop, index in route:
+                a, b = prop.spatial_left, prop.spatial_right
+                if prop.kind == "R":
+                    raw_lines.append((b, a, index, None))
+                    continue
                 distance = _separation(groups[spatial.direction_map[a]], groups[spatial.direction_map[b]])
-                channel, scale_exponent = noise_channel(left, distance)
+                channel = noise_channel(index, distance)
                 if channel is None:
                     break
-                # Carry each normalized covariance line's amplitude
-                # separately from the ODE's error-controlled state.
-                exponent += scale_exponent
-                lines.append(_Line(a, b, left, channel))
-        else:
-            yield mantissa, exponent, tuple(lines)
+                raw_lines.append((a, b, index, channel))
+            else:
+                # Each local vertex contributes one time measure.
+                exponent += 2 * unit
+                lines = []
+                for start, end, index, raw_channel in raw_lines:
+                    channel, scale_exponent = _scaled_channel(raw_channel)
+                    exponent += scale_exponent
+                    lines.append(_Line(start, end, index, channel))
+                yield mantissa, exponent, tuple(lines)
 
 
-def _compile(terms, system, cv, fixed, positions, early, late, noise_channel, isotropic):
+def _compile(terms, system, couplings, unit, fixed, positions, early, late, noise_channel, isotropic):
     cov_keys = {}
     prefix, suffix = _Stages(), _Stages()
     seeds, jump, outputs = [], [], []
@@ -231,19 +281,14 @@ def _compile(terms, system, cv, fixed, positions, early, late, noise_channel, is
                 raise ValueError(
                     f"diagram ODE expansion dropped component labels from a nonisotropic {prop.kind} line"
                 )
-        try:
-            with np.errstate(over="raise", invalid="raise", under="raise"):
-                integrand = term.build_integrand(cv, fixed)
-        except FloatingPointError as exc:
-            raise ValueError("diagram ODE cannot represent the normalized order-2 coefficients") from exc
-        spatial = integrand.spatial
+        spatial = term.analyze_spatial()
         vertices = spatial.time_integration_vars
         if (len(vertices) != 2 or set(spatial.external_points) != {early, late}
                 or spatial.equal_time_aliases or spatial.time_lags or spatial.r_absorbed_pairs
                 or term.n_external_response or any(a == b for a, b in spatial.r_propagators)):
             raise ValueError("diagram ODE requires two local vertices and two physical external points")
-        groups = integrand._resolve_group_x(spatial, positions, 0, where="diagram ODE")
-        routes = tuple(_routes(term, integrand, fixed, spatial, groups, noise_channel))
+        groups = DiagramIntegrand._resolve_group_x(spatial, positions, 0, where="diagram ODE")
+        routes = tuple(_routes(term, couplings, unit, fixed, spatial, groups, noise_channel))
         common_exponent = max((exponent for _, exponent, _ in routes), default=0)
         exponents[diagram] = common_exponent
         for order in permutations(vertices):
@@ -462,7 +507,7 @@ def _covariance_model(system, times, rtol, atol):
 
     @lru_cache
     def noise_channel(component, distance):
-        spatial = float(kernel.spatial(distance))
+        spatial = float(kernel.spatial(distance)) if lam else 0.
         if not np.isfinite(spatial):
             raise ValueError("diagram ODE requires finite spatial covariance factors")
         spatial, spatial_exp = frexp(spatial)
@@ -470,16 +515,9 @@ def _covariance_model(system, times, rtol, atol):
         colored_exp += lam_exp + spatial_exp + 2 * unit
         impulse, impulse_exp = frexp(float(white[component]))
         impulse_exp += unit
-        scales = [exponent for amplitude, exponent in ((colored, colored_exp), (impulse, impulse_exp))
-                  if amplitude]
-        if not scales:
-            return None, 0
-        scale_exp = max(scales)
-        strength = ldexp(colored, colored_exp - scale_exp)
-        white_strength = ldexp(impulse, impulse_exp - scale_exp)
-        if (colored and not strength) or (impulse and not white_strength):
-            raise ValueError("diagram ODE covariance channels have incompatible numerical scales")
-        return (component, strength, white_strength), scale_exp
+        if colored or impulse:
+            return component, (colored, colored_exp), (impulse, impulse_exp)
+        return None
 
     # Close to the origin the two time integrations and two covariances
     # give a fourth-order zero for white noise and up to sixth order for OU.
@@ -544,8 +582,9 @@ def solve_diagram_curve(
             or not np.isfinite(system.t_min) or not np.all(np.isfinite(times))
             or np.any(times < system.t_min)):
         raise ValueError("diagram ODE requires a nonempty (n, 2) array of times at or after t_min")
-    if not (np.isfinite(rtol) and np.isfinite(atol) and rtol > 0 and atol > 0):
-        raise ValueError("diagram ODE tolerances must be finite and positive")
+    if (_has_complex_values(np.asarray(rtol)) or _has_complex_values(np.asarray(atol))
+            or not (np.isfinite(rtol) and np.isfinite(atol) and rtol > 0 and atol > 0)):
+        raise ValueError("diagram ODE tolerances must be real, finite and positive")
     component_pair = _component_tuple(component_pair, observable, system.n_components, "diagram ODE")
     fixed = _component_indices(component_pair, observable)
     names = tuple(op[2] for op in observable)
@@ -559,22 +598,13 @@ def solve_diagram_curve(
     if not terms or not np.any(times):
         return out
 
-    # The dimensionless vertex F*T absorbs the change of integration measure.
-    # Scale the couplings before multiplying them in the diagram weight.
-    try:
-        with np.errstate(over="raise", invalid="raise", under="raise"):
-            cv = {
-                name: np.ldexp(value.real, unit) + 1j * np.ldexp(value.imag, unit)
-                for name, value in system.build_coupling_values().items()
-            }
-    except FloatingPointError as exc:
-        raise ValueError("diagram ODE cannot represent the normalized vertex couplings") from exc
+    couplings = system.build_coupling_values()
     for i in range(2):
         subset = np.flatnonzero(times[:, i] < times[:, 1 - i] if i else times[:, 0] <= times[:, 1])
         if not subset.size:
             continue
         prefix, suffix, seeds, jump, outputs, keys, exponents = _compile(
-            terms, system, cv, fixed, positions, names[i], names[1 - i], noise_channel, isotropic,
+            terms, system, couplings, unit, fixed, positions, names[i], names[1 - i], noise_channel, isotropic,
         )
         if not seeds:
             continue

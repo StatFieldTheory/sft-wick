@@ -1,12 +1,15 @@
 """Positive spectral compression and independent two-time covariance checks."""
 from __future__ import annotations
 
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 import sys
 
+import mpmath as mp
 import numpy as np
 import pytest
+from scipy.integrate import quad
 
 from sft_wick import (
     ConstantImpulse,
@@ -24,7 +27,7 @@ from sft_wick import (
 )
 from sft_wick._core.stationary_c import gaussian_phi
 from sft_wick.evaluate import _probe_diagonal_cusp
-from sft_wick.ext.carma import compress_spectrum, compress_temporal
+from sft_wick.ext.carma import CarmaTemporal, _Mode, compress_spectrum, compress_temporal
 
 _REFERENCE = Path(__file__).resolve().parents[1] / "examples" / "reference"
 sys.path.insert(0, str(_REFERENCE))
@@ -245,6 +248,27 @@ def test_native_damped_cosine_retains_physical_detuning():
         np.testing.assert_array_equal(fitted.spectrum(-frequency), fitted.spectrum(frequency))
 
 
+def test_carma_rejects_complex_scalar_options():
+    omega = np.linspace(0., 5., 41)
+    density = 2 / (1 + omega**2)
+    complex_option = np.complex128(1. + 2j)
+    with pytest.raises(ValueError, match="frequency scale must be real"):
+        compress_spectrum(omega, density, scale=complex_option, zero_cusp=False)
+    with pytest.raises(ValueError, match="tol must be real"):
+        compress_temporal(ExponentialTemporal(1., 1.), tol=complex_option)
+
+    boxed = np.empty((), dtype=object)
+    boxed[()] = complex_option
+    with pytest.raises(ValueError, match="sample_rtol must be real"):
+        compress_spectrum(omega, density, scale=1., sample_rtol=boxed, zero_cusp=False)
+
+    fitted = compress_spectrum(omega, density, scale=np.float64(1.0), zero_cusp=False)
+    with pytest.raises(ValueError, match="t_min must be real"):
+        fitted.covariance(.4, GaussianSpatial(.9), t_min=complex_option)
+    covariance = fitted.covariance(.4, GaussianSpatial(.9), t_min=np.float64(1.0))
+    assert covariance(0., 1., 0., 2.)[0, 0] == 0.0
+
+
 def test_spectral_scales_and_invalid_real_inputs():
     wide = compress_temporal(ExponentialTemporal(lam=1., sigma_t=1e308))
     bright = compress_temporal(ExponentialTemporal(lam=1e200, sigma_t=1e150))
@@ -274,3 +298,182 @@ def test_spectral_scales_and_invalid_real_inputs():
     cf = wide.covariance(.8, GaussianSpatial(.9))
     with pytest.raises(ValueError, match="finite time"):
         cf(0., np.nan, 1., 2.)
+
+
+def test_sampled_repeated_pole_covariance_is_invariant_under_time_rescaling():
+    w = np.linspace(0., 15., 81)
+    density = (1+.005*w**2/(1+w**2))/(1+w**2)**2
+    reference = compress_spectrum(w, density, scale=1., max_modes=2)
+    unit = 1e150
+    wide = compress_spectrum(w/unit, density*unit*1e-300, scale=1/unit, max_modes=2)
+    gamma = .6
+    early, late = 1e5*unit, (1e5+1.3)*unit
+    gap = (late-early)/unit
+    # In ordinary units e^(-gamma * early/unit) is negligible. Use the
+    # independent stationary convolution of the fitted temporal kernel.
+    def integrand(v):
+        return np.exp(-gamma*v)*(reference(abs(gap-v)) + reference(gap+v))
+
+    expected = (quad(integrand, 0., gap)[0] + quad(integrand, gap, np.inf)[0])/(2*gamma)
+    covariance = wide.covariance(gamma/unit, GaussianSpatial(.7))
+    result = covariance(0., [early, late], 0., [late, early])[:, 0, 0]
+    np.testing.assert_allclose(result, expected, rtol=2e-12, atol=0.)
+
+
+@pytest.mark.parametrize("amplitude,width,age,gamma", [
+    (1e300, 1., 1e-170, .7),
+    (1e-300, 1e300, 1e170, 1e-300),
+])
+def test_finite_covariance_combines_amplitude_with_unrepresentable_area(amplitude, width, age, gamma):
+    covariance = compress_temporal(ExponentialTemporal(amplitude, width)).covariance(gamma, GaussianSpatial(.7))
+    # The two lag/age products are negligible, so R and the unit kernel
+    # equal one to binary64 precision. Combine amplitude and only one age first.
+    expected = (amplitude*age)*(2*age)
+    result = covariance(0., [age, 2*age, 0.], 0., [2*age, age, age])[:, 0, 0]
+    np.testing.assert_allclose(result, [expected, expected, 0.], rtol=1e-13, atol=0.)
+
+
+def test_finite_covariance_combines_amplitude_with_underflowed_attenuation():
+    amplitude, gamma, age, gap = 1e300, .75, 3.2, 1100.
+    covariance = compress_temporal(ExponentialTemporal(amplitude, 1.)).covariance(gamma, GaussianSpatial(.7))
+
+    def early_inner(right):
+        def integrand(left):
+            return np.exp(-gamma*(2*age-left-right) - abs(left-right))
+        return quad(integrand, 0., age, points=[right])[0]
+
+    early_square = quad(early_inner, 0., age)[0]
+    late_strip = (-np.expm1(-(1+gamma)*age)/(1+gamma))*((-np.expm1(-(1-gamma)*gap))/(1-gamma))
+    expected = np.exp(np.log(amplitude)-gamma*gap)*(early_square+late_strip)
+    assert covariance(0., age+gap, 0., age)[0, 0] == pytest.approx(expected, rel=2e-13, abs=0.)
+
+
+def test_finite_high_q_covariance_keeps_the_oscillatory_boundary_term():
+    amplitude, omega = 1e80, 1e40
+    covariance = compress_temporal(DampedCosineTemporal(amplitude, 1., omega)).covariance(0., GaussianSpatial(.7))
+    left = np.array([.5, 1., 2., 2., 1.])
+    right = np.array([.5, 1., 2., 1., 2.])
+    early, gap = np.minimum(left, right), abs(left-right)
+    decay = complex(1., -omega)
+    # At zero drift the integrated forcing has stationary increments.
+    # Combine its equal-time variances at the two ages and their gap
+    # algebraically before evaluating the oscillatory terms.
+    expected = amplitude*np.real(
+        2*early/decay + (1.+np.exp(-decay*gap))*np.expm1(-decay*early)/decay**2,
+    )
+    np.testing.assert_allclose(covariance(0., left, 0., right)[:, 0, 0], expected, rtol=2e-13, atol=0.)
+
+
+def test_finite_high_q_covariance_includes_shared_drive_sine_residue():
+    carrier = 2**66
+    scale = float(carrier**2)
+    ou_weight = Fraction(1, 2*carrier)
+    modes = (
+        _Mode(-1.125, 0., ou_weight),
+        _Mode(-.625, carrier, Fraction(3, 4), Fraction(carrier, 4), size=2),
+    )
+    covariance = CarmaTemporal(modes, scale, 1.).covariance(2., GaussianSpatial(1.))
+    left, right = np.array([(1.3, .4), (.91, .91), (1.7, 2e-20), (.7, .8)]).T
+
+    with mp.workdps(140):
+        # Expand h(t) in conjugate exponentials. A single driving Wiener
+        # process contributes every cross product to K(z)=∫h(v+z)h(v)dv.
+        poles = mp.mpc(1.125), mp.mpc(.625, -carrier), mp.mpc(.625, carrier)
+        weights = mp.mpf(1)/(2*carrier), mp.mpc(.375, -.125), mp.mpc(.375, .125)
+        coefficients = [
+            sum(w*v/(p+q) for q, v in zip(poles, weights)) for p, w in zip(poles, weights)
+        ]
+        assert coefficients[1].imag != 0
+
+        def panel(rate, end):
+            return -mp.expm1(-rate*end)/rate
+
+        def filtered(t, s, p):
+            # Integrate the first source variable at a fixed right source
+            # time, then integrate that result over the second source time.
+            a, b = p+2, p-2
+            overlap = panel(-4, s)
+            return mp.exp(-2*(t+s)) * (
+                (overlap-panel(b, s))/a + (overlap-mp.exp(-b*t)*panel(-a, s))/b
+            )
+
+        expected = []
+        for x, y in zip(left, right):
+            t, s = sorted((mp.mpf(float(x)), mp.mpf(float(y))), reverse=True)
+            expected.append(float(scale * mp.re(sum(
+                weight*filtered(t, s, p) for weight, p in zip(coefficients, poles)
+            ))))
+
+    observed = covariance(0., left, 0., right)[:, 0, 0]
+    np.testing.assert_allclose(observed, expected, rtol=2e-12, atol=8e-14)
+    np.testing.assert_array_equal(observed, covariance(0., right, 0., left)[:, 0, 0])
+
+
+def test_finite_high_q_covariance_preserves_the_phase_of_binary_time_labels():
+    amplitude, omega = 1e40, 1e20
+    left = 1.3
+    for damping, right in ((2., .4), (2., 1e-22), (omega, .4)):
+        covariance = compress_temporal(DampedCosineTemporal(amplitude, 1., omega)).covariance(
+            damping, GaussianSpatial(.7),
+        )
+        # Compute the strip and triangles separately with enough precision
+        # for their cancellations. mp.mpf(float) keeps the actual labels.
+        with mp.workdps(110):
+            u, d = mp.mpf(right), mp.mpf(left) - mp.mpf(right)
+            g, z = mp.mpf(damping), mp.mpc(1., -omega)
+            a, b = g+z, 2*g
+            overlap = -mp.expm1(-b*u)/b
+            divided = (mp.exp(-b*u)-mp.exp(-a*u))/(a-b)
+            square = (overlap-divided)/a
+            strip = (mp.exp(-g*d)-mp.exp(-z*d))*overlap/(z-g)
+            expected = float(amplitude*mp.re(strip + (mp.exp(-z*d)+mp.exp(-g*d))*square))
+        assert covariance(0., left, 0., right)[0, 0] == pytest.approx(expected, rel=2e-13, abs=0.)
+
+
+@pytest.mark.parametrize("amplitude,omega,ages", [
+    (4.720746555025045e33, 3.6959913571644627, [.85, 1.7, 3.4]),
+    (1e34, 11., [2671802167912483., 4980533739582191.]),
+])
+def test_finite_high_q_covariance_is_psd_near_full_periods(amplitude, omega, ages):
+    width = 1e125
+    covariance = compress_temporal(DampedCosineTemporal(amplitude, width, omega)).covariance(
+        0., GaussianSpatial(.7),
+    )
+    n = len(ages)
+    got = covariance(0., np.repeat(ages, n), 0., np.tile(ages, n))[:, 0, 0].reshape(n, n)
+
+    def reference(left, right):
+        # Integrate the stationary kernel at zero drift, combining the
+        # variances at both ages and their difference before rounding.
+        u, d = mp.mpf(min(left, right)), abs(mp.mpf(right) - left)
+        z = mp.mpc(1/mp.mpf(width), -omega)
+        return float(amplitude*mp.re(2*u/z + (1+mp.exp(-z*d))*mp.expm1(-z*u)/z**2))
+
+    with mp.workdps(140):
+        expected = np.array([[reference(left, right) for right in ages] for left in ages])
+    np.testing.assert_allclose(got, expected, rtol=2e-13, atol=0.)
+    assert np.linalg.eigvalsh(got)[0] >= -8*np.finfo(float).eps*np.trace(got)
+
+
+def test_finite_oscillatory_recurrence_with_weak_damping_preserves_variance():
+    amplitude, width, omega = 1.1404748074751897e32, 1e125, .435727136420221
+    damping = 3e-18
+    ages = [14.42, 28.84]
+    covariance = compress_temporal(DampedCosineTemporal(amplitude, width, omega)).covariance(
+        damping, GaussianSpatial(.7),
+    )
+    got = covariance(0., np.repeat(ages, 2), 0., np.tile(ages, 2))[:, 0, 0].reshape(2, 2)
+
+    def reference(left, right):
+        u, d = mp.mpf(min(left, right)), abs(mp.mpf(right)-left)
+        g, z = mp.mpf(damping), mp.mpc(1/mp.mpf(width), -omega)
+        a, b = g+z, 2*g
+        overlap = -mp.expm1(-b*u)/b
+        triangle = (overlap-(mp.exp(-b*u)-mp.exp(-a*u))/(a-b))/a
+        strip = (mp.exp(-g*d)-mp.exp(-z*d))*overlap/(z-g)
+        return float(amplitude*mp.re(strip + (mp.exp(-z*d)+mp.exp(-g*d))*triangle))
+
+    with mp.workdps(150):
+        expected = np.array([[reference(left, right) for right in ages] for left in ages])
+    np.testing.assert_allclose(got, expected, rtol=2e-13, atol=0.)
+    assert np.linalg.eigvalsh(got)[0] >= -8*np.finfo(float).eps*np.trace(got)

@@ -77,6 +77,70 @@ def test_diagram_ode_white_noise_matches_a_two_time_ito_polynomial():
     np.testing.assert_allclose(got.sum(axis=1), want, rtol=0, atol=1e-12)
 
 
+@pytest.mark.parametrize(("f", "q"), [
+    (1e-161, 1e161), (1e-162, 1e162), (1e162, 1e-162), (1e162, 0.), (0., 1e162),
+])
+def test_diagram_ode_balances_vertex_and_white_noise_amplitudes(f, q):
+    # At ages (1/2, 1), integrate Wick pairings with C(s,t) = Q min(s,t).
+    # The two X1-X1 terms are followed by the two X2-X0 terms at each end.
+    # Every term carries (FQ)^2, even when F*F or Q*Q is unrepresentable.
+    forward = np.array([1/16, 1/16, 1/64, 1/48, 31/192, 13/48])
+    expected = (f*q)**2 * np.array([forward, forward[[0, 1, 4, 5, 2, 3]], np.zeros(6)])
+    model = _system(gamma=0., strength=0., white=q, coupling=f)
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    got = solve_diagram_curve(
+        expansion, [[1., 1.5], [1.5, 1.], [.5, 1.5]], positions={"x": 0., "y": 0.},
+    )
+    np.testing.assert_allclose(got, expected, rtol=1e-10, atol=0.)
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).maxexp <= np.finfo(float).maxexp,
+                    reason="the platform has no wider floating-point exponent")
+def test_diagram_ode_balances_extended_precision_vertex_before_rounding():
+    time_unit = 2.**-850
+    coupling = np.ldexp(np.longdouble(1.), 1330)
+    noise = 2.**370
+    model = replace(_system(gamma=0., strength=0., white=noise, coupling=coupling), t_min=0.)
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    got = solve_diagram_curve(
+        expansion, time_unit*np.array([[.5, 1.]]), positions={"x": 0., "y": 0.},
+    )
+    # (FQ T²)² = 1 for the white-noise Wick coefficients in these units.
+    expected = np.array([[1/16, 1/16, 1/64, 1/48, 31/192, 13/48]])
+    np.testing.assert_allclose(got, expected, rtol=1e-10, atol=0.)
+
+
+def test_diagram_ode_balances_signed_mixed_vertices_per_component():
+    # Two independent Brownian components, each with a net drift of
+    # (F+G)X². Their units differ in opposite directions.
+    f = np.zeros((2, 2, 2))
+    f[0, 0, 0], f[1, 1, 1] = .75e162, .75e-162
+    q = np.diag([1e-162, 1e162])
+    model = replace(
+        _system(gamma=[0., 0.], strength=0., white=q, coupling=f),
+        vertices=(LocalVertex("F", f), LocalVertex("G", -f / 3.)),
+    )
+    expansion = model.expand(["phi_a(x)", "phi_b(y)"], orders=[2], routing="multiplicity")
+    for component in (0, 1):
+        got = solve_diagram_curve(
+            expansion, [[1., 1.5]], positions={"x": 0., "y": 0.},
+            component_pair=(component, component),
+        )
+        # Apply the Brownian generator at the two marks with (F+G)Q=1/2.
+        np.testing.assert_allclose(got.sum(), 19 / 128, rtol=1e-10, atol=0.)
+        assert got.min() < 0 < got.max()
+
+
+def test_diagram_ode_zero_vertex_does_not_require_covariance_evaluation():
+    model = _system(gamma=0., strength=1e-308, sigma_t=1., white=1e308, coupling=0.)
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    for x, y in ((0., 0.), (-1e308, 1e308)):
+        got = solve_diagram_curve(
+            expansion, [[1., 1.5], [1.5, 1.]], positions={"x": x, "y": y},
+        )
+        np.testing.assert_array_equal(got, 0.)
+
+
 def test_diagram_ode_bounds_its_explicit_solver_and_rejects_unsupported_noise():
     model = _system(gamma=0., sigma_t=1e-9)
     expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
@@ -88,6 +152,11 @@ def test_diagram_ode_bounds_its_explicit_solver_and_rejects_unsupported_noise():
         invalid_times = np.array([[np.complex128(1.+1j), 1.1]], dtype=dtype)
         with pytest.raises(ValueError, match="observation times must be real"):
             solve_diagram_curve(expansion, invalid_times, positions=positions)
+
+    for option in ("rtol", "atol"):
+        with pytest.raises(ValueError, match="tolerances must be real"):
+            solve_diagram_curve(expansion, times, positions=positions,
+                                **{option: np.complex128(1e-4 + 1j)})
 
     from sft_wick import GaussianTemporal
 

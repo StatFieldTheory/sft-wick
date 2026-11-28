@@ -12,14 +12,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
-from math import frexp, fsum, hypot, isfinite, pi, sqrt
+from math import frexp, fsum, hypot, isfinite, log, pi, sqrt
 
 import numpy as np
 from scipy.linalg import block_diag
 
 from .._core.closed_forms import ClosedFormC
 from .._eval_guards import _has_complex_values
-from .._core.stationary_c import _exponential_positive_lag
+from .._phase import binary64_rotation
+from .._core.stationary_c import _lag_triangle, _psi, _psi1
 from ..workflow._covariance import is_covariance
 from ..workflow.specs import (
     DampedCosineTemporal, ExponentialTemporal, GaussianTemporal, Matern32Temporal,
@@ -100,11 +101,15 @@ def _transfer(modes):
     return p, q
 
 
-def _real_values(value, name):
+def _require_real(value, name):
     array = np.asarray(value)
     if _has_complex_values(array):
         raise ValueError(f"{name} must be real")
-    return np.asarray(array, dtype=float)
+    return array
+
+
+def _real_values(value, name):
+    return np.asarray(_require_real(value, name), dtype=float)
 
 
 def _polynomial_value(coefficients, point: Fraction) -> Fraction:
@@ -348,6 +353,7 @@ class CarmaTemporal:
     def covariance(self, gamma, spatial, *, t_min=0., sigma2=None):
         """Finite-start C callable for nonnegative diagonal drift and optional constant white noise."""
         rates = np.atleast_1d(_real_values(gamma, "diagonal damping"))
+        _require_real(t_min, "t_min")
         if not isfinite(t_min):
             raise ValueError("CARMA covariance requires finite t_min")
         if rates.ndim != 1 or not rates.size or not np.all(np.isfinite(rates) & (rates >= 0)):
@@ -368,6 +374,351 @@ class CarmaTemporal:
         )
 
 
+class _CovarianceSum:
+    """Per-sample sum with an unbounded binary exponent until restoration."""
+
+    def __init__(self, times, amplitude):
+        self.fraction = np.zeros_like(times)
+        self.exponent = np.zeros_like(times, dtype=int)
+        self.amplitude = amplitude
+
+    def add(self, where, shape, damping, phase, factors, divisors):
+        # Keep attenuation in the exponent. It can be too small on its own
+        # even when multiplied by a representable covariance amplitude.
+        # An offset of 10000 cannot be recovered by the finite factors used here.
+        visible = damping < _DAMPING_LIMIT
+        damping = np.where(visible, damping, 0.)
+        power = -np.floor(damping / np.log(2.)).astype(int)
+        rotation = phase if phase is not None else 1.
+        value = np.where(visible, np.real(shape * rotation), 0.) * np.exp(-damping - power*np.log(2.))
+        fraction, exponent = np.frexp(value)
+        exponent = exponent + power
+        for factor in (*factors, self.amplitude):
+            part, shift = np.frexp(factor)
+            fraction *= part
+            exponent += shift
+        for divisor in divisors:
+            part, shift = np.frexp(divisor)
+            fraction /= part
+            exponent -= shift
+
+        previous, previous_power = self.fraction[where], self.exponent[where]
+        common = np.where(previous == 0, exponent, np.where(
+            fraction == 0, previous_power, np.maximum(previous_power, exponent),
+        ))
+        subtotal = np.ldexp(previous, previous_power - common) + np.ldexp(fraction, exponent - common)
+        self.fraction[where], shift = np.frexp(subtotal)
+        self.exponent[where] = common + shift
+
+    def value(self):
+        return np.ldexp(self.fraction, self.exponent)
+
+
+def _complex_parts(real, imag):
+    value = np.empty(np.broadcast_shapes(np.shape(real), np.shape(imag)), dtype=complex)
+    value.real, value.imag = real, imag
+    return value
+
+
+_DAMPING_LIMIT = 10000.
+_STRIP_DIRECT_PHASE_LIMIT = 256.
+_QUADRANT_PHASE = pi / 2
+
+
+def _exact_rotation(angle):
+    try:
+        float(angle)
+    except OverflowError as exc:
+        raise ValueError("CARMA covariance phase is outside the representable numerical range") from exc
+    return binary64_rotation(angle)
+
+
+def _carrier_rotation(carrier, elapsed, end, start, active):
+    """Rotation from two binary64 time labels, without rounding high angles."""
+    estimate = float(carrier)*elapsed
+    regular = active & (abs(estimate) < _STRIP_DIRECT_PHASE_LIMIT)
+    rotation = np.ones(elapsed.shape, dtype=complex)
+    rotation[regular] = np.exp(1j*estimate[regular])
+    # Carrier conversion, time subtraction and multiplication can move
+    # a rounded phase by a few ulps. Near an axis either trigonometric
+    # component may amplify this error. Retain the exact input labels
+    # when that component could retain fewer than about 40 accurate bits.
+    smallest = np.minimum(abs(rotation.real), abs(rotation.imag))
+    sensitive = smallest < np.ldexp(abs(estimate), -10)
+    precise = active & (~regular | sensitive)
+    start = np.broadcast_to(start, elapsed.shape)
+    for i in np.flatnonzero(precise):
+        angle = carrier*(Fraction(float(end[i])) - Fraction(float(start[i])))
+        rotation[i] = _exact_rotation(angle)
+    return rotation
+
+
+def _modal_strip(total, admitted, u, gap, gamma, decay, constant, slope, width, gap_rotation):
+    """Integrate the lags below the observation-time separation."""
+    y = (gamma*u)*2.
+    # I(2*gamma, u) = u*psi(y). For large y, keep the reciprocal rate
+    # outside the shape, where it can be combined with the other scales.
+    long = y >= 1.
+    overlap = np.where(long, -.5*np.expm1(-y), _psi(y))
+    span = np.where(long, 1., u)
+    rate = np.where(long, gamma, 1.)
+    reverse = gamma > decay.real
+    delta = _complex_parts(abs(decay.real - gamma), np.where(reverse, -decay.imag, decay.imag))
+    damping = np.minimum(gamma, decay.real)*gap
+    phase = np.where(reverse, gap_rotation, 1.) if gap_rotation is not None else None
+    real = delta.real*gap
+    imag = delta.imag*gap
+    regular = admitted & (gap > 0.) & (real < 2.**120) & (abs(imag) < _STRIP_DIRECT_PHASE_LIMIT)
+    wide = admitted & (gap > 0.) & ~regular
+    for where, resolved in ((regular, True), (wide, False)):
+        if not np.any(where):
+            continue
+        if resolved:
+            argument = _complex_parts(real[where], imag[where])
+            mean = _psi(argument)
+            moment = _psi1(argument) if slope else None
+            if slope:
+                moment = np.where(reverse[where], mean - moment, moment)
+            measure, reciprocal = gap[where], np.ones_like(mean.real)
+        else:
+            reciprocal = np.maximum(delta.real[where], abs(delta.imag[where]))
+            mean = 1./(delta[where]/reciprocal)
+            measure = np.ones_like(mean.real)
+        scales = (overlap[where], span[where], measure)
+        divisors = (rate[where], reciprocal)
+        angle = phase[where] if phase is not None else None
+        total.add(where, constant*mean, damping[where], angle, scales, divisors)
+        if not resolved:
+            # Separate the endpoint term. Even when its attenuation is
+            # small, it can be the leading real part of an oscillatory mode.
+            far_angle = np.where(reverse[where], 1., gap_rotation[where]) if gap_rotation is not None else None
+            total.add(where, -constant*mean, damping[where]+real[where], far_angle, scales, divisors)
+        if slope:
+            if resolved:
+                total.add(where, moment, damping[where], None,
+                          (*scales, slope, gap[where]), (*divisors, width))
+            else:
+                # Here the pole is real and the far endpoint is negligible.
+                # Reverse the first moment as d*M0 - M1, retaining both.
+                direction = np.where(reverse[where], -1., 1.)
+                total.add(where, direction*mean**2, damping[where], None,
+                          (*scales, slope), (*divisors, width, reciprocal))
+                total.add(where, reverse[where]*mean, damping[where], None,
+                          (*scales, slope, gap[where]), (*divisors, width))
+
+
+def _modal_triangles(total, admitted, u, gap, gamma, decay, constant, slope, width, gap_rotation):
+    """Integrate the remaining lag triangles with their separate offsets."""
+    ga_u = gamma*u
+    y = 2.*ga_u
+    real, imag = ga_u + decay.real*u, decay.imag*u
+    steady = admitted & (y >= 128.)
+    narrow = admitted & ~steady & (np.maximum(real, abs(imag)) >= 2.**120)
+    regular = admitted & ~(steady | narrow)
+    for where, region in ((regular, "regular"), (steady, "steady"), (narrow, "narrow")):
+        if not np.any(where):
+            continue
+        duration, separation = u[where], gap[where]
+        if region == "regular":
+            zero, first = _lag_triangle(_complex_parts(real[where], imag[where]), y[where], bool(slope))
+            measures, rates = (duration, duration), ()
+            moment_measure, moment_rates = (duration,), ()
+        else:
+            g = gamma[where]
+            rate = np.maximum(g, max(decay.real, abs(decay.imag)))
+            zero = 1./_complex_parts(g/rate + decay.real/rate, decay.imag/rate)
+            # For b*u large, Re(a)*u >= b*u/2. The quadrant tail is then
+            # below binary64 accuracy. When just |a|*u is huge, integrate
+            # the short lag direction first, retaining the finite b panel.
+            measures, rates = ((.5,), (rate, g)) if region == "steady" else (
+                (duration, _psi(y[where])), (rate,),
+            )
+            first = zero**2 if slope else None
+            moment_measure, moment_rates = (), (rate,)
+        for shifted in (True, False):
+            damping = (decay.real if shifted else gamma[where])*separation
+            phase = gap_rotation[where] if shifted and gap_rotation is not None else None
+            total.add(where, constant*zero, damping, phase, measures, rates)
+            if region == "narrow":
+                # The exact constant triangle is (I(b,u)-D(b,a;u))/a.
+                # Keep D even when it is small compared with I: for a
+                # nearly imaginary pole it can supply the leading real part.
+                scale = rate
+                difference = _complex_parts((decay.real-gamma[where])/scale, decay.imag/scale)
+                boundary = constant*zero/difference
+                total.add(where, -boundary, damping+y[where], phase, (), (scale, scale))
+                angle = np.where(damping+real[where] < _DAMPING_LIMIT, -imag[where], 0.)
+                rotation = np.exp(1j*angle)*(1. if phase is None else phase)
+                total.add(where, boundary, damping+real[where], rotation, (), (scale, scale))
+            if slope:
+                total.add(where, first, damping, phase,
+                          (*measures, *moment_measure, slope), (*rates, *moment_rates, width))
+                if shifted:
+                    total.add(where, zero, damping, phase, (*measures, slope, separation), (*rates, width))
+
+
+def _phase_real_minus_one(rotation):
+    """Evaluate cos(angle)-1 without losing the small value near zero."""
+    cosine, sine = rotation.real, rotation.imag
+    return np.divide(-sine*sine, 1.+cosine, out=cosine-1., where=cosine > 0.)
+
+
+def _unit_exp_minus_one(damping, rotation):
+    """Evaluate exp(-damping)*rotation - 1 with its small real part."""
+    return _complex_parts(
+        _phase_real_minus_one(rotation) + np.expm1(-damping)*rotation.real,
+        np.exp(-damping)*rotation.imag,
+    )
+
+
+def _response_terms(t, rotation, gamma, decay):
+    """Represent exp(-gamma*t) - exp(-decay*t) as scaled terms."""
+    delta = abs(decay - gamma)*t
+    close = delta <= log(2.)
+    q_faster = decay >= gamma
+    correction = np.expm1(-delta)
+    difference = _complex_parts(
+        -_phase_real_minus_one(rotation) + correction*np.where(q_faster, -rotation.real, 1.),
+        -rotation.imag*np.where(q_faster, np.exp(-delta), 1.),
+    )
+    return (
+        (np.where(close, difference, 1.), np.where(close, np.minimum(gamma, decay), gamma)*t),
+        (np.where(close, 0., -rotation), decay*t),
+    )
+
+
+def _real_oscillatory_mode(total, where, age, gap, gamma, decay, coefficient, carrier,
+                           origin, early, late, gap_rotation):
+    """Finite response of a stationary complex OU mode with real amplitude."""
+    u, d, g = age[where], gap[where], gamma[where]
+    s, t = early[where], late[where]
+    x, w = decay.real, decay.imag
+    scale = np.maximum(abs(w), g)
+    rate = _complex_parts(g/scale+x/scale, w/scale)
+    pole_difference = _complex_parts((x-g)/scale, w/scale)
+    denominator = abs(pole_difference)**2
+    rows = np.flatnonzero(where)
+
+    t_age = t - origin
+    early_rotation = _carrier_rotation(carrier, u, s, origin, x*u < _DAMPING_LIMIT)
+    late_rotation = _carrier_rotation(carrier, t_age, t, origin, x*t_age < _DAMPING_LIMIT)
+
+    # F(t) is the response to the stationary OU initial value. Its
+    # numerator is a difference of rotations, small near a full period.
+    # Compute F(t) conj(F(s)) before projecting either factor to the real axis.
+    for first, first_damping in _response_terms(t_age, late_rotation, g, x):
+        for second, second_damping in _response_terms(u, early_rotation, g, x):
+            active = (first != 0.) & (second != 0.)
+            if not np.any(active):
+                continue
+            a, b = first[active], second[active]
+            a_scale, b_scale = np.maximum(abs(a.real), abs(a.imag)), np.maximum(abs(b.real), abs(b.imag))
+            a = _complex_parts(a.real/a_scale, a.imag/a_scale)
+            b = _complex_parts(b.real/b_scale, b.imag/b_scale)
+            total.add(rows[active], a*b.conj(), first_damping[active]+second_damping[active],
+                      None, (coefficient, a_scale, b_scale),
+                      (scale[active], scale[active], denominator[active]))
+
+    # The remaining covariance is 2*x times the overlap of the two
+    # responses to innovations. For I(z,u)=integral exp(-z*v) dv, its
+    # numerator is E_g(d)[I(2g,u)-I(conj(q)+g,u)] plus
+    # E_q(d)[I(2x,u)-I(q+g,u)]. Factor rate and time scales throughout.
+    small = scale*u < .5
+    large = ~small
+    innovation = 2.*x
+    for b, a, difference, rotation, attenuation, phase in (
+        (g, rate.conj(), pole_difference.conj(), early_rotation.conj(), g*d, None),
+        (np.full_like(u, x), rate, -pole_difference.conj(), early_rotation, x*d, gap_rotation[where]),
+    ):
+        if np.any(small):
+            # The divided difference of I is a positive-area triangle
+            # integral, evaluated without subtracting similar overlaps.
+            q0, _ = _lag_triangle(a[small]*(scale[small]*u[small]), 2.*(b[small]*u[small]), False)
+            total.add(rows[small], q0*difference[small], attenuation[small],
+                      phase[small] if phase is not None else None,
+                      (coefficient, innovation, u[small], u[small]),
+                      (scale[small], denominator[small]))
+        if np.any(large):
+            b_age = 2.*(b[large]*u[large])
+            long = b_age >= 1.
+            overlap = np.where(long, -.5*np.expm1(-b_age), _psi(b_age))
+            measure = np.where(long, 1., u[large])
+            divisor = np.where(long, b[large], 1.)
+            scales = (scale[large], scale[large], denominator[large])
+            phase = phase[large] if phase is not None else None
+            total.add(rows[large], overlap, attenuation[large], phase,
+                      (coefficient, innovation, measure), (*scales, divisor))
+            decay_age = g[large]*u[large] + x*u[large]
+            remaining = _unit_exp_minus_one(decay_age, rotation[large])/a[large]
+            total.add(rows[large], remaining, attenuation[large], phase,
+                      (coefficient, innovation), (*scales, scale[large]))
+
+
+def _sine_oscillatory_mode(total, where, age, gap, gamma, decay, coefficient, carrier,
+                           origin, early, gap_rotation):
+    """Combine strip and triangles for an imaginary modal amplitude."""
+    constant = 1j*coefficient
+    u, d, g = age[where], gap[where], gamma[where]
+    left = early[where]
+    x, w = decay.real, decay.imag
+    scale = np.maximum(abs(w), g)
+    q, drift = _complex_parts(x/scale, w/scale), g/scale
+    denominator = (q - drift)*(q + drift)
+    inverse = 1./denominator
+    y = 2.*(g*u)
+    long = y >= 1.
+    overlap = np.where(long, -np.expm1(-y), 2.*_psi(y))
+    measure = np.where(long, 1., u)
+    rate = np.where(long, g, 1.)
+    damping_g, damping_q = g*d, x*d
+    phase_q = gap_rotation[where]
+
+    # With a=q+g, r=q-g and I_b=integral exp(-2 g v), the leading
+    # terms after cancellation are 2 I_b (q E_g(d) - g E_q(d))/(a r).
+    # Separate Re(q/(a r)): it may be order x/omega**2 even for an
+    # order-one complex scaled denominator.
+    den_norm = abs(denominator)**2
+    modal_norm = q.real**2 + q.imag**2
+    shape = coefficient*(modal_norm + drift**2)/den_norm
+    total.add(where, shape, damping_g, None, (overlap, measure, w), (rate, scale, scale))
+    total.add(where, -constant*inverse, damping_q, phase_q,
+              (overlap, measure, g), (rate, scale, scale))
+
+    # The boundary is (E_a(u)-E_b(u)) (E_g(d)+E_q(d))/(a r).
+    # Use the less damped exponential as the reference, retaining the
+    # small components of its relative rotation without taking an angle.
+    reverse = x < g
+    real_delta = abs(x-g)*u
+    phase_a = _carrier_rotation(carrier, u, left, origin, (g*u)+(x*u) < _DAMPING_LIMIT)
+    relative_phase = np.where(reverse, np.conj(phase_a), phase_a)
+    change = _unit_exp_minus_one(real_delta, relative_phase)
+    damping = np.where(reverse, (x*u)+(g*u), y)
+    change = np.where(reverse, -change*phase_a, change)*constant*inverse
+
+    # Combine endpoints within a factor two before taking their real
+    # projection. Near a half-period, use 1+cos = sin²/(1-cos).
+    # For disparate attenuation keep the smaller endpoint's own exponent.
+    gap_delta = abs(g-x)*d
+    close = gap_delta <= log(2.)
+    grouped = where.copy()
+    grouped[where] = close
+    difference = np.expm1(-gap_delta[close])
+    q_faster = ~reverse[close]
+    rotation = phase_q[close]
+    gap_sum = _complex_parts(
+        -_phase_real_minus_one(-rotation) + difference*np.where(q_faster, rotation.real, 1.),
+        rotation.imag*np.where(q_faster, np.exp(-gap_delta[close]), 1.),
+    )
+    damp = damping[close] + np.minimum(damping_g[close], damping_q[close])
+    total.add(grouped, change[close]*gap_sum, damp, None, (), (scale[close], scale[close]))
+
+    separate = ~close
+    scales = (scale[separate], scale[separate])
+    total.add(where & ~grouped, change[separate], (damping+damping_g)[separate], None, (), scales)
+    total.add(where & ~grouped, change[separate], (damping+damping_q)[separate],
+              phase_q[separate], (), scales)
+
+
 @dataclass(frozen=True)
 class _CarmaCovariance(ClosedFormC):
     kernel: CarmaTemporal | None = None
@@ -383,33 +734,44 @@ class _CarmaCovariance(ClosedFormC):
 
     def temporal(self, t1, t2):
         assert self.kernel is not None
-        t1, t2, gamma = np.broadcast_arrays(
-            _real_values(t1, "left time")[..., None] - self.t_min,
-            _real_values(t2, "right time")[..., None] - self.t_min,
+        left, right, gamma = np.broadcast_arrays(
+            _real_values(t1, "left time")[..., None],
+            _real_values(t2, "right time")[..., None],
             np.asarray(self.gamma, dtype=float),
         )
+        t1, t2 = left - self.t_min, right - self.t_min
         if not np.all(np.isfinite(t1) & np.isfinite(t2)):
             raise ValueError("CARMA covariance requires finite time intervals")
         live = (t1 > 0) & (t2 > 0)
         out = np.zeros_like(t1)
         if not np.any(live) or self.lam == 0:
             return out
-        u, v, g = t1[live], t2[live], gamma[live]
-        value = np.zeros_like(u)
-        for (_, c, d), pole in zip(self.kernel._terms, self.kernel._physical_poles):
-            decay = np.full_like(u, -pole, dtype=complex)
-            phi = _exponential_positive_lag(g, g, u, v, decay, None)
-            phi += _exponential_positive_lag(g, g, v, u, decay, None)
-            if d:
-                # Repeated real pole: choose its linear coefficient as the
-                # marker in the existing first-lag-moment primitive.
-                mark = np.full_like(u, d / self.sigma_t)
-                linear = _exponential_positive_lag(g, g, u, v, decay, mark)
-                linear += _exponential_positive_lag(g, g, v, u, decay, mark)
-                value += np.real(linear + (c-1)*phi)
-            else:
-                value += np.real(c*phi)
-        out[live] = self.lam * value
+        a, b, g = left[live], right[live], gamma[live]
+        early, late = np.minimum(a, b), np.maximum(a, b)
+        age, gap = early - self.t_min, late - early
+        total = _CovarianceSum(age, self.lam)
+        for (_, c, d), pole, mode in zip(self.kernel._terms, self.kernel._physical_poles, self.kernel._modes):
+            decay = -pole
+            carrier = Fraction(mode.frequency)/Fraction(self.sigma_t) if decay.imag else None
+            gap_rotation = (
+                _carrier_rotation(carrier, gap, late, early, decay.real*gap < _DAMPING_LIMIT)
+                if carrier is not None else None
+            )
+            angular = abs(decay.imag)
+            oscillates = (angular/2. > decay.real) & (
+                angular*np.maximum(age, gap) >= _QUADRANT_PHASE
+            )
+            if np.any(oscillates):
+                if c.real:
+                    _real_oscillatory_mode(total, oscillates, age, gap, g, decay, c.real, carrier,
+                                           self.t_min, early, late, gap_rotation)
+                if c.imag:
+                    _sine_oscillatory_mode(total, oscillates, age, gap, g, decay, c.imag, carrier,
+                                           self.t_min, early, gap_rotation)
+            if np.any(~oscillates):
+                _modal_strip(total, ~oscillates, age, gap, g, decay, c, d, self.sigma_t, gap_rotation)
+                _modal_triangles(total, ~oscillates, age, gap, g, decay, c, d, self.sigma_t, gap_rotation)
+        out[live] = total.value()
         if not np.all(np.isfinite(out)):
             raise ValueError("CARMA covariance is outside the representable numerical range")
         return out
@@ -580,6 +942,8 @@ def compress_spectrum(frequency, density, *, scale, max_modes=12, zero_cusp=True
     """
     frequency = _real_values(frequency, "angular frequency")
     density = _real_values(density, "spectral density")
+    _require_real(scale, "frequency scale")
+    _require_real(sample_rtol, "sample_rtol")
     if not (isfinite(scale) and scale > 0):
         raise ValueError("frequency scale must be finite and positive")
     if not (isfinite(sample_rtol) and sample_rtol > 0):
@@ -642,6 +1006,7 @@ def compress_temporal(temporal, *, tol=1e-8, max_modes=12) -> CarmaTemporal:
     fit and raises if the requested global absolute error cannot be
     certified within the mode budget.
     """
+    _require_real(tol, "tol")
     if not (isfinite(tol) and tol > 0 and isinstance(max_modes, int) and 1 <= max_modes <= 24):
         raise ValueError("tol must be finite and positive, with integer max_modes in [1, 24]")
     kind = type(temporal)

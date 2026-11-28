@@ -139,6 +139,7 @@ from ._causal_times import (
 from ._core.closed_forms import _UnrepresentableSeparation, _separation as _spatial_distance
 from ._eval_guards import (
     _full_grid_limits as _full_grid_limits,
+    _has_complex_values,
     _own_copy,
     _positions_per_sample,
     _qmc_couplings_in_chunks as _qmc_couplings_in_chunks,
@@ -196,11 +197,10 @@ def _closed_form_value(value: Any, t1: Any, t2: Any) -> np.ndarray:
     batched lookups.
 
     Raises:
-        ValueError: for a complex array.  ``np.asarray(z, dtype=float)``
-            would drop the imaginary part with only a ComplexWarning.
+        ValueError: for complex values, including those boxed in object arrays.
     """
     arr = np.asarray(value)
-    if np.iscomplexobj(arr):
+    if _has_complex_values(arr):
         raise ValueError(
             "a closed-form C must be real; got a complex array.  C is a "
             "covariance of a real field."

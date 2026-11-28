@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10367 tests** in 206 files (parametrised
+The suite has **10388 tests** in 206 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1717 tests in 23 files.*
+*1730 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -305,7 +305,7 @@ Propagator numerics
      - analytic spectra and erfcx covariance; independent polynomial Markov hierarchy
      - exact analytic
      - 1e-12 / 1e-8 / 1e-11
-     - 9
+     - 20
      - 1
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -382,7 +382,7 @@ Propagator numerics
      - Lyapunov equation of the Markov embedding (scipy only); the built-in closed form, checked against it; direct quadrature
      - exact analytic
      - 1e-8 (embedding) / 1e-4 - 1e-3 (tables)
-     - 46
+     - 48
      - 5
    * - ``test_ou_uniform_factors.py``
      - equal-rate OU factor compression, full real/complex tensors, support, chunks, immutable metadata, output budgets and extreme component guards
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3151 tests in 79 files.*
+*3159 tests in 79 files.*
 
 .. list-table::
    :header-rows: 1
@@ -665,7 +665,7 @@ Integrators
      - fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial
      - exact analytic
      - 1e-12 absolute; shape and fail-closed model/step-budget checks
-     - 14
+     - 22
      - 1
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction

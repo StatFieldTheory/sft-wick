@@ -5,13 +5,13 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from decimal import Context, Decimal, localcontext
-from functools import lru_cache
 from fractions import Fraction
 from numbers import Integral
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ._phase import two_pi as _two_pi
 from ._util import require_bool
 from .quadratic import _real_array, _snapshot
 
@@ -46,22 +46,6 @@ def _sum_products(weights, columns, moment):
     if np.iscomplexobj(values):
         return complex(exact(values.real), exact(values.imag))
     return exact(values)
-
-
-@lru_cache(maxsize=3)
-def _two_pi(precision):
-    # Gauss-Legendre doubles the number of correct digits each iteration.
-    with localcontext(Context(prec=precision + 12)):
-        a = Decimal(1)
-        b = (a / 2).sqrt()
-        t = a / 4
-        multiplier = 1
-        for _ in range(precision.bit_length() + 1):
-            mid = (a + b) / 2
-            t -= multiplier * (a - mid) ** 2
-            a, b = mid, (a * b).sqrt()
-            multiplier *= 2
-        return (a + b) ** 2 / (2 * t)
 
 
 def _exact_rotation(angle):
