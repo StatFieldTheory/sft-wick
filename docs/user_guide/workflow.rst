@@ -1144,7 +1144,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      c_closed_form_vectorized: false # batched c_fn returns (n, N, N)
 
      # quadrature for the inner ∫ R κ² R when no closed form is given
-     c_method:           auto         # 'auto' | 'dblquad' | 'gauss_legendre'
+     c_method:           auto         # 'auto' | 'dblquad' | 'gauss_legendre' | 'panel_recursion'
      c_n_gauss:          20           # GL nodes/dim under 'gauss_legendre'; start under 'auto'
      table_rtol:         1.0e-6       # sampled C-table tolerance; null allows unchecked interpolation
 
@@ -1560,7 +1560,7 @@ Section reference: ``propagators``
    * - ``c_method``
      - ``str``
      - ``"auto"``
-     - Quadrature for the inner :math:`\int R\kappa^2 R`, used only when no closed form applies. ``"auto"`` (default) is Gauss-Legendre with the node count refined from ``c_n_gauss`` until the rule is converged at 23 probe cells of the table, for user callables too; ``"gauss_legendre"`` forces fixed-``c_n_gauss`` GL (18-100× faster on piecewise-analytic κ²) and ``"dblquad"`` forces the adaptive rule, with no convergence check. See :ref:`integrator-choice` below
+     - Quadrature for the inner :math:`\int R\kappa^2 R`, used only when no closed form applies. ``"auto"`` (default) is Gauss-Legendre with the node count refined from ``c_n_gauss`` until the rule is converged at 23 probe cells of the table, for user callables too; ``"gauss_legendre"`` forces fixed-``c_n_gauss`` GL (18-100× faster on piecewise-analytic κ²) and ``"dblquad"`` forces the adaptive rule, with no convergence check. ``"panel_recursion"`` builds the time table as a whole for native separable kernels and nonnegative diagonal damping. See :ref:`integrator-choice` below
    * - ``c_n_gauss``
      - ``int``
      - ``20``
@@ -2198,6 +2198,21 @@ Two layers in the pipeline run numerical quadrature:
 For the integrator the choice is a trade-off: ``nquad`` adapts,
 ``gauss_legendre`` is faster on a smooth integrand.  For C ``auto`` checks
 the rule it takes, which ``dblquad`` does not.
+
+Choose ``propagators.c_method: panel_recursion`` to build the time table
+from the covariance of successive time intervals. It supports native
+``DiagonalA`` with nonnegative constant or spline-interpolated rates,
+separable OU, Gaussian, Matérn-3/2 or damped-cosine temporal noise, and
+optional constant white noise. Both lazy and explicit spatial grids use
+the same time-table builder. Explicit responses and custom time kernels
+can select ``auto`` or supply a closed form. A closed form takes precedence
+over the table method.
+
+If the time mesh cannot resolve the model within the panel budget, the
+build raises with guidance to increase ``n_grid_t`` or use a known closed
+form. The usual ``table_rtol`` still controls sampled interpolation error.
+Lazy time splines are cubic. For a coarse grid the interpolation error
+can require more nodes even when its physical samples are accurate.
 
 Choose ``sweep.method: exact`` for static couplings with constant diagonal
 drift, native exponential-temporal covariance and optional constant white

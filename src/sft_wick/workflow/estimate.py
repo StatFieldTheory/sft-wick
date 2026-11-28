@@ -43,9 +43,9 @@ class CostEstimate:
     n_samples: int
     c_source: str
     is_lazy: bool
-    #: Number of quadrature evaluations of C the chosen path makes.
+    #: Number of C quadrature calls, or time tables under panel recursion.
     n_c_calls: int
-    #: Measured seconds per C quadrature call (``None`` for a closed form).
+    #: Measured seconds per call or panel table (``None`` for a closed form).
     t_c_call: float | None
     #: Measured seconds per diagram evaluation at one grid point, per order.
     t_diagram_per_order: dict[int, float]
@@ -92,8 +92,9 @@ class CostEstimate:
         if self.t_c_call is None:
             lines.append("[sft-wick]   C quadrature calls: 0 (closed form)")
         else:
+            units = "panel tables" if self.c_source == "quadrature:panel_recursion" else "quadrature calls"
             lines.append(
-                f"[sft-wick]   C quadrature calls: {self.n_c_calls} x "
+                f"[sft-wick]   C {units}: {self.n_c_calls} x "
                 f"{1e3 * self.t_c_call:.1f} ms = {self.est_table_s:.0f} s"
             )
         per = ", ".join(
@@ -265,7 +266,9 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     # Resolve the C path as the run would.
     pc = cfg.propagators
     few_nodes = _few_nodes(propagators_kwargs(cfg, _load_c_closed_form(pc)))
-    # Timing uses a deliberately coarse table instead of the requested grid.
+    # A panel run needs the actual time spacing to resolve its model.
+    if pc.c_method == "panel_recursion":
+        few_nodes["n_grid_t"] = pc.n_grid_t
     few_nodes["table_rtol"] = None
     props = system.propagators(**few_nodes)
     # Likewise the reading of the noise under diag_C: made here once for
@@ -289,6 +292,19 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
         )
     if props.c_source.startswith("closed_form") or pc.c_closed_form_only:
         n_c_calls, t_c = 0, None
+    elif cache.c_method_resolved == "panel_recursion":
+        if props.is_lazy:
+            n_c_calls = 1 if cache._lazy_spatial_factor() is not None else n_sep
+            probe = cache
+        else:
+            n_c_calls = int(pc.n_grid_r or pc.n_grid_cos or (pc.n_grid_x or 1) ** 2)
+            lazy_nodes = dict(few_nodes, n_grid_r=None, n_grid_cos=None, n_grid_x=None)
+            probe = system.propagators(**lazy_nodes).cache
+        x1, x2 = probe._probe_positions()
+        start = time.perf_counter()
+        probe.C_value(x1, pc.t_max, x2, pc.t_max)
+        t_c = time.perf_counter() - start
+        notes.append("the C estimate measures one full time table at the spatial origin")
     else:
         n_cells = pc.n_grid_t**2
         # Half the cells when the table is fixed by its t2 >= t1 half.
@@ -350,10 +366,8 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
         "dblquad": "dblquad",
         "auto": "dblquad",
     }.get(cache.c_method_resolved, pc.c_method)
-    bench_props = system.propagators(
-        **dict(
-            few_nodes, c_method=bench_method, c_n_gauss=min(pc.c_n_gauss, 12)
-        )
+    bench_props = props if bench_method == "panel_recursion" else system.propagators(
+        **dict(few_nodes, c_method=bench_method, c_n_gauss=min(pc.c_n_gauss, 12))
     )
     n_bench = min(int(sw.n_samples), 2048)
     if sw.qmc_replicas is not None:

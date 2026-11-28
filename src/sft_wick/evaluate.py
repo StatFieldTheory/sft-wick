@@ -169,7 +169,7 @@ from ._dense_contraction import (
 #: Accepted ``c_method`` values and homogeneity modes, and the default grid
 #: and node count of a C table.  The cache, :class:`Propagators`, the YAML
 #: parser and the workflow schema read them from here.
-C_METHODS = ("auto", "dblquad", "gauss_legendre")
+C_METHODS = ("auto", "dblquad", "gauss_legendre", "panel_recursion")
 HOMOGENEITIES = ("translation", "rotation", "general")
 DEFAULT_N_GRID_T = 60
 DEFAULT_C_N_GAUSS = 20
@@ -835,23 +835,17 @@ class _LazyTimeSplineCache:
 
     def _grids_by_quadrature(self, x1_arr, x2_arr):
         """``(later_first, earlier_first)`` grids per stored entry from
-        ``_C_value_direct``: ``C_aa`` under ``diag_C``, every ``C_ab``
-        otherwise (see :meth:`PropagatorCache._c_table_entries`).
-
-        Grid node ``(i, j)`` is ``L_ab(s_i, u_j) = C_ab(x1, s_i + u_j;
-        x2, s_i)`` at ``s_i = ts[i]``, ``u_j = us[j]`` for the
-        later-first table, and ``E_ab(s_i, u_j) = C_ab(x1, s_i; x2,
-        s_i + u_j)`` for the earlier-first one, built when
-        :meth:`PropagatorCache._need_earlier_first` says so; otherwise the caller recovers
-        ``E`` from the transposed entry of the later-first table.
-
-        :class:`_MinLagGrid` supplies only in-domain physical samples and
-        extends their values for the rectangular spline.  No physical
-        kernel is called beyond ``t_max``.
-        """
+        ``_C_value_direct`` (or ``panel_recursion``): ``C_aa`` under ``diag_C``,
+        every ``C_ab`` otherwise.  ``_MinLagGrid`` supplies only in-domain
+        physical samples; no physical kernel is called beyond ``t_max``."""
         parent = self.parent
         layout = _MinLagGrid(self.ts)
         need_E = parent._need_earlier_first(self.mode)
+        if parent._table_rules.get(None) == ("panel_recursion", None):
+            from .ext.panel_recursion import build_panel_recursion_grids
+            grids, egrids = build_panel_recursion_grids(parent, layout, self.ts, x1_arr, x2_arr, need_E)
+            self.n_grid_builds += 1
+            return grids, egrids
         cells = []
         for i, (later, earlier) in enumerate(layout.points):
             cells.append(((0, i), x1_arr, later, x2_arr, earlier))
@@ -1578,16 +1572,11 @@ def _error_text(exc: BaseException) -> str:
 
 
 def _combined_c_rule(rules: Any, n_start: int) -> tuple[str, int | None]:
-    """What several pairs' rules come to, for a label.
-
-    The graded rule, at the largest depth, when any pair takes it, else
-    Gauss-Legendre at the largest count.  ``dblquad`` when every pair takes
-    it, and ``'auto'`` when only some do, since no one rule then describes
-    the table.  Each pair uses its own rule whatever this says.
-    """
+    """What several pairs' rules come to, for a label."""
     methods = [method for method, _ in rules]
-    if "dblquad" in methods:
-        return ("dblquad", None) if set(methods) == {"dblquad"} else ("auto", None)
+    for special in ("dblquad", "panel_recursion", "closed_form", "custom"):
+        if special in methods:
+            return (special, None) if set(methods) == {special} else ("auto", None)
     method = "graded" if "graded" in methods else "gauss_legendre"
     return method, max(n or n_start for m, n in rules if m == method)
 
@@ -2434,7 +2423,8 @@ class PropagatorCache:
         entries = self._c_table_entries()
         spatial_table = _cache_has_spatial_table(self)
         if not spatial_table:
-            self._resolve_build_method(None, None, t_max, [(direction, direction)])
+            method = "auto" if self.c_method == "panel_recursion" else None
+            self._resolve_build_method(method, None, t_max, [(direction, direction)])
 
         # One grid per stored entry: C_aa, or every C_ab under diag_C=False.
         grids = [np.zeros((n_grid, n_grid)) for _ in entries]
@@ -3080,15 +3070,24 @@ class PropagatorCache:
         self._table_horizon = None
         if c_method == "gauss_legendre":
             rule = c_method, int(self.n_gauss if n_gauss is None else n_gauss)
+        elif (self.c_method if c_method is None else c_method) == "panel_recursion":
+            if _closed_form_c(self) is not None:
+                rule = "closed_form", None
+            elif _overrides(self, PropagatorCache._C_value_direct, PropagatorCache._C_driver_value_direct):
+                rule = "custom", None
+            else:
+                from .ext.panel_recursion import validate_panel_model
+                validate_panel_model(self.model, float(t_max))
+                rule = "panel_recursion", None
         elif c_method == "dblquad":
             rule = c_method, None
         elif c_method is not None and c_method != "auto":
             raise ValueError(
-                f"c_method must be 'auto', 'dblquad' or 'gauss_legendre'; "
-                f"got {c_method!r}"
+                f"c_method must be 'auto', 'dblquad', 'gauss_legendre' or "
+                f"'panel_recursion'; got {c_method!r}"
             )
         elif (
-            self.c_method == "auto"
+            self.c_method in ("auto", "panel_recursion")
             and self.c_value_fn is None
             and not self._direct_is_overridden()
             and type(self).resolve_c_method is PropagatorCache.resolve_c_method
@@ -3226,7 +3225,7 @@ class PropagatorCache:
             return f"graded Gauss-Legendre, {self.graded_levels_resolved} levels"
         if m == "auto":
             return "rule chosen per position"
-        return "dblquad"
+        return "panel recursion" if m == "panel_recursion" else "dblquad"
 
     def _lazy_spatial_factor(self) -> Callable | None:
         """``r ↦ κ_x(r)`` when C factorises as ``κ_x(r) · C(0; t1, t2)``.
@@ -3520,7 +3519,6 @@ class PropagatorCache:
         layout = _MinLagGrid(ts)
         shape = (len(layout.points), *(len(axis) for axis in axes))
 
-        # At ``later == earlier`` the two halves hold the same cell.
         diagonal = [i for i, (later, earlier) in enumerate(layout.points)
                     if later == earlier]
 
@@ -3541,21 +3539,20 @@ class PropagatorCache:
                 n_jobs,
             )
 
-        grids = half(True)
-        egrids = half(False) if self._need_earlier_first(mode) else None
-        for e, g in zip(egrids or (), grids):
-            e[diagonal] = g[diagonal]
+        need_E, panel = self._need_earlier_first(mode), self._table_rules.get(None) == ("panel_recursion", None)
+        if panel:
+            from .ext.panel_recursion import build_panel_spatial_grids
+            grids, egrids = build_panel_spatial_grids(self, layout, ts, shape, positions_at, need_E, n_jobs)
+        else:
+            grids, egrids = half(True), half(False) if need_E else None
+            for e, g in zip(egrids or (), grids):
+                e[diagonal] = g[diagonal]
 
-        # Default 'linear' (set in PropagatorCache.__init__): tensor-product
-        # cubic on a steeply decaying C produces sign flips and O(1)
-        # overshoot in the tail; linear is monotone and safe. Users with
-        # smooth C and dense grids can opt into cubic via
-        # interp_method='cubic'. See tests/test_evaluate_interpolation_accuracy.py.
         def interpolators(halves: list) -> list:
             return [
                 RegularGridInterpolator(
                     (ts, us, *axes),
-                    layout.complete(g),
+                    g if panel else layout.complete(g),
                     bounds_error=False,
                     fill_value=None,
                     method=self.interp_method,
@@ -3637,7 +3634,8 @@ class PropagatorCache:
             return
 
         rs = np.linspace(0.0, float(r_max), n_grid_r)
-        self._require_even_separation([(0.0, r) for r in rs])
+        if (self.c_method if c_method is None else c_method) != "panel_recursion":
+            self._require_even_separation([(0.0, r) for r in rs])
         self._resolve_build_method(
             c_method, n_gauss, t_max, [(np.asarray(0.0), np.asarray(r)) for r in rs], n_jobs,
         )
@@ -3860,6 +3858,8 @@ class PropagatorCache:
                 method = "gauss_legendre"
             else:
                 method, n_gauss = self._cell_rule(n1, t1, n2, t2)
+        if method == "panel_recursion":
+            method, n_gauss = self._cell_rule(n1, t1, n2, t2)
         if method == "gauss_legendre":
             return _C_value_direct_gl(
                 self.model,

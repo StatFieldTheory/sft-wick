@@ -705,6 +705,14 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "each method against the others; analytic stationary limit",
         "1e-10 (GL) / 1e-8 (dblquad)",
     ),
+    "tests/test_panel_recursion.py": (
+        "Propagator numerics",
+        "adaptive two-time panel quadrature; transpose and diagonal split witnesses; "
+        "known response and kernel scales; physical auxiliary knots, ordered queries, "
+        "spatial tables and closed-form precedence",
+        "closed forms and independent dblquad; explicit unsupported-mode failures",
+        "1e-12 (closed-form and routing checks) / 1e-10 (dblquad)",
+    ),
     "tests/test_propagator_dispatch.py": (
         "Propagator numerics",
         "separable-kernel shared temporal table, time-symmetric build, "
@@ -2184,6 +2192,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_pairing_counter.py": "independent_code",
     "tests/test_parent_gate.py": "none",
     "tests/test_perturbation.py": "exact_analytic",
+    "tests/test_panel_recursion.py": "exact_analytic",
     "tests/test_propagator_cache_identity.py": "self_consistency",
     "tests/test_propagator_dispatch.py": "exact_analytic",
     "tests/test_c_table_certificate.py": "exact_analytic",

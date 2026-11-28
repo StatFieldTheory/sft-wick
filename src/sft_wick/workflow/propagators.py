@@ -180,6 +180,14 @@ class Propagators:
                   check: a kernel far narrower than the interval can come
                   back wrong by any factor.
 
+                - ``'panel_recursion'``: whole time-table quadrature for native
+                  ``DiagonalA``, separable OU, Gaussian, Matérn-3/2 or damped-cosine
+                  temporal profiles, and absent or constant white noise. Supports
+                  lazy and explicit spatial tables with nonnegative damping.
+                  Raises if the model time
+                  scales cannot be resolved within the refinement budget.
+                  Increase ``n_grid_t`` or use a closed form when available.
+
                 Ignored when a closed form is in use.
             c_n_gauss: Per-dimension GL node count for
                 ``c_method='gauss_legendre'``; under ``'auto'`` only the
@@ -209,7 +217,8 @@ class Propagators:
                 ``diag_C=True``, when C has off-diagonal entries.
         """
         diag_C = _flag(diag_C, "diag_C", "Propagators.build")
-        system._require_buildable(t_max, diag_C)
+        if c_method != "panel_recursion":
+            system._require_buildable(t_max, diag_C)
         from .cache import load_or_compute
 
         hom = homogeneity if homogeneity is not None else system.homogeneity
@@ -229,6 +238,15 @@ class Propagators:
         )
 
         _check_c_method(c_method)
+        panel_model = None
+        if c_method == "panel_recursion":
+            if c_fn is None:
+                from ..ext.panel_recursion import validate_panel_model
+
+                system._require_gamma_grid(t_max)
+                panel_model = system.build_propagator_model(diag_C=diag_C)
+                validate_panel_model(panel_model, float(t_max))
+            system._require_buildable(t_max, diag_C)
         table_rtol = validate_table_rtol(table_rtol)
 
         system_identity = closed_identity = None
@@ -268,11 +286,13 @@ class Propagators:
             "c_n_gauss": int(c_n_gauss),
             "diag_C": bool(diag_C),
         }
+        if c_method == "panel_recursion":
+            spec_key["panel_table_version"] = 2
         if not c_closed_form_only:
             spec_key["table_certificate"] = (C_TABLE_CERTIFICATE_VERSION, table_rtol)
 
         def _build() -> "Propagators":
-            model = system.build_propagator_model(diag_C=diag_C)
+            model = panel_model if panel_model is not None else system.build_propagator_model(diag_C=diag_C)
             cache = PropagatorCache(
                 model=model,
                 homogeneity=hom,
@@ -447,11 +467,11 @@ def _resolve_closed_form(system, c_closed_form):
 
 
 def _check_c_method(c_method: str) -> None:
-    """Refuse a ``c_method`` that is not one of the three names."""
+    """Refuse a ``c_method`` that is not in ``C_METHODS``."""
     if c_method not in C_METHODS:
         raise ValueError(
-            f"c_method must be 'auto', 'dblquad' or 'gauss_legendre'; "
-            f"got {shown(c_method)}."
+            f"c_method must be 'auto', 'dblquad', 'gauss_legendre' or "
+            f"'panel_recursion'; got {shown(c_method)}."
         )
 
 

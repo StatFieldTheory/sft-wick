@@ -1389,6 +1389,11 @@ class System:
                   with no convergence check: a kernel far narrower than
                   the interval can come back wrong by any factor.
 
+                - ``'panel_recursion'`` builds the time table as a whole for
+                native nonnegative diagonal damping, supported separable
+                temporal kernels and optional constant white noise. See
+                :meth:`Propagators.build` for its numerical scope.
+
                 Ignored when a closed form is in use.  See
                 :doc:`/user_guide/workflow` "Choosing an integrator"
                 for the full decision matrix.

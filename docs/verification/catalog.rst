@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10316 tests** in 202 files (parametrised
+The suite has **10332 tests** in 203 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1689 tests in 20 files.*
+*1705 tests in 21 files.*
 
 .. list-table::
    :header-rows: 1
@@ -391,6 +391,13 @@ Propagator numerics
      - 1e-13 ordinary integrals / 2e-12 extreme scales; explicit workflow tolerances
      - 111
      - 10
+   * - ``test_panel_recursion.py``
+     - adaptive two-time panel quadrature; transpose and diagonal split witnesses; known response and kernel scales; physical auxiliary knots, ordered queries, spatial tables and closed-form precedence
+     - closed forms and independent dblquad; explicit unsupported-mode failures
+     - exact analytic
+     - 1e-12 (closed-form and routing checks) / 1e-10 (dblquad)
+     - 16
+     - 0
    * - ``test_propagator_cache_identity.py``
      - full native content identities, response/callback bypass, mutation and protocol safety
      - disk reuse/miss witnesses, exact array bytes and hostile custom accessors
@@ -1687,7 +1694,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 106
+     - 107
    * - independent code
      - 45
    * - simulation

@@ -2575,7 +2575,7 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         raise ConfigError(
             "invalid_value",
             "propagators.c_method",
-            f"must be 'auto', 'dblquad' or 'gauss_legendre'; got {shown(c_method)}",
+            f"must be 'auto', 'dblquad', 'gauss_legendre' or 'panel_recursion'; got {shown(c_method)}",
             _nearest(c_method, C_METHODS),
         )
     interp_method = text_of(d.get("interp_method", PropagatorsConfig.interp_method))

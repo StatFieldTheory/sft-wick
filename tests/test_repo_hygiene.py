@@ -559,7 +559,7 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling
+    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion
 """.split())
 LAZY_ADAPTERS = {
     ("workflow.expansion", "Expansion.self_energy", "ext.self_energy"),
@@ -579,6 +579,10 @@ LAZY_ADAPTERS = {
     ("evaluate", "integrate_two_point_qmc", "ext.qmc"),
     ("evaluate", "DiagramIntegrand.integrate_moment_qmc", "ext.qmc"),
     ("evaluate", "DiagramIntegrand.integrate_moment_qmc_vectorized", "ext.qmc"),
+    ("evaluate", "_LazyTimeSplineCache._grids_by_quadrature", "ext.panel_recursion"),
+    ("evaluate", "PropagatorCache._resolve_build_method", "ext.panel_recursion"),
+    ("evaluate", "PropagatorCache._full_table", "ext.panel_recursion"),
+    ("workflow.propagators", "Propagators.build", "ext.panel_recursion"),
 }
 # Only these hosts may load user-supplied files by path.
 FILE_IMPORTS = {
