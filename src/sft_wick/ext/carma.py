@@ -10,7 +10,6 @@ between samples or outside the sampled band.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, localcontext
 from fractions import Fraction
 from functools import cached_property, lru_cache
 from math import frexp, fsum, hypot, isfinite, pi, sqrt
@@ -106,10 +105,10 @@ def _real_values(value, name):
     return np.asarray(value, dtype=float)
 
 
-def _polynomial_value(coefficients, point):
-    value = Decimal(0)
+def _polynomial_value(coefficients, point: Fraction) -> Fraction:
+    value = Fraction()
     for coefficient in reversed(coefficients):
-        value = value * point + Decimal(coefficient.numerator) / Decimal(coefficient.denominator)
+        value = value * point + coefficient
     return value
 
 
@@ -234,17 +233,20 @@ class CarmaTemporal:
         return tuple(squared_on_axis(values) for values in _transfer(self._modes))
 
     def _density_high_range(self, frequency):
-        # Exact polynomials retain the relative degree in the tail even
-        # when a double-precision sum of residues loses that cancellation.
+        # Expanded coefficients can cancel by hundreds of digits near a
+        # high-frequency resonance, even though the density is finite.
+        # Exact evaluation also preserves the relative degree in the tail.
         p, q = self._density_polynomials
-        with localcontext() as context:
-            context.prec = 70
-            argument = (Decimal(float(frequency)) * Decimal(float(self.time_scale)))**2
-            denominator = _polynomial_value(q, argument)
-            numerator = _polynomial_value(p, argument)
-            if denominator <= 0 or numerator < 0:
-                raise ValueError("CARMA spectrum is numerically unresolved")
-            return float(Decimal(float(self.amplitude)) * Decimal(float(self.time_scale)) * numerator / denominator)
+        scale = Fraction(self.time_scale)
+        argument = (Fraction(float(frequency)) * scale)**2
+        denominator = _polynomial_value(q, argument)
+        numerator = _polynomial_value(p, argument)
+        if denominator <= 0 or numerator < 0:
+            raise ValueError("CARMA spectrum is numerically unresolved")
+        try:
+            return float(Fraction(self.amplitude) * scale * numerator / denominator)
+        except OverflowError as exc:
+            raise ValueError("CARMA spectral density is outside the representable numerical range") from exc
 
     def spectrum(self, frequency):
         """Two-sided PSD for an angular frequency, with k(0) = integral S / (2*pi)."""
