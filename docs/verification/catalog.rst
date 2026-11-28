@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10332 tests** in 203 files (parametrised
+The suite has **10334 tests** in 204 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1705 tests in 21 files.*
+*1707 tests in 22 files.*
 
 .. list-table::
    :header-rows: 1
@@ -433,6 +433,13 @@ Propagator numerics
      - 1e-6 at table nodes / 1e-5 one DELTA from a coarse node
      - 401
      - 2
+   * - ``test_treewidth.py``
+     - joint conditional cuts on a causal triangle, separator interpolation, mixed-component cubic loop with unequal external times, memory and callback guards
+     - ordered-simplex polynomial integral and independent kink-split Gauss-Legendre
+     - exact analytic
+     - 1e-14 / 1e-11
+     - 2
+     - 0
 
 Integrators
 -----------
@@ -1694,7 +1701,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 107
+     - 108
    * - independent code
      - 45
    * - simulation

@@ -2195,6 +2195,18 @@ Two layers in the pipeline run numerical quadrature:
    one evaluation per ``(positions, t_final, component_pair)``
    grid point.
 
+For a selected local diagram with static couplings, the Python extension
+``sft_wick.ext.treewidth.integrate_treewidth`` accepts a prepared
+``DiagramIntegrand`` and a cache with tabulated or closed-form covariance.
+Use ``System.iter_diagrams`` to read one order without constructing a
+full expansion. The extension eliminates time variables by graph width,
+splits each conditional integral at the retained times, and interpolates
+the resulting messages separately for each ordering within a panel.
+Refine the number of nodes or panels to check interpolation error. The
+``contraction_max_bytes`` option limits an individual message or working
+block. ``return_stats=True`` also reports the count of input propagator
+sample rows. The default sweep integration method is unchanged.
+
 For the integrator the choice is a trade-off: ``nquad`` adapts,
 ``gauss_legendre`` is faster on a smooth integrand.  For C ``auto`` checks
 the rule it takes, which ``dblquad`` does not.

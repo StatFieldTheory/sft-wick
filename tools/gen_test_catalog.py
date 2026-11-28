@@ -1312,6 +1312,13 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "(examples/demo4/poisson_noise.py)",
         "1e-12 relative; stored zeros to 1e-15",
     ),
+    "tests/test_treewidth.py": (
+        "Propagator numerics",
+        "joint conditional cuts on a causal triangle, separator interpolation, "
+        "mixed-component cubic loop with unequal external times, memory and callback guards",
+        "ordered-simplex polynomial integral and independent kink-split Gauss-Legendre",
+        "1e-14 / 1e-11",
+    ),
     "tests/test_gl_white_noise_kinks.py": (
         "Integrators",
         "Gauss-Legendre splits the domain at kinks: unordered ends of a "
@@ -2155,6 +2162,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_gl_refinement_errors.py": "exact_analytic",
     "tests/test_gl_external_cuts.py": "exact_analytic",
     "tests/test_gl_white_noise_kinks.py": "exact_analytic",
+    "tests/test_treewidth.py": "exact_analytic",
     "tests/test_group_position_conflict.py": "independent_code",
     "tests/test_higher_cumulants.py": "exact_analytic",
     "tests/test_hormander_moments_reference.py": "exact_analytic",
