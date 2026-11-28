@@ -150,6 +150,84 @@ class _Table:
         return values
 
 
+class ScalarQuarticFourthOrder:
+    """Fourth-order skeleton kernels for the scalar drift contribution -g*x**3.
+
+    Pass a uniform time grid (starting at the beginning of the history), and
+    call the plan with tabulated response and covariance on that grid and
+    the real physical coupling g. The two results are signed v1 products for
+    the response and noise channels, in that order, with zero local terms.
+
+    Gauss quadrature resolves the time orderings and approximates knots of
+    the propagator tables within each ordering. By default every output pair
+    is pinned and integrated. With max_panels the output is interpolated
+    from at most that many panels, retaining the full input tables. This
+    interpolation is intended for an offline, full-grid solve.
+    """
+
+    def __init__(self, grid, *, n_gauss=10, max_panels=None):
+        from ._scalar_quartic import _QuarticRule
+
+        times = _grid(grid)
+        if len(times) < 2:
+            raise ValueError("the scalar quartic rule needs at least two times")
+        with np.errstate(over="ignore"):
+            elapsed = times - times[0]
+            dt = elapsed[-1] / (len(times) - 1)
+        if (
+            not np.isfinite(dt)
+            or dt <= 0
+            or not np.allclose(np.diff(elapsed), dt, rtol=1e-10, atol=0)
+        ):
+            raise ValueError("the scalar quartic rule requires a uniform time grid")
+        panels = len(times) - 1 if max_panels is None else max_panels
+        for name, value in (("n_gauss", n_gauss), ("max_panels", panels)):
+            if (
+                isinstance(value, (bool, np.bool_))
+                or not isinstance(value, Integral)
+                or value < 1
+            ):
+                raise ValueError(f"{name} must be a positive integer")
+        self._grid = times
+        self._panel_axis = np.arange(len(times), dtype=float)
+        self._rule = _QuarticRule(len(times), dt, n_gauss, min(panels, len(times) - 1))
+
+    def __call__(self, response, covariance, *, coupling):
+        """Return a (response, noise) pair of SelfEnergyGrid objects."""
+        r = _Table(self._panel_axis, response, "response", 1)
+        c = _Table(self._panel_axis, covariance, "covariance", 1)
+        g = np.asarray(coupling)
+        if g.ndim or g.dtype.kind not in "ifu" or not np.isfinite(g):
+            raise ValueError("coupling must be a finite real scalar")
+        n = len(self._grid)
+        with np.errstate(invalid="ignore", over="ignore"):
+            sigma_r, sigma_c = self._rule(r, c, _real(g, "coupling").item())
+            sigma_r = _real(sigma_r, "quartic response kernel")
+            sigma_c = _real(sigma_c, "quartic noise kernel")
+        return (
+            SelfEnergyGrid(
+                self._grid.copy(),
+                4,
+                "skeleton",
+                "R",
+                sigma_r,
+                np.zeros_like(sigma_r),
+                np.zeros(n),
+                np.zeros(n),
+            ),
+            SelfEnergyGrid(
+                self._grid.copy(),
+                4,
+                "skeleton",
+                "C",
+                np.zeros_like(sigma_c),
+                sigma_c,
+                np.zeros(n),
+                np.zeros(n),
+            ),
+        )
+
+
 def _bare_functions(cache, dim):
     identity = np.eye(dim)
 

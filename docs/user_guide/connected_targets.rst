@@ -188,6 +188,31 @@ Volterra trapezoid for supported first- and second-order graphs. It requires
 tabulated lines and static scalar couplings. It refuses higher orders and
 unsupported graphs.
 
+For a scalar cubic drift contribution of the form ``-g * x**3``, the
+fourth-order skeleton can be tabulated as a pair of products:
+
+.. code-block:: python
+
+   from sft_wick.ext.self_energy import ScalarQuarticFourthOrder
+
+   fourth_order = ScalarQuarticFourthOrder(times, n_gauss=10)
+   sigma_r, sigma_c = fourth_order(response, covariance, coupling=g)
+
+Here ``times`` is a uniform mesh from the beginning of the history, and
+the propagators are full scalar arrays on that mesh. ``g`` is the real
+drift coupling. The two signed grid products contain the fourth-order
+response and noise kernels, with zero local coefficients. Reuse the plan
+to evaluate each new pair of dressed propagators.
+
+The rule applies Gauss–Legendre quadrature separately to each ordering
+of the two internal clocks and the fixed endpoints. Internal knots of
+the tabulated propagators lie inside those integration regions. Vary
+``n_gauss`` to check their quadrature error. Setting ``max_panels`` uses a
+coarser set of fixed endpoints and interpolates the output kernels. This
+is an option for an offline full-grid solve. Refine that mesh separately
+from ``n_gauss`` and the input propagator grid.
+
+
 This evaluator uses a finite time history ending at the last requested time
 and evaluates spatial arguments at a single site. Raw unequal-time vertices
 retain the time of each individual leg. Fixed delays are supported when

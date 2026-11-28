@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10274 tests** in 200 files (parametrised
+The suite has **10279 tests** in 200 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -430,7 +430,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3116 tests in 78 files.*
+*3121 tests in 78 files.*
 
 .. list-table::
    :header-rows: 1
@@ -861,7 +861,7 @@ Integrators
      - Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results
      - exact analytic
      - exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity
-     - 16
+     - 21
      - 0
    * - ``test_shifted_times.py``
      - fixed delays with causal cuts, unequal and integrated external times

@@ -7,7 +7,7 @@ import pytest
 
 import sft_wick as sw
 from sft_wick.ext.amputation import amputate
-from sft_wick.ext.self_energy import evaluate_self_energy
+from sft_wick.ext.self_energy import ScalarQuarticFourthOrder, evaluate_self_energy
 
 
 def _system(dim=1):
@@ -54,6 +54,104 @@ def test_causal_sunset_and_hartree_on_an_irregular_grid(backend):
         )
         np.testing.assert_allclose(sunset.sigma_C, 6 * c**3 if channel == "C" else 0)
         np.testing.assert_array_equal(sunset.local_noise, np.zeros(len(g)))
+
+
+def test_scalar_quartic_fourth_order_matches_independent_ordered_path_on_one_panel():
+    times = np.array([0.5, 1.75])
+    r = np.array([[1.0, 0.0], [0.4, 1.0]])
+    c = np.array([[0.11, 0.06], [0.06, 0.29]])
+    coupling = 0.3
+    system = replace(
+        _system(), vertices=[sw.LocalVertex("g", -np.full((1,) * 4, coupling))]
+    )
+    plan = ScalarQuarticFourthOrder(times)
+    for ch, item in zip("RC", plan(r, c, coupling=coupling), strict=True):
+        obs = ["x(left)", ("psi" if ch == "R" else "x") + "(right)"]
+        reference = system.expand(obs, [4], target="skeleton", progress=False)
+        expected = reference.self_energy(times, response=r, covariance=c, n_gauss=10)
+        assert (item.contract, item.order, item.target, item.channel) == (
+            "sft-wick/self-energy-grid/v1",
+            4,
+            "skeleton",
+            ch,
+        )
+        np.testing.assert_array_equal(item.grid, times)
+        for name in ("sigma_R", "sigma_C", "local_rate", "local_noise"):
+            np.testing.assert_allclose(
+                getattr(item, name), getattr(expected, name), rtol=1e-12, atol=1e-15
+            )
+        assert np.max(np.abs(getattr(item, "sigma_" + ch))) > 1e-5
+
+
+def test_scalar_quartic_fourth_order_preserves_coarse_pins_and_channel_support():
+    times = np.arange(9) / 8
+    r = np.tril(np.exp(-np.abs(times[:, None] - times)))
+    c = np.exp(-np.abs(times[:, None] - times)) * np.minimum.outer(times, times)
+    coupling = 0.125
+    full = ScalarQuarticFourthOrder(times)(r, c, coupling=coupling)
+    plan = ScalarQuarticFourthOrder(times - 3, max_panels=4)
+    coarse = plan(r, c, coupling=-coupling)
+    for ch, item, expected in zip("RC", coarse, full, strict=True):
+        a = getattr(item, "sigma_" + ch)
+        b = getattr(expected, "sigma_" + ch)
+        np.testing.assert_array_equal(item.grid, times - 3)
+        np.testing.assert_allclose(a[::2, ::2], b[::2, ::2], rtol=1e-13, atol=1e-15)
+        assert np.any(a[1::2, 1::2] != 0)
+    np.testing.assert_array_equal(np.triu(coarse[0].sigma_R, 1), 0)
+    np.testing.assert_array_equal(coarse[1].sigma_C, coarse[1].sigma_C.T)
+
+
+def test_scalar_quartic_fourth_order_checks_grid_inputs_and_zero_coupling():
+    with pytest.raises(ValueError, match="uniform"):
+        ScalarQuarticFourthOrder([0, 0.2, 0.5])
+    with pytest.raises(ValueError, match="at least two"):
+        ScalarQuarticFourthOrder([0])
+    with pytest.raises(ValueError, match="max_panels"):
+        ScalarQuarticFourthOrder([0, 1], max_panels=np.bool_(True))
+    plan = ScalarQuarticFourthOrder([0, 1])
+    with pytest.raises(ValueError, match="causal-side diagonal"):
+        plan(np.zeros((2, 2)), np.eye(2), coupling=0)
+    with pytest.raises(ValueError, match="symmetric"):
+        plan(np.eye(2), np.tri(2), coupling=0)
+    with pytest.raises(ValueError, match="finite real scalar"):
+        plan(np.eye(2), np.eye(2), coupling=1j)
+    for item in plan(np.eye(2), np.eye(2), coupling=0):
+        assert not np.any(item.sigma_R) and not np.any(item.sigma_C)
+
+
+def test_scalar_quartic_fourth_order_balances_field_and_time_units():
+    times = np.array([0.0, 1.0])
+    r = np.array([[1.0, 0.0], [0.6, 1.0]])
+    c = np.array([[0.1, 0.2], [0.2, 0.3]])
+    coupling = 0.2
+    scale = 1e85
+    plan = ScalarQuarticFourthOrder(times)
+    original = plan(r, c, coupling=coupling)
+    field = plan(r, scale * c, coupling=coupling / scale)
+    time = ScalarQuarticFourthOrder(scale * times)(r, c, coupling=coupling / scale)
+    np.testing.assert_allclose(field[0].sigma_R, original[0].sigma_R, rtol=1e-13)
+    np.testing.assert_allclose(
+        field[1].sigma_C / scale, original[1].sigma_C, rtol=1e-13
+    )
+    for ch, wide, normal in zip("RC", time, original, strict=True):
+        np.testing.assert_allclose(
+            getattr(wide, "sigma_" + ch) * scale**2,
+            getattr(normal, "sigma_" + ch),
+            rtol=1e-13,
+        )
+
+
+def test_scalar_quartic_fourth_order_pin_scaling_uses_only_its_history():
+    times = np.arange(3, dtype=float)
+    r = np.array([[1.0, 0.0, 0.0], [0.6, 1.0, 0.0], [0.3, 0.6, 1.0]])
+    c = np.array([[0.1, 0.05, 0.0], [0.05, 0.3, 0.0], [0.0, 0.0, 1e85]])
+    g = 1e-50
+    short = ScalarQuarticFourthOrder(times[:2])(r[:2, :2], c[:2, :2], coupling=g)
+    long = ScalarQuarticFourthOrder(times)(r, c, coupling=g)
+    for ch, first, second in zip("RC", short, long, strict=True):
+        base = getattr(first, "sigma_" + ch)
+        assert base[1, 1] != 0
+        np.testing.assert_array_equal(getattr(second, "sigma_" + ch)[:2, :2], base)
 
 
 @pytest.mark.parametrize("equal_time", [True, False])
