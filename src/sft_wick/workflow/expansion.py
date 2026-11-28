@@ -22,6 +22,7 @@ import numpy as np
 
 
 from sft_wick._adaptive_gl import _AutoGL, resolve_gl_order
+from sft_wick._rate_gl import RateGradedGL
 from sft_wick._plotting_api import ExpansionDrawing
 from sft_wick._dense_contraction import DEFAULT_CONTRACTION_MAX_BYTES
 from sft_wick._qmc_diagnostics import _validate_qmc_heavy_tail
@@ -650,7 +651,7 @@ class Expansion(ExpansionDrawing):
         n_samples: int = 2**13,
         seed: int | None = 42,
         n_jobs: int = 1,
-        n_gauss: int | Literal["auto"] = 8,
+        n_gauss: int | Literal["auto"] | RateGradedGL = 8,
         external_times: dict[str, float] | None = None,
         _progress_tick: Any = None,
         _prepared: _PreparedSweepPoint | None = None,
@@ -753,6 +754,8 @@ class Expansion(ExpansionDrawing):
                 scrambles. A flagged diagram keeps its estimate and reports
                 an unavailable standard error.
             n_gauss: Nodes per dimension for fixed Gauss-Legendre quadrature.
+                A RateGradedGL value requests the optional rate-graded fixed
+                rule for native static diagonal responses.
                 With ``"auto"``, each diagram selects and checks its own order.
             gl_tol: Relative integration tolerance in auto mode (default
                 ``1e-4``). The result reports each diagram's estimated absolute
@@ -1014,7 +1017,7 @@ class Expansion(ExpansionDrawing):
         seed: int | None = 42,
         n_jobs: int = 1,
         evaluate_n_jobs: int = 1,
-        n_gauss: int | Literal["auto"] = 8,
+        n_gauss: int | Literal["auto"] | RateGradedGL = 8,
         progress: Any = None,
         reuse_integrands: bool = False,
         gl_chunk_size: int | None = DEFAULT_GL_CHUNK_SIZE,

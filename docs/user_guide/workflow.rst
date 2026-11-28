@@ -2210,6 +2210,28 @@ Python, ``t_final=float("inf")`` gives the equal-time stationary limit
 when all drift decay rates are positive and all external times are fixed
 at the final time.
 
+For long damped histories, Python also offers a fixed-node rate-graded GL
+rule. It concentrates nodes near the causal upper bound of each time
+variable and uses the usual smooth pieces and their Jacobians.
+
+.. code-block:: python
+
+   from sft_wick.ext.graded_gl import RateGradedGL
+
+   result = expansion.evaluate(
+       propagators, positions=positions, t_final=100.0,
+       external_times={"x": 100.0, "y": 99.3},
+       method="gauss_legendre", n_gauss=RateGradedGL(30),
+   )
+
+The graded map applies to moments with closely spaced fixed physical
+times, static positive diagonal damping, and direct built-in exponential
+or Matérn-3/2 covariance without an initial covariance term. Short windows
+and unsupported geometry retain the same number of fixed GL nodes.
+Increase the node count in a second call to check convergence for a new
+model. Use elapsed time coordinates if the absolute clock cannot resolve
+the graded nodes.
+
 
 .. tip::
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass
 from functools import lru_cache, partial
 from math import factorial, isfinite, ulp
@@ -11,11 +12,13 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ._core.causal_times import _causal_times
 from ._core.eval_guards import _validate_gl_chunk_size
 from ._core.gauss_legendre import DEFAULT_GL_CHUNK_SIZE, _gauss_legendre_unit_rule
 from ._core.shifted_times import ShiftedBounds, ShiftedDomain, _closure, _positive_volume
 from ._eval_guards import _read_integrate_over_once
 from ._gl_error import _GLRoundoff
+from ._rate_gl import RateGradedGL, _exponential_gap
 
 DEFAULT_GL_TOL = 1e-4
 _MAX_POINTS = 24_000_000
@@ -38,6 +41,8 @@ def resolve_gl_order(n_gauss, method, gl_tol=None, *, report_orders=False):
     """Validate the public auto selector before preparing/dispatching diagrams."""
     if isinstance(n_gauss, _AutoGL):
         return n_gauss
+    if isinstance(n_gauss, RateGradedGL) and method != "gauss_legendre":
+        raise ValueError("RateGradedGL requires method='gauss_legendre'.")
     if not (isinstance(n_gauss, str) and n_gauss == "auto"):
         if gl_tol is not None:
             raise ValueError("gl_tol requires n_gauss='auto'.")
@@ -171,6 +176,31 @@ class AutoGaussLegendre:
                        integrate_over=integrate_over, external_times=external_times,
                        _extra_orderings=_extra_orderings, _extra_bounds=_extra_bounds,
                        gl_chunk_size=gl_chunk_size, **internal)
+        if isinstance(order, RateGradedGL):
+            options["integrate_over"] = _read_integrate_over_once(integrate_over)
+            swept, pins, ceiling = self._split_externals(
+                options["integrate_over"], lambda_f, external_times,
+            )
+            start = self._admit_times(cache, t_min)
+            if (
+                not swept and not self._e_psi and self.spatial.time_integration_vars
+                and not self.spatial.time_lags and self.dynamic_coupling is None
+                and getattr(self, "_sample_times", None) is None
+                and order._supported_covariance(cache)
+                and order._anchored(self.spatial, pins)
+            ):
+                response = getattr(getattr(cache, "model", None), "R_time", None)
+                latest, earliest = max(pins.values()), min(pins.values())
+                decay = order._decay(response, ceiling - start, latest - earliest)
+                if decay is not None:
+                    if max(ulp(float(start)), ulp(float(ceiling))) * decay > 1e-10:
+                        raise ValueError("RateGradedGL cannot resolve decay scales "
+                                         "at the supplied time origin; rebase the clocks.")
+                    graded = copy(self)
+                    axis_map = partial(_exponential_gap, decay=decay)
+                    object.__setattr__(graded, "_sample_times", partial(_causal_times, axis_map=axis_map))
+                    fixed = super(AutoGaussLegendre, graded).integrate_moment_gauss_legendre
+            return fixed(lambda_f, cache, n_gauss=order.nodes, **options)
         if not isinstance(order, _AutoGL):
             return fixed(lambda_f, cache, n_gauss=order, **options)
 

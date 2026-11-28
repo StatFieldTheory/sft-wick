@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10313 tests** in 202 files (parametrised
+The suite has **10316 tests** in 202 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -430,7 +430,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3125 tests in 78 files.*
+*3128 tests in 78 files.*
 
 .. list-table::
    :header-rows: 1
@@ -451,11 +451,11 @@ Integrators
      - 25
      - 8
    * - ``test_adaptive_gl.py``
-     - per-diagram node selection, time rescaling, resolution of interior and boundary structure, and work limits across kink partitions
-     - analytic integrals of exponential, Gaussian and oscillatory covariances
+     - per-diagram node selection, time rescaling, resolution of interior and boundary structure, work limits and opt-in rate grading across kink partitions
+     - analytic covariance integrals and an independent long-time Itô hierarchy
      - exact analytic
      - actual error within the estimate and the requested relative tolerance
-     - 14
+     - 17
      - 0
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC

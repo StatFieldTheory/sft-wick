@@ -381,13 +381,15 @@ def _causal_bounds(
 
 
 def _causal_times(
-    bounds: list[_TimeBound] | ShiftedBounds, u: np.ndarray, columns: dict[str, int]
+    bounds: list[_TimeBound] | ShiftedBounds, u: np.ndarray, columns: dict[str, int],
+    *, axis_map: Callable | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Map samples ``u`` of the unit cube onto the domain ``bounds``.
 
     ``columns`` names the column of each variable.  Returns ``(times,
     jacobians)``.  A sample whose interval is empty sits at the lower limit
-    with Jacobian 0.
+    with Jacobian 0. An optional axis map uses each conditional
+    interval and multiplies the diagonal factors of the triangular Jacobian.
     """
     if isinstance(bounds, ShiftedBounds):
         return bounds.sample(u, columns)
@@ -401,8 +403,12 @@ def _causal_times(
             lo = np.maximum(lo, times[:, columns[src]])
         width = hi - lo
         valid = width > 0
-        times[:, col] = np.where(valid, lo + u[:, col] * width, lo)
-        jacobians = np.where(valid, jacobians * width, 0.0)
+        clock, scale = (
+            (lo + u[:, col] * width, width) if axis_map is None
+            else axis_map(lo, hi, width, u[:, col])
+        )
+        times[:, col] = np.where(valid, clock, lo)
+        jacobians = np.where(valid, jacobians * scale, 0.0)
     return times, jacobians
 
 

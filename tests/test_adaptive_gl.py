@@ -206,3 +206,93 @@ def test_translated_three_clock_cumulant_needs_full_dimensional_confirmation():
     areas = [width * sqrt(pi/2) * (erf((1-x)/(sqrt(2)*width)) + erf(x/(sqrt(2)*width)))
              for x in locations]
     assert abs(result.total - (.1 + np.prod(areas))) <= result.error <= 1e-4 * abs(result.total)
+
+
+def _rate_graded_demo(origin=0.5, horizon=99.5):
+    import sft_wick as sw
+
+    cfg = load_workflow_config(Path(__file__).resolve().parents[1] / "examples/demo1/L2/config.yaml")
+    from dataclasses import replace
+
+    system = replace(build_system(cfg.system), linear=sw.DiagonalA([0.8, 1.3]), t_min=origin)
+    expansion = system.expand(["phi_a(x)", "phi_b(y)"], [2], progress=False)
+    final = origin + horizon
+    opts = dict(
+        positions={"x": 0.0, "y": 2.5}, t_final=final,
+        external_times={"x": final, "y": final - 0.7},
+        component_pair=(1, 1), method="gauss_legendre",
+    )
+    return expansion, system.propagators(t_max=final, progress=False), opts
+
+
+def test_rate_graded_gl_resolves_a_long_two_time_moment():
+    from sft_wick.ext.graded_gl import RateGradedGL
+
+    expansion, props, opts = _rate_graded_demo()
+    # Independent polynomial Ito hierarchy with stationary OU embedding.
+    exact = 1.4217321401365021e-5
+    uniform = expansion.evaluate(props, n_gauss=24, **opts)
+    graded = expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts)
+    assert abs(uniform.total / exact - 1) > 1e-3
+    assert abs(graded.total / exact - 1) <= 1e-10
+    with pytest.raises(ValueError, match="requires method"):
+        expansion.evaluate(props, n_gauss=RateGradedGL(24), **{**opts, "method": "qmc"})
+
+
+def test_rate_graded_gl_keeps_fixed_rule_on_short_and_swept_histories():
+    import sft_wick as sw
+    from sft_wick.ext.graded_gl import RateGradedGL
+
+    expansion, props, opts = _rate_graded_demo(horizon=5)
+    fixed = expansion.evaluate(props, n_gauss=13, **opts)
+    assert expansion.evaluate(props, n_gauss=RateGradedGL(13), **opts).per_diagram == fixed.per_diagram
+
+    expansion, props, opts = _rate_graded_demo()
+    opts["external_times"] = {"x": 100.0, "y": 5.0}
+    fixed = expansion.evaluate(props, n_gauss=24, **opts)
+    assert expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts).per_diagram == fixed.per_diagram
+
+    system = sw.System(
+        sw.FieldSpec("phi", n_components=1), sw.DiagonalA([1.0]),
+        sw.GaussianNoise(
+            sw.SeparableTranslation(
+                sw.ExponentialTemporal(lam=0.0, sigma_t=1.0),
+                sw.ExponentialSpatial(sigma_x=1),
+            ),
+            sw.ConstantImpulse(2.0),
+        ),
+        initial_state=sw.InitialState(covariance=[[1.0]]),
+    )
+    expansion = system.expand(["phi(x)", "phi(y)"], [0], progress=False)
+    opts = dict(
+        positions={"x": 0.0, "y": 0.0}, t_final=100.0,
+        method="gauss_legendre", integrate_over="all",
+    )
+    props = system.propagators(t_max=100, progress=False)
+    fixed = expansion.evaluate(props, n_gauss=24, **opts)
+    assert abs(fixed.total - 198.0) < 1e-6
+    assert expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts).per_diagram == fixed.per_diagram
+
+    from dataclasses import replace
+
+    # The linear insertion in an initial-covariance term cancels its
+    # clock-dependent exponential. The entire history carries equal weight.
+    system = replace(
+        system, linear=sw.DiagonalA([0.8]),
+        noise=replace(system.noise, sigma2=None),
+        vertices=[sw.LocalVertex("g", [[1.0]])],
+    )
+    expansion = system.expand(["phi(x)", "phi(y)"], [1], progress=False)
+    props = system.propagators(t_max=100, progress=False)
+    del opts["integrate_over"]
+    fixed = expansion.evaluate(props, n_gauss=24, **opts)
+    assert abs(fixed.total / (200 * np.exp(-160)) - 1) < 1e-12
+    assert expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts).per_diagram == fixed.per_diagram
+
+
+def test_rate_graded_gl_refuses_unresolved_absolute_clock():
+    from sft_wick.ext.graded_gl import RateGradedGL
+
+    expansion, props, opts = _rate_graded_demo(origin=2.0**42)
+    with pytest.raises(ValueError, match="rebase the clocks"):
+        expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts)
