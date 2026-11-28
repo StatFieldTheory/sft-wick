@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10334 tests** in 204 files (parametrised
+The suite has **10340 tests** in 205 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1707 tests in 22 files.*
+*1713 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -299,6 +299,13 @@ Propagator numerics
      - exact analytic
      - declared threshold and rollback invariants
      - 59
+     - 0
+   * - ``test_carma.py``
+     - positive spectral AAA and finite real CARMA compression; exact Matérn and damped cosine; Gaussian global error and finite-start covariance; zero-cusp failure witness; asymmetric order-two moment
+     - analytic spectra and erfcx covariance; independent polynomial Markov hierarchy
+     - exact analytic
+     - 1e-12 / 1e-8 / 1e-11
+     - 6
      - 0
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -1701,7 +1708,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 108
+     - 109
    * - independent code
      - 45
    * - simulation

@@ -705,6 +705,14 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "each method against the others; analytic stationary limit",
         "1e-10 (GL) / 1e-8 (dblquad)",
     ),
+    "tests/test_carma.py": (
+        "Propagator numerics",
+        "positive spectral AAA and finite real CARMA compression; exact Matérn and "
+        "damped cosine; Gaussian global error and finite-start covariance; "
+        "zero-cusp failure witness; asymmetric order-two moment",
+        "analytic spectra and erfcx covariance; independent polynomial Markov hierarchy",
+        "1e-12 / 1e-8 / 1e-11",
+    ),
     "tests/test_panel_recursion.py": (
         "Propagator numerics",
         "adaptive two-time panel quadrature; transpose and diagonal split witnesses; "
@@ -2200,6 +2208,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_pairing_counter.py": "independent_code",
     "tests/test_parent_gate.py": "none",
     "tests/test_perturbation.py": "exact_analytic",
+    "tests/test_carma.py": "exact_analytic",
     "tests/test_panel_recursion.py": "exact_analytic",
     "tests/test_propagator_cache_identity.py": "self_consistency",
     "tests/test_propagator_dispatch.py": "exact_analytic",

@@ -2226,6 +2226,30 @@ form. The usual ``table_rtol`` still controls sampled interpolation error.
 Lazy time splines are cubic. For a coarse grid the interpolation error
 can require more nodes even when its physical samples are accurate.
 
+Positive CARMA compression is available through ``sft_wick.ext.carma``.
+For a native kernel, ``compress_temporal(temporal, tol=1e-8, max_modes=12)``
+returns a callable temporal kernel and a real stationary state-space
+representation. A conjugate pair and a double real pole both count as
+two states. The Gaussian fit bounds the absolute temporal covariance
+error over all lags and raises if it cannot certify the requested error.
+The Matérn-3/2 and damped-cosine paths recover their exact rational
+representations. Higher odd-derivative jumps are available even when the
+first derivative is continuous.
+
+Use the returned kernel with ``SeparableTranslation`` and give
+``System.propagators`` the callable from
+``compressed.covariance(gamma, spatial, t_min=..., sigma2=...)`` as its
+``c_closed_form``. Enable ``c_closed_form_vectorized=True`` for batched
+queries. The covariance callable supports constant nonnegative diagonal
+damping and optional constant matrix or scalar white noise.
+
+For custom tabulated spectra, ``compress_spectrum`` takes nonnegative
+angular frequencies and two-sided power spectral densities, plus an
+explicit positive frequency scale. Its stable rational continuation
+has a nonnegative spectrum. Tabulated input carries no continuum error
+bound, since the data do not constrain between-sample or out-of-band
+behavior.
+
 Choose ``sweep.method: exact`` for static couplings with constant diagonal
 drift, native exponential-temporal covariance and optional constant white
 noise. Use direct built-in C lookup (``c_closed_form: auto`` or ``ou_cse``,
