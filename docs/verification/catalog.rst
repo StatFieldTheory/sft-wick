@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10366 tests** in 206 files (parametrised
+The suite has **10367 tests** in 206 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -83,7 +83,7 @@ Symbolic engine
      - exact analytic
      - Exact ordered structure. Absolute tolerance of 1e-8 for weak-noise coefficients and loop controls. Explicit tolerances in other cases.
      - 96
-     - 4
+     - 5
    * - ``test_coupling_execution_plan.py``
      - ordered native coupling lowering, phases, mutable bindings/pins, dtypes, nonfinite arithmetic, exception order, fallback and pickle
      - independent partial tensor contraction plus original ordered leaf semantics
@@ -306,7 +306,7 @@ Propagator numerics
      - exact analytic
      - 1e-12 / 1e-8 / 1e-11
      - 9
-     - 0
+     - 1
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
      - each method against the others; analytic stationary limit
@@ -446,12 +446,12 @@ Propagator numerics
      - exact analytic
      - 1e-14 / 1e-11
      - 3
-     - 0
+     - 1
 
 Integrators
 -----------
 
-*3150 tests in 79 files.*
+*3151 tests in 79 files.*
 
 .. list-table::
    :header-rows: 1
@@ -477,7 +477,7 @@ Integrators
      - exact analytic
      - actual error within the estimate and the requested relative tolerance
      - 17
-     - 0
+     - 1
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC
      - explicit component contractions and independently integrated white-noise mean
@@ -666,7 +666,7 @@ Integrators
      - exact analytic
      - 1e-12 absolute; shape and fail-closed model/step-budget checks
      - 14
-     - 0
+     - 1
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction
      - static tensor at the same point; two contracts against each other
@@ -918,7 +918,7 @@ Integrators
      - exact analytic
      - relative error up to 3e-14 on elementary integrals, 1e-5 absolute on the localized covariance and equality with the declared split
      - 23
-     - 0
+     - 1
    * - ``test_validation_demo_package.py``
      - the package values committed for demos 4, 5 and 7, rebuilt from a ModelSpec through validation/lower.py: the 1,497 values whose route the lowering shares are counted, and up to five deterministic evaluations per demo part and integrator are rerun, covering every tag of demo 4's case table and a two-time case with distinct components
      - the demos' results files; the oracle
@@ -987,7 +987,7 @@ Integrators
      - the scalar calls of the same R (np.vectorize, the old path)
      - self consistency
      - 0 (bitwise)
-     - 72
+     - 73
      - 5
    * - ``test_wickir_eval.py``
      - cross-implementation WickIR v1 second evaluator: three-way parity against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, and refusal parity with production to_ir
@@ -1292,7 +1292,7 @@ Workflow and YAML
      - independent code
      - coefficient agreement 1e-8 (quartic OU) and 1e-12 (two vertex ray), band coverage with half-width below 3%, positive-axis pole mutation
      - 12
-     - 0
+     - 1
    * - ``test_spec_wrapper_aliasing.py``
      - a callable DiagonalA rate that fills and returns one buffer, in the spline grid, R, the order-0 and order-2 totals at L1 and iso_R through YAML gamma_module; SeparableTranslation and SeparableRotation kernels that share one output buffer, in kappa2 and the order-0 and order-2 totals on the lazy and full tables, gauss_legendre and dblquad; the YAML R_time_vectorized probe with an R that fills one buffer or uses its time arrays as scratch space
      - closed-form Gamma of the rates; nested scipy quad of the order-0 C; the same callables without the buffer or the write
@@ -1341,14 +1341,14 @@ Workflow and YAML
      - independent code
      - 1e-8 coefficients, 1e-7 derivative, 1% FP, 1e-10 Hartree
      - 8
-     - 0
+     - 1
    * - ``test_version_compare.py``
      - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection
      - toy installs, floating-point neighbors and two physical workflow mutations with analytical references
      - exact analytic
      - exact decisions; test boundaries at the 4.5e-16 relative budget
      - 30
-     - 0
+     - 1
    * - ``test_workflow.py``
      - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams
      - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
@@ -1636,7 +1636,7 @@ Inference
      - exact analytic
      - values, gradients and Hessians agree for zero and nonzero coordinates
      - 67
-     - 0
+     - 1
    * - ``test_path_fisher.py``
      - full-state drift scores across time and field scales, joint diffusion and complete observation
      - finite-time OU and Brownian information; independently exponentiated polynomial generator
@@ -1650,14 +1650,14 @@ Inference
      - exact analytic
      - the retained component and its marked derivative agree with the analytic or finite-rule reference
      - 90
-     - 0
+     - 1
    * - ``test_sensitivity.py``
      - noise differentials, shared observation times, signed insertions and marked interaction multiplicity
      - finite-window noise covariance, transient OU and finite-order scalar moments
      - exact analytic
      - recover the analytic single-insertion coefficient at its original order
      - 25
-     - 0
+     - 1
    * - ``test_tensor_contraction_precision.py``
      - signed contractions of time-dependent and static coupling tensors
      - Brownian moment integrals with a unit residual after summing large signed tensor entries
@@ -1806,7 +1806,7 @@ The local default suite killed 30 of the 30 mutants of
 ``tools/mutations/``; the *Killed mutants* column above counts, per
 file, the mutants under which one of its tests failed.  The sweep and
 the classification of survivors are described in :doc:`mutation`.
-The rows were swept against the 8478 to 9657 tests the fast suite collected then;
+The rows were swept against the 8478 to 10260 tests the fast suite collected then;
 a test added since has no kills until the next sweep.
 
 Surviving mutants

@@ -18,7 +18,7 @@ import numpy as np
 from scipy.linalg import block_diag
 
 from .._core.closed_forms import ClosedFormC
-from .._core.reality import _has_complex_values
+from .._eval_guards import _has_complex_values
 from .._core.stationary_c import _exponential_positive_lag
 from ..workflow._covariance import is_covariance
 from ..workflow.specs import (

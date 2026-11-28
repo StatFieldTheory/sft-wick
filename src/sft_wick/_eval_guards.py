@@ -14,6 +14,37 @@ from ._core.eval_guards import (
 )
 
 
+def _is_complex_scalar(value: Any) -> bool:
+    if not isinstance(value, np.ndarray):
+        return np.iscomplexobj(value)
+    seen: set[int] = set()
+    # Float conversion can unwrap a NumPy object array that holds one
+    # value. Inspect that value before the conversion can drop its phase.
+    while isinstance(value, np.ndarray):
+        array = np.asarray(value)
+        if array.dtype.kind != "O" or array.size != 1:
+            return np.iscomplexobj(array)
+        if id(value) in seen:
+            raise ValueError("a physical array cannot contain cyclic scalar boxes")
+        seen.add(id(value))
+        value = array.item()
+    return np.iscomplexobj(value)
+
+
+def _has_complex_values(array: np.ndarray) -> bool:
+    """Detect complex inputs before converting a physical array to float."""
+    if array.dtype.kind == "O":
+        return any(_is_complex_scalar(item) for item in array.flat)
+    return np.iscomplexobj(array)
+
+
+def _real_response_array(value: Any) -> np.ndarray:
+    array = np.asarray(value)
+    if _has_complex_values(array):
+        raise ValueError("R_time must return real values for a real field.")
+    return array
+
+
 def _read_integrate_over_once(integrate_over: Any) -> Any:
     """``integrate_over`` with an iterable of names read into a tuple.
 

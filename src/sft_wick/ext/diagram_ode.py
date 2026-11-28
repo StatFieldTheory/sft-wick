@@ -13,7 +13,7 @@ from scipy.integrate import solve_ivp
 from scipy.interpolate import CubicSpline, PPoly
 from scipy.sparse import csr_matrix
 
-from .._core.reality import _has_complex_values
+from .._eval_guards import _has_complex_values
 from ..workflow.expansion import _component_indices, _component_tuple
 from ..workflow.specs import (
     ConstantImpulse,

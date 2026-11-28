@@ -96,9 +96,9 @@ from ._core.diagrams import (
     DiagramInfo as _SymbolicInfo, DiagramTerm as _SymbolicTerm,
     PerturbativeResult as _SymbolicResult, _collect_index_order as _collect_index_order, _is_zero as _is_zero,
 )
-from ._core.observable import (
-    ROUTING_MODES as ROUTING_MODES, check_distinct_external_labels, check_literal_component_labels,
-    validate_routing,
+from ._core.observable import check_distinct_external_labels
+from ._observable_admission import (
+    ROUTING_MODES as ROUTING_MODES, check_literal_component_labels, validate_routing,
 )
 from ._core.perturbation import RecordTypes, expand_orders
 from ._core.routing import (

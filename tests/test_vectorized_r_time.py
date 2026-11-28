@@ -243,6 +243,28 @@ def test_VR4_complex_explicit_response_is_rejected_before_float_conversion(iso_R
         lookup(T1, T2)
 
 
+def test_VR4_explicit_response_checks_values_in_nested_scalar_boxes():
+    class RealView(np.ndarray):
+        def item(self, *args):
+            return super().item(*args).real
+
+    box = np.empty((), dtype=object).view(RealView)
+    outer_box = np.empty((), dtype=object)
+    outer_box[()] = box
+
+    def response(t1, t2):
+        values = np.empty(np.shape(t1), dtype=object)
+        values.fill(outer_box)
+        return values
+
+    cache = _bare_cache(sw.ExplicitR(response, vectorized=True).build_R_callable())
+    box[()] = np.float64(2.)
+    np.testing.assert_array_equal(cache.R_time_batch(T1, T2), np.where(T1 > T2, 2., 0.))
+    box[()] = np.complex128(2. + 3.j)
+    with pytest.raises(ValueError, match="R_time must return real values"):
+        cache.R_time_batch(T1, T2)
+
+
 @pytest.mark.parametrize("flag", ["yes", 1, None, (True,)])
 def test_VR4_explicitR_vectorized_must_be_a_bool(flag):
     with pytest.raises(TypeError, match="vectorized"):

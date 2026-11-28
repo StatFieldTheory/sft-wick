@@ -145,6 +145,7 @@ from ._eval_guards import (
     _qmc_std_error as _qmc_std_error,
     _read_integrate_over_once,
     _read_only_view,
+    _real_response_array,
     _resolve_integrate_over as _resolve_integrate_over,
     _rotation_cos,
     _select_C_batch as _select_C_batch,
@@ -2703,7 +2704,7 @@ class PropagatorCache:
         R = self.model.R_time
         if causal.any() and getattr(R, "vectorized", False):
             tl, tr = t1a[causal], t2a[causal]
-            vals = _reality._real_response_array(R(tl, tr))
+            vals = _real_response_array(R(tl, tr))
             if vals.shape != (tl.shape[0], *entry):
                 kind = "a scalar R (iso_R)"
                 if entry:
@@ -2718,8 +2719,7 @@ class PropagatorCache:
             uniq, inverse = _unique_time_pairs(t1a[causal], t2a[causal])
             vals = np.empty((uniq.shape[0], *entry))
             for k, (tl, tr) in enumerate(uniq):
-                # Inspect the response before assigning to real storage.
-                value = _reality._real_response_array(R(float(tl), float(tr)))
+                value = _real_response_array(R(float(tl), float(tr)))
                 if entry:
                     if value.shape != entry:
                         raise ValueError(
