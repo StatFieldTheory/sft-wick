@@ -559,7 +559,7 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.carma ext._carma_fit
+    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit
 """.split())
 LAZY_ADAPTERS = {
     ("workflow.expansion", "Expansion.self_energy", "ext.self_energy"),

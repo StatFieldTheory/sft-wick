@@ -713,6 +713,13 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "analytic spectra and erfcx covariance; independent polynomial Markov hierarchy",
         "1e-12 / 1e-8 / 1e-11",
     ),
+    "tests/test_diagram_ode.py": (
+        "Integrators",
+        "per-diagram second-order ODE at equal and unequal observation times, "
+        "white-noise source terms, physical unit scaling, and bounded solver admission",
+        "fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial",
+        "1e-12 absolute; shape and fail-closed model/step-budget checks",
+    ),
     "tests/test_panel_recursion.py": (
         "Propagator numerics",
         "adaptive two-time panel quadrature; transpose and diagonal split witnesses; "
@@ -2209,6 +2216,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_parent_gate.py": "none",
     "tests/test_perturbation.py": "exact_analytic",
     "tests/test_carma.py": "exact_analytic",
+    "tests/test_diagram_ode.py": "exact_analytic",
     "tests/test_panel_recursion.py": "exact_analytic",
     "tests/test_propagator_cache_identity.py": "self_consistency",
     "tests/test_propagator_dispatch.py": "exact_analytic",

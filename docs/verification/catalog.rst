@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10340 tests** in 205 files (parametrised
+The suite has **10345 tests** in 206 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3128 tests in 78 files.*
+*3133 tests in 79 files.*
 
 .. list-table::
    :header-rows: 1
@@ -660,6 +660,13 @@ Integrators
      - 1e-12 (backends) / 1e-3 (quadrature vs QMC) / 1e-4 (C table)
      - 19
      - 3
+   * - ``test_diagram_ode.py``
+     - per-diagram second-order ODE at equal and unequal observation times, white-noise source terms, physical unit scaling, and bounded solver admission
+     - fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial
+     - exact analytic
+     - 1e-12 absolute; shape and fail-closed model/step-budget checks
+     - 5
+     - 0
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction
      - static tensor at the same point; two contracts against each other
@@ -1708,7 +1715,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 109
+     - 110
    * - independent code
      - 45
    * - simulation
