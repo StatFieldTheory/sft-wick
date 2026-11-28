@@ -21,6 +21,7 @@ from sft_wick._core.spatial import _alias_representatives
 from sft_wick._eval_guards import _read_only_view
 
 DEFAULT_CONTRACTION_MAX_BYTES = 256 * 1024 * 1024
+_PANEL_CLOCK_RTOL = 2.0**-20
 
 
 @dataclass(frozen=True)
@@ -304,6 +305,7 @@ class _Mesh:
         if not dims:
             yield (), np.zeros((1, 0))
             return
+        sector_shape = (self.order,) * dims
         unit = np.stack(np.meshgrid(*[self.nodes] * dims, indexing="ij"), axis=-1).reshape(-1, dims)
         for panels in combinations_with_replacement(range(len(self.edges) - 1), dims):
             for order in permutations(range(dims)):
@@ -315,6 +317,7 @@ class _Mesh:
                     upper = self.edges[panel + 1]
                     time = lower + (upper - lower) * unit[:, column]
                     _require_interior(time, lower, upper)
+                    _require_distinct(time.reshape(sector_shape), axis=column)
                     ts[:, column] = time
                     lower = time
                     previous_panel = panel
@@ -416,6 +419,11 @@ def _require_interior(time, lower, upper, active=True) -> None:
         raise ValueError("treewidth time mesh is not resolved; use a nearby time origin or fewer nodes.")
 
 
+def _require_distinct(nodes, *, axis=-1, active=True) -> None:
+    if np.any(active & (np.diff(nodes, axis=axis) <= 0)):
+        raise ValueError("treewidth time mesh is not resolved; use a nearby time origin or fewer nodes.")
+
+
 def _eliminate(time: str, bucket: list[_Factor], mesh: _Mesh) -> _Factor:
     times = tuple(sorted({v for f in bucket for v in f.times if v != time}))
     axes = _components(bucket)
@@ -441,6 +449,7 @@ def _eliminate(time: str, bucket: list[_Factor], mesh: _Mesh) -> _Factor:
             valid = weights.ravel() > 0
             nodes_in_use = x.ravel()[valid]
             _require_interior(x, bounds[:, :-1, None], bounds[:, 1:, None], active=width[..., None] > 0)
+            _require_distinct(x, active=width[..., None] > 0)
             all_times = {key: np.repeat(row, nodes)[valid] for key, row in zip(times, values)}
             all_times[time] = nodes_in_use
             n_points = int(np.count_nonzero(valid))
@@ -541,8 +550,10 @@ def integrate_treewidth(
 
     The quadrature handles the retarded step and the covariance diagonal
     jointly in each bucket. Smooth interpolation between those cuts is
-    approximate, so refine q or the panels for an error check. The memory
-    budget is per message or contraction block, not total process memory.
+    approximate, so refine q or the panels for an error check. Closely
+    spaced observation times may also need a nearby time origin for
+    precision when the kernel changes sharply between them. The memory
+    budget applies to each message or contraction block.
     """
     _check_admissible(integrand)
     if type(q) is not int or q < 2 or type(n_panels) is not int or n_panels < 1:
@@ -572,6 +583,9 @@ def integrate_treewidth(
         ))
     if upper <= lower:
         return result(0.0)
+    span = upper - lower
+    if not np.isfinite(span):
+        raise ValueError("treewidth requires a finite integration span")
 
     aliases = _alias_representatives(spatial.equal_time_aliases)
     for prop in integrand._kept_r_propagator_objects():
@@ -580,9 +594,14 @@ def integrate_treewidth(
             return result(0.0)
     cuts = [v for v in fixed.values() if lower < v < upper]
     edges = np.union1d(np.linspace(lower, upper, n_panels + 1), cuts)
-    # A coarse absolute-time ulp perturbs both the kernels and the inverse
-    # panel map. Reserve at least half the binary64 bits within each panel.
-    if np.spacing(float(np.max(np.abs(edges)))) > np.sqrt(np.finfo(float).eps) * np.min(np.diff(edges)):
+    # Bound the error in mapping physical samples back to a base panel's
+    # unit coordinate. Narrower conditional slices still require distinct
+    # interior nodes, since collapsing them would change the causal sector.
+    panel_scale = np.maximum(np.abs(edges[1:]), np.abs(edges[:-1]))
+    with np.errstate(over="ignore"):
+        ulp = np.spacing(panel_scale)
+    if (np.max(ulp) > np.sqrt(np.finfo(float).eps) * span
+            or np.any(ulp > _PANEL_CLOCK_RTOL * np.diff(edges))):
         raise ValueError("treewidth time mesh is not resolved; use a nearby time origin.")
     nodes, weights = leggauss(q)
     nodes, weights = (nodes + 1) / 2, weights / 2

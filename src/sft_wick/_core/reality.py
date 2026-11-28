@@ -14,6 +14,20 @@ import numpy as np
 _ISO_C_RTOL = 1e-9
 
 
+def _has_complex_values(array: np.ndarray) -> bool:
+    """Detect complex inputs before converting a physical array to float."""
+    return np.iscomplexobj(array) or (
+        array.dtype.kind == "O" and any(np.iscomplexobj(item) for item in array.flat)
+    )
+
+
+def _real_response_array(value: Any) -> np.ndarray:
+    array = np.asarray(value)
+    if _has_complex_values(array):
+        raise ValueError("R_time must return real values for a real field.")
+    return array
+
+
 def _departs_relative(values: Any, reference: Any) -> Any:
     """Where ``values`` differ from ``reference`` by more than
     :data:`_ISO_C_RTOL` of ``reference``.  A NaN does not count as a

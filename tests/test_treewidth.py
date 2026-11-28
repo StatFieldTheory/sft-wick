@@ -39,6 +39,42 @@ def test_joint_conditional_quadrature_on_a_causal_triangle():
     assert abs(plain - 1 / 24) > 1e-4
 
 
+def test_treewidth_keeps_resolvable_close_observation_times_separate():
+    # The free field is Brownian motion. Iterating its Itô moment hierarchy
+    # for quadratic drift gives the two-time second-order polynomial.
+    coupling, white, origin = .35, .2, .31
+    model = System(
+        FieldSpec("phi", 1), DiagonalA(0.),
+        GaussianNoise(SeparableTranslation(ExponentialTemporal(0., .3), ExponentialSpatial(1.)),
+                      ConstantImpulse(white)),
+        vertices=[LocalVertex("F", np.array([[[coupling]]]))], t_min=origin,
+    )
+    late = 1.41
+    terms = [
+        term.build_integrand(model.build_coupling_values())
+        for term in model.expand(["phi(x)", "phi(y)"], orders=[2]).diagrams(2)
+    ]
+    cache = model.propagators(t_max=late, progress=False).cache
+    positions = {"x": 0., "y": 0.}
+    for early in (late, late - 1e-9):
+        elapsed, lag = early - origin, late - early
+        expected = coupling**2 * white**2 * elapsed * (
+            1.75 * elapsed**3 + 3.5 * elapsed**2 * lag
+            + 3.25 * elapsed * lag**2 + lag**3
+        )
+        for times in ({"x": early, "y": late}, {"x": late, "y": early}):
+            got = sum(integrate_treewidth(term, late, cache, positions=positions,
+                                          external_times=times) for term in terms)
+            assert got == pytest.approx(expected, abs=1e-15, rel=0.)
+
+    # A few hundred representable points still leave too few bits in the
+    # inverse panel map. Refuse both these cuts and adjacent float clocks.
+    for early in (late - 100 * np.spacing(late), np.nextafter(late, origin)):
+        with pytest.raises(ValueError, match="time mesh is not resolved"):
+            integrate_treewidth(terms[0], late, cache, positions=positions,
+                                external_times={"x": early, "y": late})
+
+
 def test_treewidth_matches_kink_split_gl_on_a_mixed_component_loop(monkeypatch):
     f = np.array([[[.35, -.45], [-.45, .2]], [[.16, .37], [.37, -.54]]])
     system = System(

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10345 tests** in 206 files (parametrised
+The suite has **10366 tests** in 206 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1713 tests in 23 files.*
+*1717 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -305,7 +305,7 @@ Propagator numerics
      - analytic spectra and erfcx covariance; independent polynomial Markov hierarchy
      - exact analytic
      - 1e-12 / 1e-8 / 1e-11
-     - 6
+     - 9
      - 0
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -445,13 +445,13 @@ Propagator numerics
      - ordered-simplex polynomial integral and independent kink-split Gauss-Legendre
      - exact analytic
      - 1e-14 / 1e-11
-     - 2
+     - 3
      - 0
 
 Integrators
 -----------
 
-*3133 tests in 79 files.*
+*3150 tests in 79 files.*
 
 .. list-table::
    :header-rows: 1
@@ -665,7 +665,7 @@ Integrators
      - fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial
      - exact analytic
      - 1e-12 absolute; shape and fail-closed model/step-budget checks
-     - 5
+     - 14
      - 0
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction
@@ -987,7 +987,7 @@ Integrators
      - the scalar calls of the same R (np.vectorize, the old path)
      - self consistency
      - 0 (bitwise)
-     - 64
+     - 72
      - 5
    * - ``test_wickir_eval.py``
      - cross-implementation WickIR v1 second evaluator: three-way parity against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, and refusal parity with production to_ir

@@ -9,7 +9,7 @@ between samples or outside the sampled band.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
 from math import frexp, fsum, hypot, isfinite, pi, sqrt
@@ -18,13 +18,14 @@ import numpy as np
 from scipy.linalg import block_diag
 
 from .._core.closed_forms import ClosedFormC
+from .._core.reality import _has_complex_values
 from .._core.stationary_c import _exponential_positive_lag
 from ..workflow._covariance import is_covariance
 from ..workflow.specs import (
     DampedCosineTemporal, ExponentialTemporal, GaussianTemporal, Matern32Temporal,
 )
 from ._carma_fit import (
-    aa_fit, barycentric_roots, gaussian_envelope_error, positive_shift, squared_on_axis,
+    aa_candidates, aa_fit, barycentric_roots, gaussian_envelope_error, positive_shift, squared_on_axis,
     rational_add, rational_product,
 )
 
@@ -100,9 +101,10 @@ def _transfer(modes):
 
 
 def _real_values(value, name):
-    if np.iscomplexobj(value):
+    array = np.asarray(value)
+    if _has_complex_values(array):
         raise ValueError(f"{name} must be real")
-    return np.asarray(value, dtype=float)
+    return np.asarray(array, dtype=float)
 
 
 def _polynomial_value(coefficients, point: Fraction) -> Fraction:
@@ -119,13 +121,16 @@ class CarmaTemporal:
     Obtain instances through :func:`compress_temporal` or
     :func:`compress_spectrum`. ``eps_sup`` is an absolute global kernel
     error bound for the exact stored rational Gaussian transfer, zero for an analytic equivalent,
-    or ``None`` for tabulated input.
+    or ``None`` for tabulated input. A tabulated fit records
+    ``sample_rel_error``, its maximum absolute spectral error on the supplied
+    frequency grid divided by the sample peak.
     """
 
     _modes: tuple[_Mode, ...]
     amplitude: float = 1.
     time_scale: float = 1.
     eps_sup: float | None = None
+    sample_rel_error: float | None = None
     is_even: bool = field(default=True, init=False)
 
     def __post_init__(self):
@@ -264,6 +269,21 @@ class CarmaTemporal:
         except OverflowError as exc:
             raise ValueError("CARMA spectral density is outside the representable numerical range") from exc
 
+    @cached_property
+    def _spectral_carriers(self):
+        scale = Fraction(self.time_scale)
+        carriers = []
+        for mode in self._modes:
+            carrier = Fraction(mode.frequency)
+            try:
+                center = float(carrier / scale)
+            except OverflowError:
+                # No float carrier exists in these units. Use exact
+                # transfer evaluation if this block is queried.
+                return None
+            carriers.append((center, float(Fraction(center)*scale - carrier)))
+        return tuple(carriers)
+
     def spectrum(self, frequency):
         """Two-sided PSD for an angular frequency, with k(0) = integral S / (2*pi)."""
         omega = _real_values(frequency, "angular frequency")
@@ -272,20 +292,29 @@ class CarmaTemporal:
         finite = np.isfinite(omega)
         density = np.zeros_like(omega)
         if self.amplitude:
+            carriers = self._spectral_carriers
             with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-                scaled = omega * self.time_scale
-                regular = finite & (abs(scaled) <= 1e6)
+                scaled = abs(omega) * self.time_scale
+                regular = finite & (scaled <= 1e6) & (carriers is not None)
                 source = 1j * scaled[regular]
+                physical = abs(omega[regular])
                 transfer = np.zeros_like(source)
-                for mode in self._modes:
+                for mode, (center, correction) in zip(self._modes, carriers or ()):
                     relative = source - mode.rate
                     if mode.size == 1:
                         transfer += float(mode.residue) / relative
+                    elif mode.frequency == 0:
+                        transfer += (float(mode.residue) + float(mode.constant) / relative) / relative
                     else:
-                        carrier = float(mode.frequency)
+                        # Factor the pole pair. Subtract near the carrier in
+                        # physical units before scaling, retaining the low
+                        # part for carriers rounded by the coordinate change.
+                        detuning = (physical - center)*self.time_scale + correction
+                        near = -mode.rate + 1j*detuning
+                        far = relative + 1j*float(mode.frequency)
                         transfer += (
                             float(mode.residue) + float(mode.constant) / relative
-                        ) / (relative + (carrier / relative) * carrier)
+                        ) * (relative / far) / near
                 a, a_exp = frexp(self.amplitude)
                 scale, scale_exp = frexp(self.time_scale)
                 modulus = abs(transfer)
@@ -478,30 +507,83 @@ def _recover_second_order(frequency, density, scale, zero_cusp):
     return None
 
 
-def _sample_fit(frequency, density, scale, max_modes, envelope):
+def _recover_ou(frequency, density):
+    """Recover an exact single Lorentzian independently of the fit scale."""
+    dc = float(density[0])
+    indices = np.flatnonzero((frequency > 0) & (density > 0) & (density < dc))
+    if not len(indices):
+        return None
+    sample = indices[np.argmin(abs(density[indices] / dc - .5))]
+    width = sqrt(dc - density[sample]) / sqrt(density[sample]) / float(frequency[sample])
+    if not (isfinite(width) and width > 0):
+        return None
+    amplitude = (.5*dc) / width
+    if not (isfinite(amplitude) and amplitude > 0):
+        return None
+    fitted = compress_temporal(ExponentialTemporal(amplitude, width), max_modes=1)
+    if np.max(abs(fitted.spectrum(frequency) - density)) <= 5e-13:
+        return replace(fitted, eps_sup=None)
+    return None
+
+
+def _sample_relative_error(fitted, frequency, density, peak):
+    return float(np.max(abs(fitted.spectrum(frequency) - density))) / peak
+
+
+def _sample_fit(frequency, density, peak, scale, max_modes, envelope, sample_rtol):
     z = (frequency/np.hypot(scale, frequency))**2
     if np.any(z >= 1) or np.any(np.diff(z) <= 0):
         raise ValueError("spectrum samples are not resolved in compact frequency coordinates")
-    nodes = np.append(z, 1.)
-    values = np.append(density / (1-z)**envelope, 0.)
-    if not np.all(np.isfinite(values)):
-        raise ValueError("spectrum samples are not representable in compact frequency coordinates")
-    sites, data, weights = aa_fit(nodes, values, max_modes-envelope+1)
-    modes = _spectral_factor(sites, data, weights, scale, envelope)
-    return CarmaTemporal(modes)
+    # The envelope already enforces physical decay. The compact function
+    # can approach a nonzero value at z=1 even for exact rational data.
+    weight = (1-z)**envelope
+    candidates = tuple(aa_candidates(
+        z, (density / peak) / weight, max_modes-envelope+1, sample_weight=weight,
+    ))
+    amplitude = peak * scale
+    time_scale = 1. / scale
+    if not (isfinite(amplitude) and amplitude > 0 and isfinite(time_scale)):
+        raise ValueError("sampled CARMA amplitude or time scale is outside the representable range")
+    best_error = np.inf
+    factor_error = None
+    for sites, values, weights in reversed(candidates):
+        try:
+            modes = _spectral_factor(sites, values, weights, 1., envelope)
+            fitted = CarmaTemporal(modes, amplitude=amplitude, time_scale=time_scale)
+            error = _sample_relative_error(fitted, frequency, density, peak)
+        except (ValueError, OverflowError, ZeroDivisionError) as exc:
+            factor_error = exc
+            continue
+        if error <= sample_rtol:
+            return replace(fitted, sample_rel_error=error)
+        best_error = min(best_error, error)
+    detail = (
+        f"best relative sample error {best_error:.6g}" if isfinite(best_error)
+        else "no stable nonnegative spectral factor was resolved"
+    )
+    raise ValueError(
+        f"sampled CARMA fit cannot meet sample_rtol={sample_rtol:g} "
+        f"with at most {max_modes} modes ({detail})"
+    ) from factor_error
 
 
-def compress_spectrum(frequency, density, *, scale, max_modes=12, zero_cusp=True):
+def compress_spectrum(frequency, density, *, scale, max_modes=12, zero_cusp=True, sample_rtol=0.01):
     """Fit sampled even PSD data on nonnegative angular frequencies.
 
-    Frequencies must be increasing and include zero. scale has frequency
-    units. The continuation uses a decaying rational tail. eps_sup is None
-    because samples alone cannot bound an unseen target function.
+    Frequencies must be increasing and include zero. ``scale`` has frequency
+    units. The returned stable rational spectrum has a decaying tail.
+    ``sample_rtol`` bounds the maximum absolute error at the supplied
+    frequencies divided by the peak of the supplied density. The fit
+    raises if this accuracy cannot be reached within the mode budget.
+    ``eps_sup`` is None because samples alone cannot bound an unseen
+    target function.
     """
     frequency = _real_values(frequency, "angular frequency")
     density = _real_values(density, "spectral density")
     if not (isfinite(scale) and scale > 0):
         raise ValueError("frequency scale must be finite and positive")
+    if not (isfinite(sample_rtol) and sample_rtol > 0):
+        raise ValueError("sample_rtol must be finite and positive")
     envelope = 2 if zero_cusp else 1
     if not isinstance(max_modes, int) or not envelope <= max_modes <= 24:
         raise ValueError("max_modes must fit the requested spectral tail and be at most 24")
@@ -512,11 +594,15 @@ def compress_spectrum(frequency, density, *, scale, max_modes=12, zero_cusp=True
         raise ValueError("supply at least twice max_modes finite PSD samples on a grid starting at zero")
     peak = float(np.max(density))
     normalized = density / peak
-    fitted = (_recover_second_order(frequency, normalized, scale, zero_cusp)
-              if max_modes >= 2 else None)
-    if fitted is None:
-        fitted = _sample_fit(frequency, normalized, float(scale), max_modes, envelope)
-    return CarmaTemporal(fitted._modes, fitted.amplitude * peak, fitted.time_scale)
+    fitted = _recover_ou(frequency, normalized) if not zero_cusp else None
+    if fitted is None and max_modes >= 2:
+        fitted = _recover_second_order(frequency, normalized, scale, zero_cusp)
+    if fitted is not None and isfinite(amplitude := fitted.amplitude * peak):
+        fitted = replace(fitted, amplitude=amplitude)
+        error = _sample_relative_error(fitted, frequency, density, peak)
+        if error <= sample_rtol:
+            return replace(fitted, sample_rel_error=error)
+    return _sample_fit(frequency, density, peak, float(scale), max_modes, envelope, sample_rtol)
 
 
 @lru_cache(maxsize=8)

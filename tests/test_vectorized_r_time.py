@@ -229,6 +229,20 @@ def test_VR4_vectorized_matrix_R_with_wrong_shape_raises():
         _bare_cache(_Bad(), iso_R=False).R_matrix_batch(T1, T2)
 
 
+@pytest.mark.parametrize("dtype", [complex, object])
+@pytest.mark.parametrize("iso_R", [True, False])
+@pytest.mark.parametrize("vectorized", [True, False])
+def test_VR4_complex_explicit_response_is_rejected_before_float_conversion(iso_R, vectorized, dtype):
+    def complex_response(t1, t2):
+        return np.full(np.shape(t1) + (() if iso_R else (2, 2)), np.complex128(1. + 2.j), dtype=dtype)
+
+    response = sw.ExplicitR(complex_response, iso_R=iso_R, vectorized=vectorized).build_R_callable()
+    cache = _bare_cache(response, iso_R=iso_R)
+    lookup = cache.R_time_batch if iso_R else cache.R_matrix_batch
+    with pytest.raises(ValueError, match="R_time must return real values"):
+        lookup(T1, T2)
+
+
 @pytest.mark.parametrize("flag", ["yes", 1, None, (True,)])
 def test_VR4_explicitR_vectorized_must_be_a_bool(flag):
     with pytest.raises(TypeError, match="vectorized"):

@@ -26,28 +26,51 @@ def rational_product(left, right):
     return tuple(out)
 
 
-def aa_fit(nodes, values, terms):
-    """Scalar AAA on a compact real grid, including on SciPy before 1.15."""
+def aa_candidates(nodes, values, terms, *, sample_weight=None):
+    """Yield scalar AAA approximants as their support increases."""
     remaining = np.ones(len(nodes), dtype=bool)
     indices = []
-    sample_fit = np.full_like(values, values.mean())
+    if sample_weight is None:
+        sample_fit = np.full_like(values, values.mean())
+        weighted_values = values
+    else:
+        # A compact-envelope fit represents physical samples as
+        # sample_weight * values. Weight both the greedy residual and
+        # the linearized Loewner system in those same units.
+        weighted_values = sample_weight * values
+        center = sample_weight @ weighted_values / (sample_weight @ sample_weight)
+        sample_fit = np.full_like(values, center)
+    peak = np.max(abs(weighted_values))
+
+    def residual(approximation):
+        weighted = approximation if sample_weight is None else sample_weight * approximation
+        return abs(weighted_values - weighted)
+
     for _ in range(terms):
-        idx = int(np.argmax(np.where(remaining, abs(values - sample_fit), -1)))
+        idx = int(np.argmax(np.where(remaining, residual(sample_fit), -1)))
         indices.append(idx)
         remaining[idx] = False
         support, data = nodes[indices], values[indices]
         cauchy = 1 / (nodes[remaining, None] - support)
-        loewner = (values[remaining, None] - data) * cauchy
+        difference = values[remaining, None] - data
+        if sample_weight is not None:
+            difference *= sample_weight[remaining, None]
+        loewner = difference * cauchy
         if not np.all(np.isfinite(loewner)):
             raise ValueError("AAA approximation matrix is outside the representable numerical range")
         weights = svd(loewner, full_matrices=False, check_finite=False)[2][-1]
         sample_fit[indices] = data
         with np.errstate(invalid="ignore", divide="ignore"):
             sample_fit[remaining] = (cauchy @ (weights * data)) / (cauchy @ weights)
-        if np.max(abs(sample_fit - values)) <= 8 * np.finfo(float).eps * np.max(abs(values)):
+        nonzero = weights != 0
+        yield support[nonzero], data[nonzero], weights[nonzero]
+        if np.max(residual(sample_fit)) <= 8 * np.finfo(float).eps * peak:
             break
-    nonzero = weights != 0
-    return support[nonzero], data[nonzero], weights[nonzero]
+
+
+def aa_fit(nodes, values, terms):
+    """Return the highest-order scalar AAA approximant."""
+    return tuple(aa_candidates(nodes, values, terms))[-1]
 
 
 def barycentric_values(points, support, values, weights):

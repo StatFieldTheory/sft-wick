@@ -2703,7 +2703,7 @@ class PropagatorCache:
         R = self.model.R_time
         if causal.any() and getattr(R, "vectorized", False):
             tl, tr = t1a[causal], t2a[causal]
-            vals = np.asarray(R(tl, tr), dtype=float)
+            vals = _reality._real_response_array(R(tl, tr))
             if vals.shape != (tl.shape[0], *entry):
                 kind = "a scalar R (iso_R)"
                 if entry:
@@ -2718,18 +2718,18 @@ class PropagatorCache:
             uniq, inverse = _unique_time_pairs(t1a[causal], t2a[causal])
             vals = np.empty((uniq.shape[0], *entry))
             for k, (tl, tr) in enumerate(uniq):
-                value = R(float(tl), float(tr))
+                # Inspect the response before assigning to real storage.
+                value = _reality._real_response_array(R(float(tl), float(tr)))
                 if entry:
-                    value = np.asarray(value, dtype=float)
                     if value.shape != entry:
                         raise ValueError(
                             f"a matrix-valued R (model.iso_R is False) must "
                             f"return an {entry} array from R_time; got shape "
                             f"{value.shape} at t = ({tl!r}, {tr!r})."
                         )
+                    vals[k] = value
                 else:
-                    value = float(value)
-                vals[k] = value
+                    vals[k] = float(value)
             out[causal] = vals[inverse]
         return out.reshape(shape + entry)
 

@@ -2246,9 +2246,12 @@ damping and optional constant matrix or scalar white noise.
 For custom tabulated spectra, ``compress_spectrum`` takes nonnegative
 angular frequencies and two-sided power spectral densities, plus an
 explicit positive frequency scale. Its stable rational continuation
-has a nonnegative spectrum. Tabulated input carries no continuum error
-bound, since the data do not constrain between-sample or out-of-band
-behavior.
+has a nonnegative spectrum. The final fit is checked at the supplied
+frequencies. Its maximum absolute spectral error divided by the sample
+peak is reported as ``sample_rel_error``. The fit raises if it cannot
+meet ``sample_rtol`` (default ``0.01``) within the mode budget. The
+unknown spectrum between samples and outside the supplied band is
+unconstrained.
 
 Choose ``sweep.method: exact`` for static couplings with constant diagonal
 drift, native exponential-temporal covariance and optional constant white

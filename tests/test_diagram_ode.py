@@ -84,8 +84,10 @@ def test_diagram_ode_bounds_its_explicit_solver_and_rejects_unsupported_noise():
     positions = {"x": 0., "y": .7}
     with pytest.raises(ValueError, match="explicit step budget"):
         solve_diagram_curve(expansion, times, positions=positions)
-    with pytest.raises(ValueError, match="observation times must be real"):
-        solve_diagram_curve(expansion, np.array([[1.+1j, 1.1]]), positions=positions)
+    for dtype in (complex, object):
+        invalid_times = np.array([[np.complex128(1.+1j), 1.1]], dtype=dtype)
+        with pytest.raises(ValueError, match="observation times must be real"):
+            solve_diagram_curve(expansion, invalid_times, positions=positions)
 
     from sft_wick import GaussianTemporal
 
@@ -132,3 +134,114 @@ def test_diagram_ode_is_invariant_to_field_units_even_with_an_inactive_component
     tiny_active = _system(gamma=[.8, .8], strength=0., white=np.diag([.2 * scale**2, .2]),
                           coupling=coupling / scale)
     np.testing.assert_allclose(solve(tiny_active) / scale**2, solve(active), atol=1e-10, rtol=0)
+
+
+@pytest.mark.parametrize("time_unit", [1e-140, 1e-5, 1., 1e140])
+def test_diagram_ode_time_units_match_independent_scalar_wick_convolutions(time_unit):
+    model = replace(
+        _system(gamma=.8 / time_unit, strength=.4 / time_unit**2, sigma_t=.37 * time_unit,
+                white=.2 / time_unit, coupling=.35 / time_unit),
+        t_min=.32 * time_unit,
+    )
+    times = time_unit * np.array([[.41, 1.2], [2., 1.6], [.7, .7], [6., 5.]])
+    positions = {"x": 0., "y": .81 / 1.1}
+    # Direct split GL48 of the finite-start OU and white convolutions
+    # inserted into the Wick contractions of X1=F∫R X0² and X2=2F∫R X0 X1.
+    expected = [
+        [6.98202575132986e-6, 1.39877671612333e-6, 6.83539670233908e-8,
+         9.29747838213514e-8, 7.54446004081152e-5, 1.57641684124636e-4],
+        [2.39835440287849e-3, 2.07855147856386e-3, 3.29672380304223e-3,
+         4.58574702368077e-3, 1.29928257176692e-3, 1.61020590737158e-3],
+        [2.76099735343163e-5, 3.31187771977253e-5, 2.70229332564640e-5,
+         3.78602424137231e-5, 2.70229332564640e-5, 3.78602424137231e-5],
+        [1.26635566994666e-2, 5.86489053356373e-3, 1.45076870484002e-2,
+         1.57089574192984e-2, 5.70003807466390e-3, 4.58320437283680e-3],
+    ]
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    got = solve_diagram_curve(expansion, times, positions=positions)
+    np.testing.assert_allclose(got, expected, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("isotropic", [False, True])
+def test_diagram_ode_time_units_preserve_native_time_dependent_rates(isotropic):
+    coupling = np.array([[[.35, -.20], [.15, .40]], [[-.30, .25], [.45, -.10]]])
+    rates = np.array([.8, 1.3])
+    drift_change = np.array([.25, .18])
+    times = np.array([[.5, .5], [.6, 1.2], [2., 1.6], [.7, .7], [6., 5.], [7., 7.]])
+    positions = {"x": 0., "y": .81}
+
+    def solve(time_unit, *, scalar_rate=False):
+        model = _system(gamma=rates, strength=.4 / time_unit**2, sigma_t=.37 * time_unit,
+                        white=np.diag([.2, .07]) / time_unit, coupling=coupling / time_unit)
+
+        def gamma(t):
+            values = (rates + drift_change * np.exp(-.3 * (t / time_unit))) / time_unit
+            if not isotropic:
+                return values
+            return values[0] if scalar_rate else np.full(2, values[0])
+
+        linear = DiagonalA(
+            gamma,
+            t_min_cache=.5 * time_unit, t_max_cache=8. * time_unit, n_grid_cache=201,
+        )
+        model = replace(model, linear=linear, t_min=.5 * time_unit)
+        expansion = model.expand(["phi_a(x)", "phi_b(y)"], orders=[2])
+        return solve_diagram_curve(expansion, times * time_unit, positions=positions, component_pair=(0, 1))
+
+    reference = solve(1.)
+    assert np.max(np.abs(reference[1:])) > 1e-3
+    np.testing.assert_array_equal(reference[0], 0.)
+    for time_unit in (1e-140, 1e-5, 1e140):
+        np.testing.assert_allclose(solve(time_unit, scalar_rate=isotropic), reference, atol=1e-12, rtol=0)
+
+
+def test_diagram_ode_broadcasts_isotropic_static_rates():
+    coupling = np.zeros((2, 2, 2))
+    coupling[1, 1, 1] = .35
+    model = _system(gamma=[.8, .8], coupling=coupling)
+    times = [[1.6, 2.], [1.9, 1.5]]
+    positions = {"x": 0., "y": .7}
+
+    def solve(gamma):
+        expansion = replace(model, linear=DiagonalA(gamma)).expand(["phi_a(x)", "phi_b(y)"], orders=[2])
+        return solve_diagram_curve(expansion, times, positions=positions, component_pair=(1, 1))
+
+    expected = solve(.8)
+    assert np.all(expected > 0.)
+    np.testing.assert_array_equal(solve([.8, .8, .8]), expected)
+
+
+def test_diagram_ode_resolves_small_pure_ou_classes_at_unequal_times():
+    model = replace(_system(gamma=.8, white=0.), t_min=0.)
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    pairs = [[5., 1e-9], [5., 1e-12], [1e-9, 5.], [1e-12, 5.], [5., 5.]]
+    # Direct Wick pairing with split GL48/64 of the finite-start OU
+    # convolution. Reversing time labels exchanges the two X2 branches.
+    forward = np.array([
+        [2.77785655718947e-30, 2.70694356597813e-32, 3.66124066943185e-13,
+         9.19855013286529e-13, 1.91809370004554e-50, 3.83618739836307e-50],
+        [2.77785656128459e-39, 2.70694356265996e-41, 3.66124066595220e-16,
+         9.19855012412299e-16, 1.91809370113828e-65, 3.83618740227483e-65],
+    ])
+    expected = np.concatenate((forward, forward[:, [0, 1, 4, 5, 2, 3]]))
+    got = solve_diagram_curve(expansion, pairs, positions={"x": 0., "y": .81 / 1.1})
+    np.testing.assert_allclose(got[:4], expected, rtol=1e-10, atol=0.)
+
+
+def test_diagram_ode_resolves_short_and_long_observations_on_one_curve():
+    # The exact white-noise Itô polynomial used above resolves both scales.
+    amplitude = 1e25
+    model = replace(_system(gamma=0., strength=0., white=1., coupling=amplitude), t_min=0.)
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2])
+    times = np.array([[1e-12, 1e-12], [1e-12, 2e-12], [2e-12, 1e-12], [10., 10.], [10., 11.]])
+    elapsed = np.min(times, axis=1)
+    lag = np.abs(times[:, 1] - times[:, 0])
+    want = amplitude**2 * elapsed * (
+        1.75 * elapsed**3 + 3.5 * elapsed**2 * lag
+        + 3.25 * elapsed * lag**2 + lag**3
+    )
+    positions = {"x": 0., "y": 0.}
+    got = solve_diagram_curve(expansion, times, positions=positions)
+    np.testing.assert_allclose(got.sum(axis=1), want, rtol=1e-11, atol=0.)
+    with pytest.raises(ValueError, match="observation times span too many scales"):
+        solve_diagram_curve(expansion, [[1e-90, 1e-90], [10., 10.]], positions=positions)

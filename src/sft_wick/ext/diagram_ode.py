@@ -10,10 +10,10 @@ from math import frexp, ldexp, prod
 
 import numpy as np
 from scipy.integrate import solve_ivp
-from scipy.interpolate import PPoly
+from scipy.interpolate import CubicSpline, PPoly
 from scipy.sparse import csr_matrix
 
-from .._core.response import _StaticIsoR, _StaticMatR
+from .._core.reality import _has_complex_values
 from ..workflow.expansion import _component_indices, _component_tuple
 from ..workflow.specs import (
     ConstantImpulse,
@@ -21,8 +21,6 @@ from ..workflow.specs import (
     ExponentialTemporal,
     LocalVertex,
     SeparableTranslation,
-    _TimeDepIsoR,
-    _TimeDepMatR,
     _separation,
 )
 
@@ -33,6 +31,7 @@ _MAX_STATES = 16_384
 _MAX_EVALUATIONS = 30_000
 _RTOL = 3e-11
 _ATOL = 5e-13
+_INITIAL_DENSE_STEP = 1e-4
 
 
 @dataclass(frozen=True)
@@ -77,6 +76,7 @@ class _Stages:
 
     damping: list = field(default_factory=list)
     edges: list = field(default_factory=list)
+    block_starts: list[int] = field(default_factory=list)
 
     def state(self, lines, active, n_components):
         """Return mode -> slot. A mode of one selects the OU auxiliary leg."""
@@ -167,6 +167,7 @@ def _assemble_sector(
             outputs.extend((i, j, factors, weight) for i, j, factors, _ in transfers)
             return
         if event == early:
+            suffix.block_starts.append(len(suffix.damping))
             stages = suffix
             edges = jump
         else:
@@ -201,25 +202,22 @@ def _routes(term, integrand, fixed, spatial, groups, noise_channel):
                 lines.append(_Line(b, a, left, None))
             else:
                 distance = _separation(groups[spatial.direction_map[a]], groups[spatial.direction_map[b]])
-                channel, scale = noise_channel(left, distance)
-                if scale == 0:
+                channel, scale_exponent = noise_channel(left, distance)
+                if channel is None:
                     break
-                # Factor out each line's units while retaining large and
-                # small products as a significand and a binary exponent.
-                scale_mantissa, scale_exponent = frexp(scale)
-                mantissa *= scale_mantissa
+                # Carry each normalized covariance line's amplitude
+                # separately from the ODE's error-controlled state.
                 exponent += scale_exponent
                 lines.append(_Line(a, b, left, channel))
         else:
             yield mantissa, exponent, tuple(lines)
 
 
-def _compile(terms, system, fixed, positions, early, late, noise_channel, isotropic):
+def _compile(terms, system, cv, fixed, positions, early, late, noise_channel, isotropic):
     cov_keys = {}
     prefix, suffix = _Stages(), _Stages()
     seeds, jump, outputs = [], [], []
     exponents = np.zeros(len(terms), dtype=int)
-    cv = system.build_coupling_values()
 
     def cov_index(key, mode):
         return cov_keys.setdefault((*key, mode), len(cov_keys))
@@ -233,7 +231,11 @@ def _compile(terms, system, fixed, positions, early, late, noise_channel, isotro
                 raise ValueError(
                     f"diagram ODE expansion dropped component labels from a nonisotropic {prop.kind} line"
                 )
-        integrand = term.build_integrand(cv, fixed)
+        try:
+            with np.errstate(over="raise", invalid="raise", under="raise"):
+                integrand = term.build_integrand(cv, fixed)
+        except FloatingPointError as exc:
+            raise ValueError("diagram ODE cannot represent the normalized order-2 coefficients") from exc
         spatial = integrand.spatial
         vertices = spatial.time_integration_vars
         if (len(vertices) != 2 or set(spatial.external_points) != {early, late}
@@ -284,6 +286,22 @@ def _checked_solve(rhs, domain, initial, *, rtol, atol, **kwargs):
     return sol
 
 
+def _dense_solve(rhs, query_times, initial, *, rtol, atol, max_step):
+    """Seed the dense trajectory on the shortest positive observation scale."""
+    horizon = float(np.max(query_times))
+    if horizon == 0:
+        return None
+    first_query = float(np.min(query_times, where=query_times > 0, initial=np.inf))
+    # Evaluating very near the left edge of a long first interval can
+    # lose the higher-order start-up terms through roundoff.
+    # Start at the first positive observation or earlier, then let the
+    # solver grow its step adaptively.
+    return _checked_solve(
+        rhs, (0., horizon), initial, rtol=rtol, atol=atol, dense_output=True,
+        first_step=min(first_query, max_step, _INITIAL_DENSE_STEP), max_step=max_step,
+    ).sol
+
+
 def _rate_step_bound(splines, lo, hi):
     """Resolve features of the stored cubic rates on the integration interval."""
     if hi <= lo:
@@ -315,7 +333,91 @@ def _rate_step_bound(splines, lo, hi):
     return max_step
 
 
-def _covariance_model(system, horizon, rtol, atol):
+def _scaled_clock(system, times, temporal):
+    """Use an elapsed binary clock bounded by the duration and model rates."""
+    origin = float(system.t_min)
+    horizon = float(np.max(times))
+    duration = horizon - origin
+    if not np.isfinite(duration):
+        raise ValueError("diagram ODE cannot represent the time span; rescale the clock")
+    system._require_gamma_grid(horizon)
+    linear = system._effective_linear
+    if callable(linear.gamma):
+        grid, gamma = linear._gamma_grid
+    else:
+        grid, gamma = None, linear._float_rates()
+    if not np.all(np.isfinite(gamma)):
+        raise ValueError("diagram ODE requires finite drift rates")
+    isotropic = linear.is_iso_R
+    n = system.n_components
+    if isotropic:
+        gamma = gamma[..., :1]
+    elif gamma.shape[-1] != n:
+        raise ValueError("diagram ODE requires one drift rate per component")
+
+    unit = frexp(duration)[1] - 1 if duration else 0
+    # A unit spans at most a few e-folding times. Using the whole
+    # horizon on a long curve would shrink the saturated stage states.
+    if temporal.lam:
+        if duration / float(temporal.sigma_t) > _MAX_EVALUATIONS / 12:
+            raise ValueError("diagram ODE cannot resolve this OU rate within its explicit step budget")
+        unit = min(unit, frexp(temporal.sigma_t)[1] + 1)
+    if max_rate := float(np.max(np.abs(gamma))):
+        unit = min(unit, 2 - frexp(max_rate)[1])
+
+    def elapsed(values):
+        with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+            result = np.ldexp(values - origin, -unit)
+        if not np.all(np.isfinite(result)):
+            raise ValueError("diagram ODE cannot represent the time span; rescale the clock")
+        return result
+
+    physical_times, inverse = np.unique(np.append(times, origin), return_inverse=True)
+    normalized = elapsed(physical_times)
+    if np.any(np.diff(normalized) <= 0):
+        raise ValueError("diagram ODE cannot resolve distinct observation times; use a nearer time origin")
+    normalized = normalized[inverse[:-1]].reshape(times.shape)
+    with np.errstate(over="ignore", under="ignore"):
+        scaled_gamma = np.ldexp(gamma, unit)
+    if np.any((scaled_gamma == 0) & (gamma != 0)):
+        raise ValueError("diagram ODE cannot represent the normalized drift rates")
+    rate_spline = None
+    max_step = np.inf
+    if grid is not None:
+        knots = elapsed(grid)
+        if np.any(np.diff(knots) <= 0):
+            raise ValueError("diagram ODE cannot resolve the native rate spline; use a nearer time origin")
+        # Fit the same native cubic through the same samples in elapsed
+        # coordinates. This avoids dimensional spline derivatives at tiny units.
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                rate_spline = CubicSpline(knots, scaled_gamma, axis=0)
+        except FloatingPointError as exc:
+            raise ValueError("diagram ODE cannot represent the normalized rate spline") from exc
+        max_step = _rate_step_bound(
+            [PPoly.construct_fast(rate_spline.c[:, :, i].copy(), knots)
+             for i in range(gamma.shape[1])],
+            0., float(np.max(normalized)),
+        )
+        if float(np.max(normalized)) / max_step > _MAX_EVALUATIONS / 12:
+            raise ValueError("diagram ODE cannot resolve the rate spline within its explicit step budget")
+
+    # The normalized OU auxiliary has the same units as its physical leg,
+    # so its open-line transfer coefficient remains one in this clock.
+    beta = ldexp(1.0, unit) / temporal.sigma_t if temporal.lam else 0.
+    if temporal.lam and beta == 0:
+        raise ValueError("diagram ODE cannot represent the normalized OU rate")
+
+    def rates(values):
+        values = np.atleast_1d(values)
+        at_times = rate_spline(values).T if rate_spline is not None else scaled_gamma[:, None]
+        all_components = np.broadcast_to(at_times, (n, values.size))
+        return np.concatenate((all_components, np.full((1, values.size), beta)), axis=0)
+
+    return normalized, unit, rates, beta, max_step, isotropic
+
+
+def _covariance_model(system, times, rtol, atol):
     kernel = system.noise.kappa2
     sigma = system.noise.sigma2
     if (type(system.linear) is not DiagonalA or system.explicit_R is not None
@@ -328,38 +430,13 @@ def _covariance_model(system, horizon, rtol, atol):
             or any(type(v) is not LocalVertex or callable(v.coupling) or v.n_legs != 3
                    for v in system.vertices)):
         raise ValueError("diagram ODE requires static local quadratic drift vertices")
-    system._require_gamma_grid(horizon)
-    response = system._r_callable()
-    n = system.n_components
-    rate_spline = None
-    max_step = np.inf
-    if type(response) is _StaticIsoR:
-        constant = np.full(n, response.gamma)
-    elif type(response) is _StaticMatR:
-        constant = response.gamma_arr
-    elif type(response) in (_TimeDepIsoR, _TimeDepMatR):
-        primitive = [response.gamma_spline] * n if type(response) is _TimeDepIsoR else response.splines
-        splines = [spline.derivative() for spline in primitive]
-        coefficients = np.stack([spline.c for spline in splines], axis=-1)
-        if not np.all(np.isfinite(coefficients)):
-            raise ValueError("diagram ODE requires finite rate splines")
-        rate_spline = PPoly(coefficients, splines[0].x, extrapolate=True)
-        max_step = _rate_step_bound(splines, system.t_min, horizon)
-        constant = None
-    else:
-        raise ValueError("diagram ODE requires native diagonal response")
-    if constant is not None and not np.all(np.isfinite(constant)):
-        raise ValueError("diagram ODE requires finite drift rates")
-    if (horizon - system.t_min) / max_step > _MAX_EVALUATIONS / 12:
-        raise ValueError("diagram ODE cannot resolve the rate spline within its explicit step budget")
-    color = float(kernel.temporal.lam != 0)
-    beta = color / kernel.temporal.sigma_t
-    if beta * (horizon - system.t_min) > _MAX_EVALUATIONS / 12:
-        raise ValueError("diagram ODE cannot resolve this OU rate within its explicit step budget")
     if not np.isfinite(kernel.temporal.lam) or kernel.temporal.lam < 0:
         raise ValueError("diagram ODE requires finite nonnegative OU amplitude")
-    amplitude_input = 0.0 if sigma is None else sigma.amplitude
-    if np.iscomplexobj(amplitude_input):
+    times, unit, rates, beta, max_step, scalar_response = _scaled_clock(system, times, kernel.temporal)
+    n = system.n_components
+    color = float(kernel.temporal.lam != 0)
+    amplitude_input = np.asarray(0.0 if sigma is None else sigma.amplitude)
+    if _has_complex_values(amplitude_input):
         raise ValueError("diagram ODE requires real white noise")
     white_amount = np.asarray(amplitude_input, dtype=float)
     white = np.full(n, white_amount.item()) if white_amount.ndim == 0 else white_amount.diagonal()
@@ -368,36 +445,54 @@ def _covariance_model(system, horizon, rtol, atol):
     if white_amount.ndim == 2 and not np.array_equal(white_amount, np.diag(white)):
         raise ValueError("diagram ODE does not support component-mixing white noise")
 
-    def rates(times):
-        times = np.atleast_1d(times)
-        gamma = rate_spline(times).T if rate_spline is not None else np.broadcast_to(
-            constant[:, None], (n, times.size),
-        )
-        return np.concatenate((gamma, np.full((1, times.size), beta)), axis=0)
+    white_source = (white != 0).astype(float)
 
     def base_rhs(t, values):
         p, q, w = values.reshape(3, n)
         gamma = rates(t)[:-1, 0]
-        return np.concatenate((2 * (q - gamma * p), color - (gamma + beta) * q, 1 - 2 * gamma * w))
+        return np.concatenate((
+            2 * (q - gamma * p), color - (gamma + beta) * q, white_source - 2 * gamma * w,
+        ))
+
+    # Colored noise carries two factors of the time unit and white noise
+    # carries one. Apply them as binary exponents before choosing a scale
+    # for each OU/white channel. Neither lambda*T**2 nor T**2 need fit
+    # into a float on their own.
+    lam, lam_exp = frexp(kernel.temporal.lam)
 
     @lru_cache
     def noise_channel(component, distance):
         spatial = float(kernel.spatial(distance))
-        strength = float(kernel.temporal.lam * spatial)
-        if not np.isfinite(spatial) or not np.isfinite(strength):
+        if not np.isfinite(spatial):
             raise ValueError("diagram ODE requires finite spatial covariance factors")
-        if strength == 0 and spatial != 0 and kernel.temporal.lam != 0:
-            raise ValueError("diagram ODE cannot represent the colored covariance without rescaling")
-        scale = max(abs(strength), float(white[component]))
-        channel = None if scale == 0 else (
-            component, strength / scale, white[component] / scale,
-        )
-        return channel, scale
+        spatial, spatial_exp = frexp(spatial)
+        colored, colored_exp = frexp(lam * spatial)
+        colored_exp += lam_exp + spatial_exp + 2 * unit
+        impulse, impulse_exp = frexp(float(white[component]))
+        impulse_exp += unit
+        scales = [exponent for amplitude, exponent in ((colored, colored_exp), (impulse, impulse_exp))
+                  if amplitude]
+        if not scales:
+            return None, 0
+        scale_exp = max(scales)
+        strength = ldexp(colored, colored_exp - scale_exp)
+        white_strength = ldexp(impulse, impulse_exp - scale_exp)
+        if (colored and not strength) or (impulse and not white_strength):
+            raise ValueError("diagram ODE covariance channels have incompatible numerical scales")
+        return (component, strength, white_strength), scale_exp
 
-    base = None if horizon == system.t_min else _checked_solve(
-        base_rhs, (system.t_min, horizon), np.zeros(3 * n), rtol=rtol, atol=atol, dense_output=True,
-        max_step=max_step,
-    ).sol
+    # Close to the origin the two time integrations and two covariances
+    # give a fourth-order zero for white noise and up to sixth order for OU.
+    # Subnormal stage states cannot be made accurate by restoring their
+    # diagram's binary amplitude exponent after integration.
+    earliest = float(np.min(times, where=times > 0, initial=np.inf))
+    onset_degree = 6 if color else 4
+    if (color or np.any(white_source)) and earliest < np.finfo(float).tiny ** (1 / onset_degree):
+        raise ValueError(
+            "diagram ODE observation times span too many scales; "
+            "group observations by elapsed time or use quadrature for widely separated pairs"
+        )
+    base = _dense_solve(base_rhs, times, np.zeros(3 * n), rtol=rtol, atol=atol, max_step=max_step)
 
     def covariances(keys):
         if not keys:
@@ -414,9 +509,8 @@ def _covariance_model(system, horizon, rtol, atol):
 
         return lookup
 
-    scalar_response = type(response) in (_StaticIsoR, _TimeDepIsoR)
     isotropic = {"R": scalar_response, "C": scalar_response and bool(np.all(white == white[0]))}
-    return rates, covariances, noise_channel, isotropic, max_step
+    return times, unit, rates, covariances, noise_channel, isotropic, max_step
 
 
 def solve_diagram_curve(
@@ -433,7 +527,8 @@ def solve_diagram_curve(
     The ODE realizes native diagonal linear evolution, zero initial field,
     separable OU noise and optional component-diagonal constant white
     noise. It accepts static local quadratic drift and moment or connected
-    expansions of two physical fields.
+    expansions of two physical fields. Solver tolerances apply in elapsed
+    time units and to internally scaled states.
     """
     system = expansion.system
     observable = expansion.observable_repr
@@ -441,11 +536,13 @@ def solve_diagram_curve(
             or expansion.target not in ("moment", "connected")
             or 2 not in expansion.orders):
         raise ValueError("diagram ODE requires an order-2 moment or connected two-point expansion")
-    if np.iscomplexobj(times):
+    times = np.asarray(times)
+    if _has_complex_values(times):
         raise ValueError("diagram ODE observation times must be real")
     times = np.asarray(times, dtype=float)
     if (times.ndim != 2 or times.shape[1] != 2 or not len(times)
-            or not np.all(np.isfinite(times)) or np.any(times < system.t_min)):
+            or not np.isfinite(system.t_min) or not np.all(np.isfinite(times))
+            or np.any(times < system.t_min)):
         raise ValueError("diagram ODE requires a nonempty (n, 2) array of times at or after t_min")
     if not (np.isfinite(rtol) and np.isfinite(atol) and rtol > 0 and atol > 0):
         raise ValueError("diagram ODE tolerances must be finite and positive")
@@ -455,16 +552,29 @@ def solve_diagram_curve(
     if len(set(names)) != 2 or set(positions) != set(names):
         raise ValueError("diagram ODE positions must name both distinct external labels")
     terms = expansion.diagrams(2)
-    rates, make_covariances, noise_channel, isotropic, max_step = _covariance_model(
-        system, float(np.max(times)), rtol, atol,
+    times, unit, rates, make_covariances, noise_channel, isotropic, max_step = _covariance_model(
+        system, times, rtol, atol,
     )
     out = np.zeros((len(times), len(terms)))
+    if not terms or not np.any(times):
+        return out
+
+    # The dimensionless vertex F*T absorbs the change of integration measure.
+    # Scale the couplings before multiplying them in the diagram weight.
+    try:
+        with np.errstate(over="raise", invalid="raise", under="raise"):
+            cv = {
+                name: np.ldexp(value.real, unit) + 1j * np.ldexp(value.imag, unit)
+                for name, value in system.build_coupling_values().items()
+            }
+    except FloatingPointError as exc:
+        raise ValueError("diagram ODE cannot represent the normalized vertex couplings") from exc
     for i in range(2):
         subset = np.flatnonzero(times[:, i] < times[:, 1 - i] if i else times[:, 0] <= times[:, 1])
-        if not subset.size or not terms:
+        if not subset.size:
             continue
         prefix, suffix, seeds, jump, outputs, keys, exponents = _compile(
-            terms, system, fixed, positions, names[i], names[1 - i], noise_channel, isotropic,
+            terms, system, cv, fixed, positions, names[i], names[1 - i], noise_channel, isotropic,
         )
         if not seeds:
             continue
@@ -474,19 +584,18 @@ def solve_diagram_curve(
         after_shape = len(suffix.damping)
         pref_rhs = prefix.compile()
         suff_rhs = suffix.compile()
+        block_sizes = np.diff(np.r_[suffix.block_starts, after_shape])
+        block_for_row = np.repeat(np.arange(len(block_sizes)), block_sizes)
         mark = _Map.from_edges(after_shape, pref_shape, jump)
         finish = _Map.from_edges(len(terms), after_shape, outputs)
         z0 = np.zeros(pref_shape)
         z0[seeds] = 1.0
-        pre = (
-            _checked_solve(
-                lambda t, z: pref_rhs(z[:, None], rates(t), covariances(t)).ravel(),
-                (system.t_min, max(first)), z0, rtol=rtol, atol=atol, dense_output=True,
-                max_step=max_step,
-            ).sol if max(first) > system.t_min else None
+        pre = _dense_solve(
+            lambda t, z: pref_rhs(z[:, None], rates(t), covariances(t)).ravel(),
+            first, z0, rtol=rtol, atol=atol, max_step=max_step,
         )
         # Normalize the independent post-mark intervals to one clock. Each
-        # column evolves only at physical times inside its own interval.
+        # column evolves only at elapsed times inside its own interval.
         for start in range(0, len(subset), _BATCH_SIZE):
             sl = slice(start, start + _BATCH_SIZE)
             ends = last[sl]
@@ -497,16 +606,22 @@ def solve_diagram_curve(
             )
             state = mark(start_state, covariances(begins))
             if np.any(widths):
+                # The suffix is homogeneous and its causal sectors are
+                # independent. Set the absolute tolerance on the scale of
+                # each sector's marked seed, even for very unequal observations.
+                scale = np.maximum.reduceat(np.abs(state), suffix.block_starts, axis=0)[block_for_row]
+                scale[scale == 0] = 1.
+
                 def rhs(s, values):
                     now = (1 - s) * begins + s * ends
                     derivative = suff_rhs(values.reshape(state.shape), rates(now), covariances(now))
                     return (derivative * widths).ravel()
 
                 sol = _checked_solve(
-                    rhs, (0, 1), state.ravel(), rtol=rtol, atol=atol, t_eval=(1,),
+                    rhs, (0, 1), (state / scale).ravel(), rtol=rtol, atol=atol, t_eval=(1,),
                     max_step=max_step / float(np.max(widths)),
                 )
-                state = sol.y[:, -1].reshape(state.shape)
+                state = sol.y[:, -1].reshape(state.shape) * scale
             with np.errstate(over="ignore", under="ignore"):
                 out[subset[sl]] = np.ldexp(finish(state, covariances(ends)).T, exponents)
     if not np.all(np.isfinite(out)):

@@ -205,6 +205,45 @@ def test_four_mode_two_time_order_two_against_markov_hierarchy():
     assert got == pytest.approx(want, rel=0, abs=1e-11)
 
 
+def test_sampled_carma_validates_the_final_positive_spectrum():
+    frequency = np.linspace(0., 30., 401)
+    density = np.sqrt(2*np.pi)*(np.exp(-frequency**2/2) + .1*np.exp(-frequency**2/200))
+    tolerance = 1e-5
+    fitted = compress_spectrum(frequency, density, scale=1., sample_rtol=tolerance)
+    residual = np.max(abs(fitted.spectrum(frequency) - density)) / np.max(density)
+    assert fitted.sample_rel_error == residual
+    assert 0 <= residual <= tolerance
+    assert fitted.eps_sup is None
+    assert fitted.n_modes <= 12
+    assert not fitted.has_diagonal_cusp
+
+    with pytest.raises(ValueError, match="cannot meet sample_rtol"):
+        compress_spectrum(frequency, density, scale=1., max_modes=2, sample_rtol=tolerance)
+
+
+def test_sampled_ou_with_one_state_and_an_independent_frequency_scale():
+    frequency = np.linspace(0., 30., 401)
+    density = 2/(1+frequency**2)
+    for scale, budget in ((.5, 1), (1., 12)):
+        fitted = compress_spectrum(
+            frequency, density, scale=scale, max_modes=budget, zero_cusp=False,
+        )
+        assert fitted.n_modes == 1
+        assert fitted.sample_rel_error < 1e-13
+        assert fitted.eps_sup is None
+        lag = np.array([0., .5, 2.])
+        np.testing.assert_allclose(fitted(lag), np.exp(-lag), rtol=1e-13, atol=0.)
+
+
+def test_native_damped_cosine_retains_physical_detuning():
+    width = .7
+    for carrier in (999990.1/width, 1000010.1/width):
+        fitted = compress_temporal(DampedCosineTemporal(lam=1., sigma_t=width, omega=carrier))
+        frequency = carrier + np.array([-1.285, -.25, 0., .4, 2.])/width
+        want = width/(1 + ((frequency-carrier)*width)**2) + width/(1 + ((frequency+carrier)*width)**2)
+        np.testing.assert_allclose(fitted.spectrum(frequency), want, rtol=1e-13, atol=0.)
+        np.testing.assert_array_equal(fitted.spectrum(-frequency), fitted.spectrum(frequency))
+
 
 def test_spectral_scales_and_invalid_real_inputs():
     wide = compress_temporal(ExponentialTemporal(lam=1., sigma_t=1e308))
@@ -226,8 +265,10 @@ def test_spectral_scales_and_invalid_real_inputs():
             assert resonant(1/pole) == pytest.approx(kernel(1/pole), rel=1e-13, abs=0.)
 
     omega = np.linspace(0., 1., 40)
-    with pytest.raises(ValueError, match="must be real"):
-        compress_spectrum(omega, np.ones_like(omega) + 1j, scale=1., max_modes=4)
+    for dtype in (complex, object):
+        invalid = np.full(omega.shape, np.complex128(1 + 1j), dtype=dtype)
+        with pytest.raises(ValueError, match="must be real"):
+            compress_spectrum(omega, invalid, scale=1., max_modes=4)
     with pytest.raises(ValueError, match="must be real"):
         wide.covariance(.8, GaussianSpatial(.9), sigma2=1. + 1j)
     cf = wide.covariance(.8, GaussianSpatial(.9))
