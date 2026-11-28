@@ -162,6 +162,14 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "peak <= budget + 16 KiB + 512 bytes per einsum operand for Python objects (measured "
         "excess at most 21040 bytes, 32 operands); exact equality of ranges",
     ),
+    "tests/test_resum.py": (
+        "Workflow and YAML",
+        "Borel–Padé bands for quartic OU, exact ray projection, ensemble and bootstrap "
+        "refusals, and resummed YAML output",
+        "finite-volume Fokker–Planck, tagged Itô moment hierarchy, and factorial growth",
+        "coefficient agreement 1e-8 (quartic OU) and 1e-12 (two vertex ray), "
+        "band coverage with half-width below 3%, positive-axis pole mutation",
+    ),
     "tests/test_resource_controls.py": (
         "Workflow and YAML",
         "pure configuration resource scopes and conditional/bypass statuses; connected dry-run target",
@@ -253,10 +261,12 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Symbolic engine",
         "occurrence-connected targets, hyperedge ownership, early arity pruning, "
         "label collisions, normalized formal cumulants, scalar coupling indices, "
-        "cache/YAML separation and structural-zero scans",
-        "independent moment partitions, formal vacuum normalization and analytic "
-        "nonlinear moment coefficients; frozen default-source probes",
-        "exact ordered structure; explicit absolute and relative numerical tolerances",
+        "cache/YAML separation, structural-zero scans and weak-noise tree selection",
+        "independent moment partitions, formal vacuum normalization, analytic "
+        "nonlinear moment coefficients, independent two-component Itô cumulants "
+        "and frozen default-source probes",
+        "Exact ordered structure. Absolute tolerance of 1e-8 for weak-noise "
+        "coefficients and loop controls. Explicit tolerances in other cases.",
     ),
     "tests/test_quadratic_mixed_exactness.py": (
         "Finite Gaussian observables",
@@ -1593,6 +1603,15 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "raw-vertex path",
         "exact / 2e-4",
     ),
+    "tests/test_variational_perturbation.py": (
+        "Workflow and YAML",
+        "scalar and asymmetric matrix delta coefficients, compensating drift, "
+        "real stationary point selection, functional order-one FAC, "
+        "dynamic-rate cache reuse and process-parallel evaluation",
+        "tagged Itô moment generator, damping derivative, finite-volume "
+        "Fokker–Planck and scalar Hartree ODE",
+        "1e-8 coefficients, 1e-7 derivative, 1% FP, 1e-10 Hartree",
+    ),
     "tests/test_workflow.py": (
         "Workflow and YAML",
         "System / Expansion / Propagators / SweepResult surface; end-to-end "
@@ -2181,6 +2200,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_r_cache_mismatch.py": "exact_analytic",
     "tests/test_rate_spline_limits.py": "exact_analytic",
     "tests/test_repo_hygiene.py": "none",
+    "tests/test_resum.py": "independent_code",
     "tests/test_resource_compare.py": "self_consistency",
     "tests/test_resource_controls.py": "none",
     "tests/test_quenched_spectral.py": "exact_analytic",
@@ -2224,6 +2244,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_validation_lower_v042.py": "independent_code",
     "tests/test_validation_worker.py": "self_consistency",
     "tests/test_value_certificate.py": "exact_analytic",
+    "tests/test_variational_perturbation.py": "independent_code",
     "tests/test_vectorized_r_time.py": "self_consistency",
     "tests/test_version_compare.py": "exact_analytic",
     "tests/test_wick.py": "exact_analytic",

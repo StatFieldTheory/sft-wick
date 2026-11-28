@@ -72,6 +72,43 @@ Finite input cumulants and a formal expansion establish neither a realizable
 probability law nor convergence of the series. An absorbed-response callable
 must implement its declared R-contracted kernel.
 
+Selecting a weak-noise order
+----------------------------
+
+A ``DiagramTerm.noise_power`` gives the power of :math:`\epsilon` under
+the following scaling of the supplied MSR action. A covariance line
+carries one power. A vertex with :math:`q` response legs carries
+:math:`q-1` powers. For example, a third input cumulant has power two,
+and a fourth input cumulant has power three. A response line carries
+zero powers, including when it is absorbed into a cumulant kernel.
+
+This grading treats the complete Gaussian covariance, including any
+initial Gaussian covariance, as proportional to :math:`\epsilon`.
+Coefficients of one-response vertices in the lowered Itô action have
+power zero. For a coupling shared by the noise and the lowered drift,
+the grade therefore refers to this action convention.
+
+Use an inclusive cap on a connected expansion::
+
+    tree_variance = system.expand(
+        ("phi_a(t)", "phi_a(s)"),
+        orders=[0, 1],
+        target="connected",
+        max_noise_power=1,
+    )
+
+For scalar Gaussian noise and a cubic drift vertex, this keeps the bare
+variance and removes the first loop correction, which has noise power
+two. With only physical source insertions and at least one response leg
+per action vertex, a connected graph with :math:`n` source insertions
+and :math:`L` loops has power :math:`n-1+L`. The example uses
+:math:`n=2` to select the tree contribution.
+
+The cap is applied to the completed expansion, including when loaded
+from cache. Its diagram records, symbolic expression and numerical
+evaluation use the same selected terms. A count certificate describes
+the full expansion before selection.
+
 Structural zeros in scans
 -------------------------
 

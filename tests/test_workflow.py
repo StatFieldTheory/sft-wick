@@ -247,6 +247,21 @@ def test_invalid_expansion_request_precedes_rate_sampling(demo1_system, method):
             call(("phi_a(x)", "phi_b(y)"), **{order: 1, **invalid})
 
 
+def test_max_noise_power_validation_and_zero_grade_response(demo1_system):
+    phi, psi = demo1_system.build_fields()
+    observable = (phi("a", "x"), psi("b", "y"))
+    opts = {"orders": 0, "target": "connected", "progress": False}
+    for invalid in (True, np.bool_(False), 1.0, "1"):
+        with pytest.raises(TypeError, match="max_noise_power"):
+            demo1_system.expand(observable, max_noise_power=invalid, **opts)
+    with pytest.raises(ValueError, match="non-negative"):
+        demo1_system.expand(observable, max_noise_power=-1, **opts)
+    with pytest.raises(ValueError, match="target='connected'"):
+        demo1_system.expand(observable, **{**opts, "target": "moment"}, max_noise_power=0)
+    response = demo1_system.expand(observable, max_noise_power=np.int64(0), **opts)
+    assert [term.noise_power for term in response.diagrams(0)] == [0]
+
+
 def test_unpairable_stream_preserves_custom_component_binding(demo1_system):
     class ScopedIndex(str):
         __hash__ = str.__hash__

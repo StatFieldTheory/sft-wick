@@ -302,6 +302,10 @@ class SweepResult:
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
+    _method: str | None = field(default=None, repr=False, compare=False)
+    # Kept off the public table so existing sweep outputs have the same
+    # columns. IDs are unique within a perturbative order, not across them.
+    _vertex_degrees: dict | None = field(default=None, repr=False, compare=False)
 
     def to_dataframe(self):
         """Convert to a :class:`pandas.DataFrame`.  Requires pandas.

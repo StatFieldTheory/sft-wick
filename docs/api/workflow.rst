@@ -14,6 +14,45 @@ Top-level system object
    :show-inheritance:
    :member-order: bysource
 
+Optimised perturbation
+----------------------
+
+Use ``system.with_variational_shift(omega)`` with ``DiagonalA`` to
+move a real diagonal rate into the bare response. The method adds
+the same rate with the opposite sign to the physical drift as the
+rank-two vertex ``W_opt``. All vertices in the shifted expansion
+carry one power of the auxiliary parameter :math:`\delta`. At
+:math:`\delta=1`, the shift and its compensating vertex cancel in
+the SDE. A scalar shift applies to all components. A vector can shift
+each diagonal rate independently.
+
+The shifted object has its own propagators. Use it for both
+``shifted.expand(...)`` and ``shifted.propagators(...)``. If you supply
+a covariance through a closed form, use the shifted response in that
+covariance. A cumulant whose kernel already includes the original
+response must be supplied as a bare cumulant before applying a shift.
+
+For a scalar constant shift, ``sft_wick.resum.select_fac`` chooses a
+root of the last coefficient. ``sft_wick.resum.select_pms`` chooses a
+zero of the supplied derivative of the truncated sum. For a static
+shift :math:`\Omega` and coefficient :math:`c_k`, the sum's derivative
+is the bare damping derivative of the last coefficient
+:math:`\partial_{(\gamma+\Omega)} c_K` at fixed interaction tensors.
+This follows because the derivative of the compensating vertex
+cancels the response derivative one order lower. Use
+``shifted.sensitivity(..., {"damping": ("gamma", 0)}, orders=[K])``
+for that derivative in a one-component system.
+Both selectors report whether the requested condition has a
+resolved root on the queried interval.
+
+For the scalar quartic SDE with zero initial state and white noise,
+``sft_wick.resum.hartree_shift(gamma, g, variance_rate, t_min=...)``
+gives the time-dependent shift for which the first-order variance
+correction vanishes at every time. Pass that callable to
+``with_variational_shift``. Set ``DiagonalA.t_max_cache`` and
+``n_grid_cache`` to cover the requested times and resolve the varying
+rate. Constant shifts keep the static response route.
+
 Specification objects
 ---------------------
 

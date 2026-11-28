@@ -1007,7 +1007,7 @@ Every config has five top-level blocks (``output`` is optional):
    expand: {...}        # diagram enumeration: observable, orders, flags
    propagators: {...}   # C-cache build: t_max, grid, c_method, hooks
    sweep: {...}         # numerical evaluation: grid, integrator, parallel
-   output: [...]        # optional: emit table / npz / plot artefacts
+   output: [...]        # optional: emit table / npz / plot / resummed outputs
 
 Annotated full example
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -2115,7 +2115,7 @@ samples than a large production run and do not certify its memory peak.
 Section reference: ``output`` (optional list of plugins)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Each list entry is a ``{type: <kind>, path: ..., ...}`` dict. Three kinds today:
+Each list entry is a mapping with a ``type`` and type-specific fields.
 
 .. code-block:: yaml
 
@@ -2124,9 +2124,52 @@ Each list entry is a ``{type: <kind>, path: ..., ...}`` dict. Three kinds today:
      - {type: npz,    path: results.npz}                       # raw arrays
      - {type: plot,   path: result.png,
         x: y, hue: order, facet_col: t_final}                  # matplotlib facet grid
+     - {type: resummed, epsilon: 1.0, ray: {F: 1}, path: result.json}
 
 ``npz`` and ``plot`` entries require ``path``, and ``plot`` requires
-``x``; both are checked when the file is loaded, before the sweep runs.
+``x``. A ``resummed`` entry requires ``epsilon``, the expansion
+parameter at which to evaluate the series. All three requirements are
+checked when the file is loaded.
+
+Series diagnostics and resummation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The resummed output writes one Borel–Padé estimate per sweep point. It
+includes the band, the contributing approximants, their pole diagnostics,
+and the reason for a refusal when the data do not support a value. The
+ordinary table and the return value of ``run_workflow`` still contain
+perturbative coefficients.
+
+Supply consecutive perturbative orders starting at zero. For
+Gauss–Legendre, enable ``sweep.gl_error`` or set
+``sweep.n_gauss: auto`` to get coefficient error estimates from
+quadrature refinement. By default the perturbative order is the power
+of ``epsilon``. A sweep with multiple named vertices requires a ray.
+For example, ``{F: 1, K: 2}`` multiplies the configured bare
+tensors by ``epsilon`` and ``epsilon**2`` respectively. Each occurrence
+counts. Terms beyond the largest power fully determined by the sweep
+are omitted.
+
+In Python the same post-processing is available explicitly:
+
+.. code-block:: python
+
+   from sft_wick.resum import SeriesData, borel_pade, domb_sykes, optimal_truncation
+
+   data = SeriesData.from_sweep(sweep, key={"t_final": 2.0}, ray={"F": 1})
+   result = borel_pade(data, 1.0)
+   growth = domb_sykes(data)
+   truncated = optimal_truncation(data, 1.0)
+
+``SeriesData(coeffs, errors)`` also accepts direct coefficient arrays.
+Coefficients start at order zero and use the same convention as a
+polynomial in ``epsilon``. The band encloses the accepted approximants
+with their quadrature and pole ambiguities and includes a parametric
+bootstrap of supplied numerical errors. Pole diagnostics include narrow
+peaks from complex conjugate pairs close to the integration contour.
+The bootstrap assumes
+independent errors between coefficients. The band measures agreement
+under these diagnostics and need not cover unknown truncation bias.
 
 .. _integrator-choice:
 

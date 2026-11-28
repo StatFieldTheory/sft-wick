@@ -255,6 +255,28 @@ class DiagramTerm:
             item for item in self.summation_indices if item[0] not in prop_idx_set
         )
 
+    @property
+    def noise_power(self) -> int:
+        """Formal weak-noise power of the diagram in the supplied MSR action.
+
+        A covariance line contributes one power and a vertex with q response
+        legs contributes q - 1. All covariance contributions, including
+        initial Gaussian fluctuations, scale together. The coefficients of
+        the lowered one-response drift vertices are held fixed.
+
+        Each response vertex leg consumes one R line, including an absorbed
+        R. Subtract the observable's response legs and one per vertex from
+        the total R count to sum q - 1 over all vertices. A collected
+        coupling monomial represents each vertex by one symbol.
+        """
+        covariance_lines = sum(prop.kind == "C" for prop in self.propagators)
+        return (
+            covariance_lines
+            + self.n_response
+            - self.n_external_response
+            - _coupling_vertex_count(self.coupling_sum)
+        )
+
     def spatial_topology(self) -> list[tuple[str, str, str]]:
         """Return ``(kind, spatial_left, spatial_right)`` for each propagator."""
         return [(p.kind, p.spatial_left, p.spatial_right) for p in self.propagators]
@@ -584,6 +606,24 @@ def _leaves(expr: Expr) -> list[Expr]:
 
     walk(expr)
     return found
+
+
+def _coupling_vertex_count(expr: Expr) -> int:
+    """A coupling monomial contains one symbol for each vertex occurrence."""
+    if isinstance(expr, Symbol):
+        return 1
+    if isinstance(expr, Product):
+        return sum(_coupling_vertex_count(factor) for factor in expr.factors)
+    if isinstance(expr, Sum):
+        counts = {
+            _coupling_vertex_count(term) for term in expr.terms if not _is_zero(term)
+        }
+        if len(counts) > 1:
+            raise ValueError("a diagram's coupling sum has mixed vertex counts")
+        return next(iter(counts), 0)
+    if isinstance(expr, (SumOverIndex, IntegralOver)):
+        return _coupling_vertex_count(expr.body)
+    return 0
 
 
 def _symbols_in(expr: Expr) -> list[Symbol]:

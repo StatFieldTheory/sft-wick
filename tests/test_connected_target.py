@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import pickle
 from contextlib import closing
 from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.linalg import solve_continuous_lyapunov
 
 import sft_wick as sw
 from sft_wick._connected import ConnectedIncidence
@@ -381,6 +384,272 @@ def _system():
             )
         ),
     )
+
+
+def _white_ou_system(rate, sigma2, t_min):
+    return sw.System(
+        field=sw.FieldSpec("phi", n_components=1),
+        linear=sw.DiagonalA(gamma=[rate]),
+        noise=sw.GaussianNoise(
+            kappa2=sw.SeparableTranslation(
+                temporal=sw.ExponentialTemporal(lam=0.0, sigma_t=1.0),
+                spatial=sw.ExponentialSpatial(sigma_x=1.0),
+            ),
+            sigma2=sw.ConstantImpulse(amplitude=sigma2),
+        ),
+        t_min=t_min,
+    )
+
+
+@pytest.mark.parametrize("rank", [3, 4])
+@pytest.mark.parametrize("absorbed", [False, True], ids=["bare", "r_contracted"])
+def test_connected_compound_poisson_ou_noise_power(rank, absorbed):
+    rate, t_min, t_final = 0.67, 0.25, 1.55
+    intensity, mark, epsilon = 1.7, -0.72, 0.23
+    # Arrival rate intensity / epsilon and jump size epsilon * mark.
+    amplitude = intensity * mark**rank * epsilon ** (rank - 1)
+    labels = [f"x{k}" for k in range(rank)]
+    external_times = dict(zip(labels, t_final - 0.06 * np.arange(rank), strict=True))
+
+    def campbell(times):
+        # A common jump before the earliest observation contributes a
+        # product of decays to the joint cumulant.
+        earliest = min(times)
+        elapsed = earliest - t_min
+        tails = math.exp(-rate * sum(t - earliest for t in times))
+        return amplitude * tails * -math.expm1(-rank * rate * elapsed) / (rank * rate)
+
+    def contracted(_positions, times):
+        return np.full((1,) * rank, campbell(times))
+
+    vertex = sw.NonLocalVertex(
+        "K",
+        order=rank,
+        coupling=contracted if absorbed else np.full((1,) * rank, amplitude),
+        equal_time=not absorbed,
+        already_R_contracted=absorbed,
+    )
+    system = replace(
+        _white_ou_system(rate, intensity * mark**2 * epsilon, t_min),
+        nonlocal_vertices=[vertex],
+    )
+    props = system.propagators(t_max=t_final + 0.2, n_grid_t=12, progress=False)
+    obs = tuple(f"phi({label})" for label in labels)
+    options = dict(
+        positions=dict.fromkeys(labels, 0.0),
+        t_final=t_final,
+        external_times=external_times,
+        method="gauss_legendre",
+        n_gauss=12,
+    )
+    below = system.expand(
+        obs, [0, 1], target="connected", max_noise_power=rank - 2, progress=False
+    )
+    at = system.expand(
+        obs, [0, 1], target="connected", max_noise_power=rank - 1, progress=False
+    )
+    assert below.diagrams(0) == below.diagrams(1) == []
+    assert below.evaluate(props, **options).by_order == {0: 0.0, 1: 0.0}
+    terms = at.diagrams(1)
+    assert at.diagrams(0) == []
+    assert len(terms) == 1 and terms[0].noise_power == rank - 1
+    assert at.evaluate(props, **options).total == pytest.approx(
+        campbell(external_times.values()), rel=1e-11, abs=1e-13
+    )
+
+
+@pytest.mark.parametrize("routing", ["enumerate", "multiplicity"])
+def test_connected_gaussian_quartic_ou_noise_power_filters_tadpole(routing, tmp_path):
+    t_min, t_final, rate, sigma2, coupling = 0.3, 1.7, 0.75, 0.35, 0.4
+    elapsed = t_final - t_min
+    decay = math.exp(-2 * rate * elapsed)
+    bare = sigma2 * -math.expm1(-2 * rate * elapsed) / (2 * rate)
+    # Itô gives V1' = -2*rate*V1 - 6*coupling*V0**2 at first order
+    # in -coupling*phi**3, since the free Gaussian fourth moment is 3*V0**2.
+    correction = (
+        -6
+        * coupling
+        * (sigma2 / (2 * rate)) ** 2
+        * ((1 - decay**2) / (2 * rate) - 2 * elapsed * decay)
+    )
+    system = replace(
+        _white_ou_system(rate, sigma2, t_min),
+        vertices=[sw.LocalVertex("F", -coupling * np.ones((1,) * 4))],
+    )
+    props = system.propagators(t_max=t_final + 0.2, n_grid_t=12, progress=False)
+    obs = ("phi(x)", "phi(y)")
+    options = dict(
+        target="connected", routing=routing, cache_path=tmp_path, progress=False
+    )
+    point = dict(
+        positions={"x": 0.0, "y": 0.0},
+        t_final=t_final,
+        method="gauss_legendre",
+        n_gauss=12,
+    )
+    tree = system.expand(obs, [0, 1], max_noise_power=1, **options)
+    loop = system.expand(obs, [0, 1], max_noise_power=2, **options)
+    unfiltered = system.expand(obs, [0, 1], **options)
+    assert [dt.noise_power for dt in tree.diagrams(0)] == [1]
+    assert tree.diagrams(1) == []
+    assert tree.evaluate(props, **point).by_order == pytest.approx({0: bare, 1: 0.0})
+    assert loop.diagrams(1)
+    # Three lines on two observable nodes plus one drift vertex form a loop.
+    assert {len(dt.propagators) for dt in loop.diagrams(1)} == {3}
+    assert {dt.noise_power for dt in loop.diagrams(1)} == {2}
+    expected = {0: bare, 1: correction}
+    assert loop.evaluate(props, **point).by_order == pytest.approx(
+        expected, rel=1e-11, abs=1e-13
+    )
+    assert unfiltered.diagrams(1) == loop.diagrams(1)
+    assert unfiltered.evaluate(props, **point).by_order == pytest.approx(
+        expected, rel=1e-11, abs=1e-13
+    )
+
+
+@pytest.mark.parametrize("routing", ["enumerate", "multiplicity"])
+def test_connected_noise_power_shares_unfiltered_cache_and_filters_views(
+    routing, tmp_path
+):
+    system = replace(
+        _system(),
+        vertices=[
+            sw.LocalVertex("F", -np.ones((1,) * 4)),
+            sw.LocalVertex("G", -np.ones((1,) * 6)),
+        ],
+    )
+    observable = ("phi(x)", "phi(y)")
+    options = dict(
+        target="connected", routing=routing, cache_path=tmp_path, progress=False
+    )
+    capped = system.expand(observable, [1], max_noise_power=2, **options)
+    (cache,) = tmp_path.glob("expansion_*.joblib")
+    cached = cache.read_bytes()
+    empty = system.expand(observable, [1], max_noise_power=1, **options)
+    full = system.expand(observable, [1], **options)
+    assert list(tmp_path.glob("expansion_*.joblib")) == [cache]
+    assert cache.read_bytes() == cached
+
+    def info_couplings(expansion):
+        return {
+            vertex.coupling_symbol.name
+            for info in expansion.raw_result.diagrams_by_order[1]
+            for vertex in info.vertex_instances
+        }
+
+    assert {term.noise_power for term in full.diagrams(1)} == {2, 3}
+    assert info_couplings(full) == {"F", "G"}
+    assert "G" in full.raw_result.order(1).to_latex()
+    assert {term.noise_power for term in capped.diagrams(1)} == {2}
+    assert info_couplings(capped) == {"F"}
+    assert capped.raw_result.diagram_terms(1) == capped.diagrams(1)
+    latex = capped.raw_result.order(1).to_latex()
+    assert "F" in latex and "G" not in latex
+    total = capped.raw_result.total.to_latex()
+    assert "F" in total and "G" not in total
+    assert empty.diagrams(1) == empty.raw_result.diagram_terms(1) == []
+    assert empty.raw_result.diagrams_by_order[1] == []
+    assert empty.raw_result.order(1).to_latex() == "0"
+
+
+def test_connected_two_component_weak_noise_trees_against_ito_moments():
+    path = Path(__file__).resolve().parents[1] / "examples/reference/instanton_tree.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    t_min, t_final = data["interval"]
+    decay = np.array(data["decay"])
+    noise = {int(rank): np.array(tensor) for rank, tensor in data["noise_tensors"].items()}
+    stationary_covariance = solve_continuous_lyapunov(decay, noise[2])
+
+    def transition(t, s):
+        lag = np.asarray(t) - np.asarray(s)
+        first, second = np.exp(-decay[0, 0] * lag), np.exp(-decay[1, 1] * lag)
+        matrix = np.zeros(lag.shape + (2, 2))
+        matrix[..., 0, 0], matrix[..., 1, 1] = first, second
+        matrix[..., 0, 1] = -decay[0, 1] * (first - second) / (decay[1, 1] - decay[0, 0])
+        return matrix
+
+    def exact_covariance(_x, t, _y, s):
+        shared = np.minimum(t, s)
+        elapsed = transition(shared, t_min)
+        covariance = stationary_covariance - (
+            elapsed @ stationary_covariance @ elapsed.swapaxes(-1, -2)
+        )
+        return transition(t, shared) @ covariance @ transition(s, shared).swapaxes(-1, -2)
+
+    system = sw.System(
+        field=sw.FieldSpec("phi", 2),
+        linear=sw.ExplicitR(R_time=transition, iso_R=False, vectorized=True),
+        noise=sw.GaussianNoise(
+            kappa2=sw.SeparableTranslation(
+                temporal=sw.ExponentialTemporal(lam=0.0, sigma_t=1.0),
+                spatial=sw.ExponentialSpatial(sigma_x=1.0),
+            ),
+            sigma2=sw.ConstantImpulse(amplitude=noise[2]),
+        ),
+        vertices=[sw.LocalVertex("F", np.array(data["quadratic_drift"]))],
+        nonlocal_vertices=[
+            sw.NonLocalVertex(f"K{rank}", order=rank, coupling=noise[rank], equal_time=True)
+            for rank in (3, 4)
+        ],
+        t_min=t_min,
+    )
+    props = system.propagators(
+        t_max=t_final + 0.2, c_closed_form=exact_covariance,
+        c_closed_form_only=True, c_closed_form_vectorized=True,
+        diag_C=False, progress=False,
+    )
+    expand_options = dict(
+        target="connected", routing="multiplicity", diag_R=False,
+        diag_C=False, progress=False,
+    )
+    sectors_by_order = {3: (("K3", "F"), ()), 4: (("K4",), ("FK3", "F"))}
+    loop_rows = {
+        tuple(row["components"]): row["coefficient"] for row in data["loop"]["channels"]
+    }
+    for rank, (first_order, second_order) in sectors_by_order.items():
+        observable = tuple(f"phi_{letter}(x{k})" for k, letter in enumerate("abcd"[:rank]))
+        point = dict(
+            positions={f"x{k}": 0.0 for k in range(rank)}, t_final=t_final,
+            method="gauss_legendre", n_gauss=12,
+        )
+        tree = system.expand(observable, [1, 2], max_noise_power=rank - 1, **expand_options)
+        full = system.expand(observable, [1, 2], **expand_options)
+        assert {term.noise_power for order in (1, 2) for term in tree.diagrams(order)} == {
+            rank - 1
+        }
+        for order, sectors in [(1, first_order), (2, second_order)]:
+            assert tree.by_vertex_type(order).keys() == set(sectors)
+            full_graphs = [
+                record.to_feynman_diagram() for record in full.raw_result.diagrams_by_order[order]
+            ]
+            tree_graphs = [
+                record.to_feynman_diagram() for record in tree.raw_result.diagrams_by_order[order]
+            ]
+            assert len(tree_graphs) == sum(graph.n_loops == 0 for graph in full_graphs)
+            assert all(graph.is_connected and graph.n_loops == 0 for graph in tree_graphs)
+        if rank == 3:
+            with_loop = system.expand(observable, [2], max_noise_power=rank, **expand_options)
+            assert with_loop.by_vertex_type(2).keys() == {"FK4"}
+            assert {term.noise_power for term in with_loop.diagrams(2)} == {rank}
+            assert {
+                record.to_feynman_diagram().n_loops
+                for record in with_loop.raw_result.diagrams_by_order[2]
+            } == {1}
+
+        for row in data["tree"][str(rank)]["channels"]:
+            components = tuple(row["components"])
+            result = tree.evaluate(props, component_pair=components, **point)
+            assert [result.by_vertex_type[key] for key in first_order + second_order] == pytest.approx(
+                row["by_drift_order"], rel=0.0, abs=1e-8
+            ), components
+            assert result.total == pytest.approx(row["sum_at_g_1"], rel=0.0, abs=1e-8), components
+            if rank == 3:
+                assert abs(loop_rows[components]) > 1e-3
+                assert result.by_order[2] == 0.0
+                loop = with_loop.evaluate(props, component_pair=components, **point)
+                assert loop.by_vertex_type["FK4"] == pytest.approx(
+                    loop_rows[components], rel=0.0, abs=1e-8
+                ), components
 
 
 def test_first_connected_tree_skips_closed_external_pairs(monkeypatch):

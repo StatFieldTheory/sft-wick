@@ -419,8 +419,10 @@ def test_SC4_enumerations_are_what_the_parser_accepts(schema, location, key,
     for value in _enum(schema, location, key) + [near_miss]:
         doc = _base()
         if location == "output[]":
-            # npz and plot outputs require a path, and a plot an x.
+            # Exercise each variant with its required fields.
             doc["output"][0].update(path="o.out", x="y")
+            if key == "type" and value == "resummed":
+                doc["output"][0].update(epsilon=1.0, ray={"F": 1})
         _get(doc, path)[key] = value
         try:
             cf._parse_workflow(doc, base_dir=QUICKSTART.parent)

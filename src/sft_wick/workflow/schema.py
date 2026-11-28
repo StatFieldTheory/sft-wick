@@ -537,8 +537,12 @@ def _output() -> _Block:
         "x": _null(_STRING),
         "hue": _null(_STRING),
         "facet_col": _null(_STRING),
+        "epsilon": _null(_NUMBER),
     }
-    return _Block(_dataclass_keys(cf.OutputConfig, nodes))
+    keys = _dataclass_keys(cf.OutputConfig, nodes, skip=("ray",))
+    positive_powers = {"anyOf": [{"type": "integer", "minimum": 1}, _INTEGER["anyOf"][1]]}
+    keys["ray"] = _Key(_MapOf(positive_powers), default=None, nullable=True)
+    return _Block(keys)
 
 
 @functools.lru_cache(maxsize=1)

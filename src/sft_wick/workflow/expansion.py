@@ -13,7 +13,7 @@ import math
 import numbers
 import string
 import warnings
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from statistics import mean
 from typing import Any, Iterable, Iterator, Literal, Mapping
@@ -34,6 +34,7 @@ from sft_wick.evaluate import (
     _outside_table,
     _separation,
 )
+from sft_wick.expressions import IntegralOver, Product, Sum, SumOverIndex, Symbol
 from sft_wick.perturbation import _collect_symbol_names
 
 from ._messages import shown
@@ -560,7 +561,8 @@ class Expansion(ExpansionDrawing):
         ``None``.  An expansion read from a cache entry carries the
         certificate of the run that wrote the entry.  After
         :func:`dataclasses.replace` of ``dts_by_order`` it still describes
-        ``raw_result``."""
+        ``raw_result``. A ``max_noise_power`` selection preserves the
+        certificate of the expansion before selection."""
         return getattr(self.raw_result, "certificate", None)
 
     # --------------------------------------------------------------- #
@@ -1555,6 +1557,11 @@ class Expansion(ExpansionDrawing):
             seed=seed if qmc_replicas is not None else None,
             _replica_rows=tuple(zip(rows, replica_values)),
             _refinement_rows=tuple(zip(rows, fine_values)),
+            _method=method,
+            _vertex_degrees={
+                (order, diagram_index): _vertex_degree(diagram.coupling_sum, self._vertex_aliases)
+                for order, diagram_index, _, diagram in tasks
+            },
         )
 
     # --------------------------------------------------------------- #
@@ -1714,6 +1721,35 @@ class Expansion(ExpansionDrawing):
 # =========================================================================
 # Module-level helpers
 # =========================================================================
+
+
+def _vertex_degree(expr, aliases) -> tuple[tuple[str, int], ...] | None:
+    """The common named-vertex multidegree of the coupling monomials."""
+
+    def degree(node):
+        if isinstance(node, Symbol):
+            name = node.name if aliases is None else aliases.get(node.name, node.name)
+            return Counter() if name is None else Counter({name: 1})
+        if isinstance(node, Product):
+            result = Counter()
+            for factor in node.factors:
+                next_degree = degree(factor)
+                if next_degree is None:
+                    return None
+                result.update(next_degree)
+            return result
+        if isinstance(node, Sum):
+            terms = iter(node.terms)
+            common = degree(next(terms, None))
+            if common is None or any(degree(term) != common for term in terms):
+                return None
+            return common
+        if isinstance(node, (SumOverIndex, IntegralOver)):
+            return degree(node.body)
+        return Counter()
+
+    result = degree(expr)
+    return None if result is None else tuple(sorted(result.items()))
 
 
 def count_cross_group_c(dt) -> int:

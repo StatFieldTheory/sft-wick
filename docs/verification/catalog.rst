@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10279 tests** in 200 files (parametrised
+The suite has **10309 tests** in 202 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*639 tests in 16 files.*
+*648 tests in 16 files.*
 
 .. list-table::
    :header-rows: 1
@@ -78,11 +78,11 @@ Symbolic engine
      - 6
      - 0
    * - ``test_connected_target.py``
-     - occurrence-connected targets, hyperedge ownership, early arity pruning, label collisions, normalized formal cumulants, scalar coupling indices, cache/YAML separation and structural-zero scans
-     - independent moment partitions, formal vacuum normalization and analytic nonlinear moment coefficients; frozen default-source probes
+     - occurrence-connected targets, hyperedge ownership, early arity pruning, label collisions, normalized formal cumulants, scalar coupling indices, cache/YAML separation, structural-zero scans and weak-noise tree selection
+     - independent moment partitions, formal vacuum normalization, analytic nonlinear moment coefficients, independent two-component Itô cumulants and frozen default-source probes
      - exact analytic
-     - exact ordered structure; explicit absolute and relative numerical tolerances
-     - 87
+     - Exact ordered structure. Absolute tolerance of 1e-8 for weak-noise coefficients and loop controls. Explicit tolerances in other cases.
+     - 96
      - 4
    * - ``test_coupling_execution_plan.py``
      - ordered native coupling lowering, phases, mutable bindings/pins, dtypes, nonfinite arithmetic, exception order, fallback and pickle
@@ -993,7 +993,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2846 tests in 51 files.*
+*2867 tests in 53 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1258,6 +1258,13 @@ Workflow and YAML
      - exact status, callback and diagram-count checks
      - 13
      - 0
+   * - ``test_resum.py``
+     - Borel–Padé bands for quartic OU, exact ray projection, ensemble and bootstrap refusals, and resummed YAML output
+     - finite-volume Fokker–Planck, tagged Itô moment hierarchy, and factorial growth
+     - independent code
+     - coefficient agreement 1e-8 (quartic OU) and 1e-12 (two vertex ray), band coverage with half-width below 3%, positive-axis pole mutation
+     - 12
+     - 0
    * - ``test_spec_wrapper_aliasing.py``
      - a callable DiagonalA rate that fills and returns one buffer, in the spline grid, R, the order-0 and order-2 totals at L1 and iso_R through YAML gamma_module; SeparableTranslation and SeparableRotation kernels that share one output buffer, in kappa2 and the order-0 and order-2 totals on the lazy and full tables, gauss_legendre and dblquad; the YAML R_time_vectorized probe with an R that fills one buffer or uses its time arrays as scratch space
      - closed-form Gamma of the rates; nested scipy quad of the order-0 C; the same callables without the buffer or the write
@@ -1300,6 +1307,13 @@ Workflow and YAML
      - exact
      - 135
      - 4
+   * - ``test_variational_perturbation.py``
+     - scalar and asymmetric matrix delta coefficients, compensating drift, real stationary point selection, functional order-one FAC, dynamic-rate cache reuse and process-parallel evaluation
+     - tagged Itô moment generator, damping derivative, finite-volume Fokker–Planck and scalar Hartree ODE
+     - independent code
+     - 1e-8 coefficients, 1e-7 derivative, 1% FP, 1e-10 Hartree
+     - 8
+     - 0
    * - ``test_version_compare.py``
      - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection
      - toy installs, floating-point neighbors and two physical workflow mutations with analytical references
@@ -1312,7 +1326,7 @@ Workflow and YAML
      - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
      - exact analytic
      - 1e-6 for numerical values; exact diagram order and counts
-     - 86
+     - 87
      - 3
    * - ``test_workflow_cli.py``
      - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types
@@ -1675,7 +1689,7 @@ Where a file holds checks of several kinds:
    * - exact analytic
      - 106
    * - independent code
-     - 43
+     - 45
    * - simulation
      - 0
    * - self consistency

@@ -200,7 +200,7 @@ class SweepConfig:
 
 @dataclass(frozen=True)
 class OutputConfig:
-    type: str  # "table" | "npz" | "plot"
+    type: str  # "table" | "npz" | "plot" | "resummed"
     path: Any = None
     # Type-specific:
     format: str = "markdown"  # for table
@@ -208,6 +208,8 @@ class OutputConfig:
     y: str = "value"
     hue: Any = "order"
     facet_col: Any = None
+    epsilon: float | None = None  # for resummed
+    ray: dict[str, int] | None = None
 
 
 # =========================================================================
@@ -1148,12 +1150,12 @@ _PROPAGATORS_KEYS = frozenset(
         "diag_C",
     }
 )
-_OUTPUT_KEYS = frozenset({"type", "path", "format", "x", "y", "hue", "facet_col"})
+_OUTPUT_KEYS = frozenset(f.name for f in _dc_fields(OutputConfig))
 #: Accepted values of ``output[].type`` and ``output[].format``;
 #: :mod:`.schema` lists the same.
 #: The methods of ``scipy.interpolate.RegularGridInterpolator``.
 _INTERP_METHODS = ("linear", "nearest", "slinear", "cubic", "quintic", "pchip")
-_OUTPUT_TYPES = ("table", "npz", "plot")
+_OUTPUT_TYPES = ("table", "npz", "plot", "resummed")
 _TABLE_FORMATS = ("markdown", "csv", "plain")
 #: Words that switch ``propagators.c_closed_form`` off, besides null and
 #: false.
@@ -2860,10 +2862,9 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             f"must be one of {_or_list(_OUTPUT_TYPES)}; got {shown(t)}",
             _nearest(t, _OUTPUT_TYPES),
         )
-    needs = {"npz": ("path",), "plot": ("path", "x")}.get(t, ())
+    needs = {"npz": ("path",), "plot": ("path", "x"), "resummed": ("epsilon",)}.get(t, ())
     for key in needs:
         if d.get(key) is None:
-            # Checked here: npz and plot outputs are written after the sweep.
             raise ConfigError(
                 "invalid_value",
                 f"output[{index}].{key}",
@@ -2879,6 +2880,17 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             _nearest(fmt, _TABLE_FORMATS),
         )
     path = d.get("path")
+    epsilon = d.get("epsilon")
+    if epsilon is not None:
+        epsilon = _number(epsilon, f"output[{index}].epsilon")
+    ray = d.get("ray")
+    if ray is not None:
+        location = f"output[{index}].ray"
+        if not isinstance(ray, dict) or not ray or any(
+            not isinstance(name, str) or not name for name in ray
+        ):
+            raise ConfigError("invalid_value", location, "must map vertex names to positive powers")
+        ray = {name: _size(power, f"{location}.{name}") for name, power in ray.items()}
     return OutputConfig(
         type=t,
         path=None if path is None else _path_value(path, f"output[{index}].path"),
@@ -2887,6 +2899,8 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
         y=text_of(d.get("y", OutputConfig.y)),
         hue=d.get("hue", OutputConfig.hue),
         facet_col=d.get("facet_col"),
+        epsilon=epsilon,
+        ray=ray,
     )
 
 
@@ -3407,6 +3421,15 @@ def check_before_run(cfg: WorkflowConfig, system=None):
         resolve_gl_order(cfg.sweep.n_gauss, cfg.sweep.method, cfg.sweep.gl_tol)
     with _refused_at("sweep.gl_error"):
         _validate_gl_error(cfg.sweep.gl_error, cfg.sweep.method, cfg.sweep.n_gauss)
+    if (
+        any(output.type == "resummed" for output in cfg.output)
+        and cfg.sweep.method == "gauss_legendre"
+        and not (cfg.sweep.gl_error or cfg.sweep.n_gauss == "auto")
+    ):
+        raise ConfigError(
+            "invalid_value", "sweep.gl_error",
+            "a resummed Gauss–Legendre sweep needs gl_error or n_gauss='auto'",
+        )
     with _refused_at("system"):
         system = build_system(cfg.system) if system is None else system
     with _refused_at("expand.observable"):
@@ -3728,6 +3751,24 @@ def _emit_output(out: OutputConfig, sweep, totals) -> None:
         )
         Path(out.path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out.path, dpi=120, bbox_inches="tight")
+    elif out.type == "resummed":
+        import json
+        from dataclasses import asdict
+
+        from sft_wick.resum import SeriesData, borel_pade
+
+        if out.epsilon is None:
+            raise ValueError("output type 'resummed' requires 'epsilon'.")
+        payload = [
+            {
+                "key": dict(series.key),
+                "ray": dict(series.ray),
+                "epsilon": out.epsilon,
+                **asdict(borel_pade(series, out.epsilon)),
+            }
+            for series in SeriesData.from_sweep_all(sweep, ray=out.ray)
+        ]
+        _write_or_print(json.dumps(payload, indent=2, allow_nan=False), out.path)
 
 
 def _format_table(df, fmt: str) -> str:
