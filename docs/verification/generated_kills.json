@@ -1,6 +1,6 @@
 {
  "rule": "value: the unmutated tree passes against the oracle and the mutant fails; refusal: the unmutated tree refuses with the text of the refusal the entry removes and the mutant returns a value the oracle rejects; a forced case counts only when its admissible control passes under both trees",
- "oracle_sha256": "649619116ceea5fe1e0b81e573570f1fe6d74a71b56e4291a4d3022922d022a1",
+ "oracle_sha256": "79048e4f7f24b498703ccd932947883d94ab3916ae03ac75afad84da5bdd2659",
  "corpus_sha256": "f8e0fbdcc82271badba4eda9a9df18b2fa0b8054d01ef0b0a5c63adbe2db619b",
  "entries": [
   {
@@ -96,7 +96,7 @@
    "kind": "historical",
    "path": "perturbation.py",
    "sha256": "3ff7a792951c30d736377ae1ea1aedafc3ed53a8b2d5aae610b3f54194f2c52f",
-   "mutated_sha256": "7e56c3f918a0a97d61ca8bdab5126932a9a410b497c9520ea0e7b7e3e6af2718",
+   "mutated_sha256": "065be583ec1759316801efd7fc8161de15781886214fc4fc4e5385d5b1d5781a",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -185,7 +185,7 @@
    "kind": "historical",
    "path": "_core/reality.py",
    "sha256": "5db38fd5746d213e88e055f1a704f1bf4394cb72007795cdfa67d3eef2b75b2b",
-   "mutated_sha256": "6627be77bd9bb33ce58d313fff37f0fea23b27bc22774bbc8b34d8db4154b1f3",
+   "mutated_sha256": "85db723000b910528e7710b4ba14105c841346a4e40b417f5a6ba262fc35a06c",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -276,7 +276,7 @@
    "kind": "historical",
    "path": "_core/integrand.py",
    "sha256": "57581fa2ec83ea9e26ce4b3322a56b6fc287a8a169fc4dea4ca2cafeb758b879",
-   "mutated_sha256": "9bf3e9af46d331471d4ea271aaecb7e4619cd8499566543bbf0498b31bd7a20d",
+   "mutated_sha256": "e9454ed08690e080c03c3e42f0e715382c80e760259e0087dc910017c2ed6267",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -372,7 +372,7 @@
    "kind": "historical",
    "path": "workflow/system.py",
    "sha256": "9e58cb39a12f411461d1ed9b09f0c345cdea7fe20fe6b96bb1c13821f4aac031",
-   "mutated_sha256": "1360d47d1d38fd8a952558a42ff6918a3f90df9fd2f3fd79808117e72b01662d",
+   "mutated_sha256": "495a0f988bddc8b110ae2d231433debdc34f9fa2b88f0c65b138a949bcf40f82",
    "target": {
     "mode": "diag-c",
     "route": "l0",
@@ -488,7 +488,7 @@
    "kind": "historical",
    "path": "_core/spatial.py",
    "sha256": "6f5c4c329e04952ccc47cd9c6b88b87be216a41f0ad9e732e32d98efc76ef0c5",
-   "mutated_sha256": "88dcd8a4f7a3b51844e513b27a1fdd335ecb2c0b5ff73988f0df7b1c84d92b88",
+   "mutated_sha256": "207ec8477fa3c8d8a3d0c1875c31c727c73736a12067859df813926241d9ea6b",
    "target": {
     "mode": "multiplicative-apart",
     "route": "l0",
@@ -604,7 +604,7 @@
    "kind": "historical",
    "path": "_core/spatial.py",
    "sha256": "01e49ef7261d1442fd8da1abde5315df44a7510b2f40bb5bce18bb8bafd5c80e",
-   "mutated_sha256": "88031d5f99169111b054cb1975138e768000d427f71525ddac3961c86ae98613",
+   "mutated_sha256": "cf51127a7550c8e0156c0886a88ec10d5e2079fca33d7bc01a18b839bfb4c05e",
    "target": {
     "mode": "iso-r-on",
     "route": "l1",
@@ -728,7 +728,7 @@
    "kind": "historical",
    "path": "_core/kink_geometry.py",
    "sha256": "f9cf629023affd4c9f8ceb5ffa7459693e711ec885c4c3ba9b32a4afe1527ffb",
-   "mutated_sha256": "b7106ab1808f53763831d6f24802d98c04867e48b7ad93bb3406ff703210b959",
+   "mutated_sha256": "dc6d44d64ff1780fa5d8d6660ae51dfd7519afbcc6d0d100566348b0bd6ed28e",
    "target": {
     "mode": "default",
     "route": "l1",

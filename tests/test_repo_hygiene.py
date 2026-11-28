@@ -559,6 +559,7 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
+    resum _opt ext.resum ext._scalar_quartic ext.graded_gl workflow.version_compare
     ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit
 """.split())
 LAZY_ADAPTERS = {
@@ -583,6 +584,8 @@ LAZY_ADAPTERS = {
     ("evaluate", "PropagatorCache._resolve_build_method", "ext.panel_recursion"),
     ("evaluate", "PropagatorCache._full_table", "ext.panel_recursion"),
     ("workflow.propagators", "Propagators.build", "ext.panel_recursion"),
+    ("workflow.config", "_emit_output", "resum"),
+    ("workflow.cli", "_cmd_compare_versions", "workflow.version_compare"),
 }
 # Only these hosts may load user-supplied files by path.
 FILE_IMPORTS = {

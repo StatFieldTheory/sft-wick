@@ -74,7 +74,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "6a39b4562f15091cbb9edc5a57e0e642b1eeb7726ddab4b1c88b8b04382678f4"
+   "inputs_sha256": "4b54902f072e9111789c3f002eaf1b89cc77d8820fa138c30d75008fa3c68ce9"
   },
   {
    "id": "demo2/L2/config_FF.yaml",
@@ -99,7 +99,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "ca8a24cecd15a5dc26814793876faf14d26e668c100ba841b457ab23bcf53594"
+   "inputs_sha256": "b320c8097412f833257f3c37699ecb793bed5ee7342064ea7a221d626a7e0c5d"
   },
   {
    "id": "demo2/L2/config_FK.yaml",
@@ -124,7 +124,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "ca8a24cecd15a5dc26814793876faf14d26e668c100ba841b457ab23bcf53594"
+   "inputs_sha256": "b320c8097412f833257f3c37699ecb793bed5ee7342064ea7a221d626a7e0c5d"
   },
   {
    "id": "demo3/config_FK.yaml",

@@ -1106,7 +1106,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
    # ============================================================
    expand:
      observable: ["phi_a(x)", "phi_b(y)"]   # required: a list of operators
-     orders:     [0, 2]                     # required: a list, or one integer
+     orders:     [0, 1, 2]                  # required: consecutive from zero for resummed output
      target:            moment   # 'moment' | 'connected' (connected_targets.rst)
      routing:           enumerate  # 'enumerate' | 'multiplicity'
      response_phase:    true     # show (-i)^n_response in symbolic output (MSR)
@@ -1200,8 +1200,9 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      qmc_replicas:     null            # optional independent scrambles
      qmc_heavy_tail:   false           # optional weight-concentration check
      seed:             42              # Sobol seed (QMC paths only)
-     n_gauss:          8               # GL nodes/dim (gauss_legendre only)
-     gl_error:         false           # optional convergence difference at n_gauss + 4
+     n_gauss:          8               # GL nodes per dimension or 'auto'
+     gl_tol:           null            # positive relative tolerance with n_gauss: auto
+     gl_error:         false           # convergence difference at n_gauss + 4 for fixed order
      gl_chunk_size:    4096            # GL nodes per batch; null = eager grid
      qmc_coupling_chunk_size: null     # opt-in dynamic coupling batches only
      reuse_integrands: false           # opt-in static preparation per component tuple
@@ -1224,6 +1225,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      - {type: table, format: markdown, path: results.md}
      - {type: npz,   path: results.npz}
      - {type: plot,  path: result.png, x: y, y: value, hue: order, facet_col: t_final}
+     - {type: resummed, epsilon: 0.1, ray: {F: 1}, path: result.json}
 
 Section reference: ``system``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1739,8 +1741,8 @@ Section reference: ``sweep``
      - ``4096``
      - Maximum GL nodes per batch. A grid of at most this many nodes is the eager grid; a larger one is generated and evaluated in blocks, including every causal/kink piece. ``null`` keeps the eager grid at any size. Used only with ``method: gauss_legendre``; see :ref:`gl-batch-memory`
    * - ``gl_tol``
-     - positive float
-     - ``1e-4`` in auto mode
+     - positive float or ``null``
+     - ``null`` (uses ``1e-4`` in auto mode)
      - Relative integration tolerance for each diagram with ``n_gauss: auto``.
    * - ``gl_error``
      - ``bool`` or ``"enhanced"``
