@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10398 tests** in 206 files (parametrised
+The suite has **10471 tests** in 213 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1736 tests in 23 files.*
+*1741 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -312,7 +312,7 @@ Propagator numerics
      - each method against the others; analytic stationary limit
      - exact analytic
      - 1e-10 (GL) / 1e-8 (dblquad)
-     - 59
+     - 62
      - 0
    * - ``test_d_dim_spatial.py``
      - vector positions through the L1 evaluate path; C hooks that write into their position and time arguments
@@ -410,7 +410,7 @@ Propagator numerics
      - disk reuse/miss witnesses, exact array bytes and hostile custom accessors
      - self consistency
      - exact native identities and explicit callback response values
-     - 91
+     - 93
      - 0
    * - ``test_propagator_dispatch.py``
      - separable-kernel shared temporal table, time-symmetric build, auto node-count selection, progress reporting
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3163 tests in 79 files.*
+*3187 tests in 83 files.*
 
 .. list-table::
    :header-rows: 1
@@ -779,6 +779,13 @@ Integrators
      - 1e-13
      - 12
      - 0
+   * - ``test_jax_wickir.py``
+     - optional binary64 JAX lowering, causal and diagonal domains, autodiff, dense covariance component routing, fixed-time sweeps, unsupported WickIR, traceable native response tables
+     - exact Brownian moments and derivatives; closed-form NumPy GL and SciPy response splines
+     - exact analytic
+     - 1e-13 absolute for Brownian checks, 1e-12 relative for table values
+     - 14
+     - 0
    * - ``test_kink_split_external_time.py``
      - a kink between an integration time and an external point pinned at a fixed time is cut, not paired: the variable's range is cut at that time, the cut is carried to the variables ordered against it and to the parents whose min() bound it enters, and no cut is made when every external sits at one time; an external swept by integrate_over pairs like an integration variable instead, and two swept ones pair too, unless the full causal closure (a chain through a fixed external included) orders them; a swept external below a carried lower cut is cut; the pairs, the cuts and the values do not depend on PYTHONHASHSEED
      - exact Itô moment hierarchy, transported over the lags between the external times; runs under eight hash seeds, bit for bit
@@ -898,6 +905,27 @@ Integrators
      - method dependent
      - 27
      - 2
+   * - ``test_tabulated_covariance.py``
+     - tabulated equal-time covariance, component exchange and cross-process cache reuse
+     - Wiener covariance and finite-dimensional nodal factors; direct build versus disk read
+     - exact analytic
+     - exact on dyadic times, nodal blocks and cache checks
+     - 3
+     - 0
+   * - ``test_tabulated_response.py``
+     - scalar tabulated response, causal and interpolation bounds, frozen data and two-process native caching
+     - analytic cubic in log time; direct build versus disk read and changed table data
+     - exact analytic
+     - 3e-14 relative for the analytic response; exact cache and mask checks
+     - 4
+     - 0
+   * - ``test_tabulated_yaml.py``
+     - relative NPZ inputs, immutable run snapshots, and table destination and domain checks
+     - analytic scalar first-order moment and config input provenance
+     - exact analytic
+     - 1e-13 relative for the moment; exact file paths and validation checks
+     - 3
+     - 0
    * - ``test_time_variable_recipe.py``
      - the change of integration variable of the user guide: one system in t and the same system in u (t = u + 0.4 u², t_min = 0.3, two components, no index symmetry); C from κ² and white σ² with a time-dependent DiagonalA rate, cubic and quartic local vertices, raw, equal_time and already_R_contracted κ³, fixed and integrated externals; each rule with one factor of J wrong is detected; the Einstein-de Sitter lensing toy in λ and in χ
      - the same quantity posed in the other variable (closed-form map and kernels)
@@ -1021,7 +1049,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2867 tests in 53 files.*
+*2869 tests in 53 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1382,7 +1410,7 @@ Workflow and YAML
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
-     - 95
+     - 97
      - 0
    * - ``test_yaml_alias_expansion.py``
      - alias diamonds at keys nothing reads, shared tensors, depths from the limit to 300, both sides of the value and nesting limits, shipped configs, validate, --print-resolved, run and compare-resources
@@ -1589,7 +1617,7 @@ Finite Gaussian observables
 Inference
 ---------
 
-*327 tests in 9 files.*
+*369 tests in 12 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1608,6 +1636,13 @@ Inference
      - exact analytic
      - recover the analytic score coefficient for each represented physical law
      - 26
+     - 0
+   * - ``test_estimator_covariance.py``
+     - covariances of lagged, weighted and pinned field products; separated Gaussian Fisher terms
+     - exact Brownian and matrix normal likelihood calculations
+     - exact analytic
+     - 2e-15 absolute Brownian covariance and 1e-14 relative Fisher terms
+     - 14
      - 0
    * - ``test_marked_contraction.py``
      - marked contractions and batch-mean errors under a change of field units
@@ -1629,6 +1664,13 @@ Inference
      - exact analytic
      - mixed parameter requests preserve diagram counts, values and derivatives
      - 3
+     - 0
+   * - ``test_moment_emulator.py``
+     - native amplitude moment polynomials, shape box, and calibrated simultaneous error estimates
+     - analytic polynomial and independent calibration witnesses
+     - exact analytic
+     - exact amplitude dependence and test-specific numerical tolerances
+     - 13
      - 0
    * - ``test_moment_polynomial.py``
      - tensor coordinates, cancellation across vertices and channels, and equivalent zero initial laws
@@ -1663,6 +1705,13 @@ Inference
      - Brownian moment integrals with a unit residual after summing large signed tensor entries
      - exact analytic
      - original-order sensitivity, polynomial coefficients and mixed derivatives reproduce the residual
+     - 15
+     - 0
+   * - ``test_truncation_uq.py``
+     - finite remainder, correlated scales, least term, Padé intervals and error budget
+     - analytic conditional scale model, Q-mixture, rational approximation and unit checks
+     - exact analytic
+     - 1e-13 analytical agreement, 1e-14 rational agreement and exact budget admission
      - 15
      - 0
 
@@ -1715,7 +1764,7 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 110
+     - 117
    * - independent code
      - 45
    * - simulation

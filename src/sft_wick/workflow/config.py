@@ -33,6 +33,7 @@ import re
 import sys
 import warnings
 import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from dataclasses import fields as _dc_fields
@@ -116,6 +117,12 @@ class ExpandConfig:
 
 
 @dataclass(frozen=True)
+class _TableInput:
+    path: Path
+    spec: Any
+
+
+@dataclass(frozen=True)
 class PropagatorsConfig:
     t_max: float
     n_grid_t: int = DEFAULT_N_GRID_T
@@ -152,6 +159,7 @@ class PropagatorsConfig:
     #                       order-0 cross pair (a != b) collapses to 0
     #                       via the KroneckerDelta(a, b) inserted by
     #                       DiagramTerm.apply_diagonal.
+    c_table: _TableInput | None = None
 
 
 @dataclass(frozen=True)
@@ -1180,6 +1188,7 @@ _PROPAGATORS_KEYS = frozenset(
         "c_closed_form",
         "c_closed_form_module",
         "c_closed_form_attr",
+        "c_table",
         "c_closed_form_only",
         "c_closed_form_vectorized",
         "cache_path",
@@ -1963,7 +1972,9 @@ _LINEAR_DIAGONAL_KEYS = (
     "t_max_cache",
     "t_min_cache",
 )
-_LINEAR_TYPES = ("diagonal", "explicit")
+_LINEAR_TYPES = ("diagonal", "explicit", "tabulated")
+_TABLE_INPUT_KEYS = ("path", "method")
+_LINEAR_TABULATED_KEYS = ("type", *_TABLE_INPUT_KEYS)
 _LINEAR_EXPLICIT_KEYS = (
     "type",
     "R_time_module",
@@ -2042,7 +2053,36 @@ def _resolve_linear(
         return _resolve_linear_diagonal(
             lin, base_dir, default_dt=default_dt, n_components=n_components
         )
+    if lt == "tabulated":
+        from .specs import TabulatedR
+
+        where = "system.linear"
+        _reject_unknown_keys(lin, _LINEAR_TABULATED_KEYS, where)
+        table = _load_table_input(lin, base_dir, where, TabulatedR, "log_cubic")
+        return {"type": lt, "table": table}
     raise _unsupported_linear(lt)
+
+
+def _load_table_input(block, base_dir, where, constructor, method) -> _TableInput:
+    if "path" not in block:
+        raise ConfigError("invalid_value", f"{where}.path", "is required")
+    selected = block.get("method", method)
+    if selected != method:
+        raise ConfigError("invalid_value", f"{where}.method", f"must be {shown(method)}")
+    try:
+        path = _named_file(base_dir, block["path"], f"{where}.path")
+    except (OSError, RuntimeError) as exc:
+        raise ConfigError("invalid_value", f"{where}.path", f"cannot resolve file: {exc}") from None
+    try:
+        data = np.load(path, allow_pickle=False)
+        if not isinstance(data, np.lib.npyio.NpzFile):
+            raise ValueError("expected an .npz archive")
+        with data as archive:
+            if sorted(archive.files) != ["t_grid", "values"]:
+                raise ValueError("archive must contain exactly t_grid and values")
+            return _TableInput(path, constructor(archive["t_grid"], archive["values"], method=method))
+    except (OSError, TypeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error, NotImplementedError) as exc:
+        raise ConfigError("invalid_value", f"{where}.path", f"cannot load {shown(str(path))}: {exc}") from None
 
 
 def _unsupported_linear(lt: Any) -> ConfigError:
@@ -2566,6 +2606,22 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
     if "t_max" not in d:
         raise ConfigError("invalid_value", "propagators.t_max", "is required")
     module_spec = d.get("c_closed_form_module")
+    setting = _closed_form_setting(d.get("c_closed_form", PropagatorsConfig.c_closed_form))
+    table = None
+    if d.get("c_table") is not None:
+        from .specs import TabulatedC
+
+        where = "propagators.c_table"
+        block = d["c_table"]
+        if not isinstance(block, dict):
+            raise ConfigError("invalid_value", where, "must be a mapping")
+        _reject_unknown_keys(block, _TABLE_INPUT_KEYS, where)
+        if (
+            module_spec is not None or setting != "auto"
+            or d.get("c_closed_form_attr", "C_fn") != PropagatorsConfig.c_closed_form_attr
+        ):
+            raise ConfigError("invalid_value", where, "choose one covariance source")
+        table = _load_table_input(block, base_dir, where, TabulatedC, "linear")
     if module_spec is not None:
         module_spec = str(
             _named_file(base_dir, module_spec, "propagators.c_closed_form_module")
@@ -2575,7 +2631,11 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
     only = d.get("c_closed_form_only", PropagatorsConfig.c_closed_form_only)
     if only is not None:
         only = _as_bool(only, "propagators.c_closed_form_only")
-    t_max = _number(d["t_max"], "propagators.t_max", finite=not only)
+    if table is not None:
+        if only is False:
+            raise ConfigError("invalid_value", "propagators.c_closed_form_only", "c_table requires direct lookup")
+        only = True
+    t_max = _number(d["t_max"], "propagators.t_max", finite=table is not None or not only)
     dt = d.get("dt")
     if dt is not None:
         dt = _number(dt, "propagators.dt")
@@ -2642,13 +2702,12 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         x_max=_table_bound(d.get("x_max"), "propagators.x_max"),
         n_grid_x=_table_size(d.get("n_grid_x"), "propagators.n_grid_x"),
         n_jobs=_jobs(d.get("n_jobs", PropagatorsConfig.n_jobs), "propagators.n_jobs"),
-        c_closed_form=_closed_form_setting(
-            d.get("c_closed_form", PropagatorsConfig.c_closed_form)
-        ),
+        c_closed_form=setting,
         c_closed_form_module=module_spec,
         c_closed_form_attr=text_of(
             d.get("c_closed_form_attr", PropagatorsConfig.c_closed_form_attr)
         ),
+        c_table=table,
         c_closed_form_only=only,
         c_closed_form_vectorized=_flag(
             d,
@@ -2977,6 +3036,8 @@ def build_system(cfg: SystemConfig):
                 lin_d.get("R_time_vectorized", False), "system.linear.R_time_vectorized"
             ),
         )
+    elif lt == "tabulated":
+        linear = lin_d["table"].spec
     else:
         raise _unsupported_linear(lt)
 
@@ -3741,6 +3802,8 @@ def _load_c_closed_form(cfg: PropagatorsConfig):
     is imported and returned; otherwise the ``c_closed_form`` setting
     itself (``'auto'`` or ``None``) is passed through.
     """
+    if cfg.c_table is not None:
+        return cfg.c_table.spec
     if cfg.c_closed_form_module is None:
         return cfg.c_closed_form
     path = Path(cfg.c_closed_form_module).resolve()

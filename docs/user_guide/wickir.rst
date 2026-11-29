@@ -30,6 +30,143 @@ denote unspecified provenance. Pass the flags used at expansion time to
 document an override. Numerical R and C kernels and coupling values are
 bound by the caller.
 
+Differentiable Gauss–Legendre evaluation
+----------------------------------------
+
+Install ``sft-wick[jax]`` and set ``JAX_ENABLE_X64=true`` before importing
+JAX. The optional backend lowers a collection of WickIR terms to a fixed
+Gauss–Legendre rule with traceable physical parameters. This path covers a
+zero-field initial condition, constant diagonal drift, exponential time
+noise with a Gaussian spatial envelope, dense constant white noise, and
+one bare local quadratic coupling named ``F``. It supports zero to two
+vertices, scalar pinned positions, and a common external time
+``t_final >= t_min``.
+
+.. code-block:: python
+
+   import jax
+   import jax.numpy as jnp
+   from sft_wick.ir import to_ir
+   from sft_wick.jax import OUParameters, lower
+
+   # system uses the supported model and has two field components.
+   expansion = system.expand(
+       ["phi_a(x)", "phi_b(y)"], orders=[2],
+       iso_R=False, diag_R=True, diag_C=False,
+   )
+   positions = {"x": 0.0, "y": 0.7}
+   program = lower(
+       [to_ir(term, t_min=system.t_min, positions=positions,
+              iso_R=False, iso_C=False, n_components=2)
+        for term in expansion.diagrams(2)],
+       components={"a": 0, "b": 1}, n_gauss=12,
+   )
+   theta = OUParameters(
+       jnp.array([0.83, 1.21]), 0.4, 0.6, 0.9,
+       jnp.array([[0.50, 0.20], [0.20, 0.35]]),
+       jnp.array([[[0.30, -0.25], [0.10, 0.20]],
+                  [[-0.15, 0.35], [0.40, -0.20]]]),
+   )
+   value, time_derivative = jax.jit(jax.value_and_grad(program.value, argnums=1))(
+       theta, 2.1,
+   )
+   batch = jax.jit(jax.vmap(program.value, in_axes=(None, 0)))
+   values = batch(theta, jnp.array([1.9, 2.1]))
+
+Use ``iso_R=False`` while generating the terms to retain the component labels
+needed to vary each drift rate, even when all rates are equal at the
+reference point. Use ``diag_C=False`` while generating terms for the full
+covariance parameter family. WickIR records the surviving routes and does
+not carry the ``diag_C`` pruning decision. The backend binds the
+**bare** tensor ``F`` in ``OUParameters`` and applies the local MSR phase
+internally. Supply a symmetric positive semidefinite ``S``. Vary its two
+off-diagonal entries together when differentiating with respect to one
+physical covariance parameter.
+
+Use finite normal binary64 values or exact zeros for the parameters and
+evaluation times. The backend returns NaN for subnormal inputs or elapsed
+times that flush to zero on the device. Rescale those models before
+evaluation. A subnormal start time is rejected at lowering. Finite normal
+inputs alone do not ensure that quadrature coordinates, intermediate
+diagram products, and their derivatives stay within the device's range.
+
+The compiler freezes the causal domain and splits the internal C time
+diagonal wherever it cuts an otherwise square domain. The runtime scales
+the quadrature times and weights by the elapsed time, so derivatives include
+the motion of the integration boundary. A recorded ``t_final`` is example
+metadata. ``program.value`` takes the runtime observation time explicitly.
+Other model families, swept or independently fixed external times, and
+grouped or shifted measures require other evaluators.
+
+Fixed-parameter time sweeps
+---------------------------
+
+When only the common observation time varies, specialize the same GL
+program with ``lower_fixed_ou``. It combines the response and covariance
+factors into a finite sum of exponentials at the frozen GL nodes. The CPU
+option ``fast_compile=True`` reduces first-call compilation time.
+
+.. code-block:: python
+
+   from sft_wick.jax import lower_fixed_ou
+
+   fixed = lower_fixed_ou(program, theta, time_bounds=(1.6, 2.3),
+                          fast_compile=True)
+   values = fixed.sweep(jnp.linspace(1.6, 2.3, 200))
+
+The specialization requires positive drift rates, separated color and
+drift decay rates, and a prescribed time interval strictly after
+``t_min``. Extreme arithmetic or cancellation raises an error. The
+generic ``program.value`` supplies the differentiable parameter path,
+including at an OU resonance.
+
+Differentiable response tables
+------------------------------
+
+``sft_wick.jax.lower_response`` lowers a native ``TabulatedR`` separately
+from the closed-form diagram program. Replacing the nodal amplitudes
+updates the not-a-knot spline without changing its grid. Use
+``prepare(values)`` inside a JAX transform when several calls share the
+same new amplitudes.
+
+.. code-block:: python
+
+   from sft_wick.jax import lower_response
+
+   response = lower_response(table)  # table is a TabulatedR
+   at_nodes = jax.jit(lambda values: response(0.8, 0.4, values=values))
+   gradient = jax.grad(at_nodes)(jnp.asarray(table.values))
+
+The traceable response enforces strict retardation and yields NaN for an
+invalid causal query. It requires normal binary64 inputs and rejects a
+causal response in the subnormal range to avoid platform-dependent
+flush-to-zero rounding. The interval below the first node follows the linear
+amplitude continuation of ``TabulatedR``. If the model derives C from R,
+evaluate that C with the new response before differentiating a moment.
+
+``ExplicitR``, ``GeneralKappa2``, ``CustomImpulse``, and a user
+``c_closed_form`` callback can opt in to array-namespace binding. Declare
+``sft_wick_xp = True`` on the callable and accept an ``xp`` keyword.
+The normal workflow supplies NumPy. Bind JAX explicitly when building an
+``ExplicitR``, ``GeneralKappa2``, or ``CustomImpulse`` callable for
+use in a JAX computation.
+
+.. code-block:: python
+
+   from sft_wick import ExplicitR
+
+   def response(t, s, *, xp):
+       return xp.exp(-(t - s))
+
+   response.sft_wick_xp = True
+   spec = ExplicitR(response, vectorized=True)
+   response_jax = jax.jit(spec.build_R_callable(xp=jnp))
+
+A directly called ``ExplicitR`` evaluates its raw response. The diagram
+integrator supplies the retarded mask. Array-namespace binding leaves
+custom callback provenance and disk-cache eligibility to the existing
+workflow rules.
+
 Format
 ------
 

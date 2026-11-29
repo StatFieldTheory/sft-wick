@@ -488,8 +488,17 @@ def _guard_diagonal_c(expansion, propagators, axes, t_hi, label) -> None:
     there, as in the probes of :class:`System`, and is not refused.
     """
     from .system import _diag_c_refusal_at
+    from ._tabulated_covariance import TabulatedC
 
-    model = getattr(getattr(propagators, "cache", None), "model", None)
+    cache = getattr(propagators, "cache", None)
+    model = getattr(cache, "model", None)
+    c_fn = getattr(cache, "c_value_fn", None)
+    if type(c_fn) is TabulatedC:
+        c_fn._check_components(
+            expansion.diag_C or getattr(model, "diag_C", False),
+            bool(expansion._line_diagonals and expansion._line_diagonals[3]),
+        )
+        return
     flagged = [
         name
         for name, on in (
@@ -554,6 +563,12 @@ class Expansion(ExpansionDrawing):
     diag_C: bool | None = None
     _vertex_aliases: dict[str, str | None] | None = None
     _line_diagonals: tuple[bool, bool, bool, bool] | None = None
+
+    def covariance(self, left, right, propagators, **kwargs):
+        """Sampling covariance of two windowed physical moment estimators."""
+        from sft_wick.uq.estimators import estimator_covariance
+
+        return estimator_covariance(self, left, right, propagators, **kwargs)
 
     @property
     def certificate(self) -> Any:

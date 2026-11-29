@@ -20,9 +20,12 @@ Design choices:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
+from inspect import getattr_static
 from numbers import Real
+from sys import float_info
+from types import MethodType
 from typing import Any, Callable
 
 import numpy as np
@@ -39,6 +42,8 @@ from ..expressions import i_power
 from ..vertices import validate_leg_symmetry
 
 from ._messages import shown
+from ._tabulated_covariance import TabulatedC as TabulatedC
+from ._native_protocol import capture_native_protocol as _capture_native_protocol
 
 
 # =========================================================================
@@ -268,7 +273,7 @@ class _VectorizedR:
     ``ExplicitR(vectorized=True)``.  Wraps the callable so the flag is not
     set on the user's own object."""
 
-    __slots__ = ("fn",)
+    __slots__ = ("fn", "__weakref__")
     vectorized = True
 
     def __init__(self, fn: Callable):
@@ -276,6 +281,131 @@ class _VectorizedR:
 
     def __call__(self, t1, t2):
         return self.fn(t1, t2)
+
+
+@dataclass(frozen=True, eq=False)
+class _NamespaceCallback:
+    fn: Callable
+    namespace: Any
+
+    def __call__(self, *args, **kwargs):
+        return self.fn(*args, xp=np if self.namespace is None else self.namespace, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "fn"), name)
+
+
+def _bind_namespace(fn, xp=np):
+    """Bind only callbacks with an explicit, plain array-namespace marker."""
+    marked = fn.__func__ if type(fn) is MethodType else fn
+    if getattr_static(marked, "sft_wick_xp", None) is True:
+        return _NamespaceCallback(fn, None if xp is np else xp)
+    if xp is not np:
+        raise TypeError("callback must declare sft_wick_xp=True to bind an array namespace")
+    return fn
+
+
+class _LogCubicResponse:
+    """Scalar retarded response from a positive log-cubic amplitude."""
+
+    __slots__ = ("_first", "_last", "_upper", "_slope", "_scaled_slope", "_spline")
+    vectorized = True
+
+    def __init__(self, grid, values):
+        from scipy.interpolate import CubicSpline
+
+        self._first = float(grid[0])
+        self._last = float(grid[-1])
+        self._upper = self._last * (1.0 + 1e-12)
+        first_value = float(values[0])
+        self._slope = first_value / self._first
+        self._scaled_slope = None
+        if not float_info.min <= self._slope < math.inf:
+            value_fraction, value_exponent = math.frexp(first_value)
+            time_fraction, time_exponent = math.frexp(self._first)
+            self._scaled_slope = (
+                value_fraction / time_fraction, value_exponent - time_exponent,
+            )
+        self._spline = CubicSpline(np.log(grid), np.log(values))
+
+    def _front_amplitude(self, time):
+        if self._scaled_slope is None:
+            return self._slope * time
+        # An unrepresentable slope can give a representable product.
+        slope_fraction, slope_exponent = self._scaled_slope
+        time_fraction, time_exponent = np.frexp(time)
+        return np.ldexp(slope_fraction * time_fraction, slope_exponent + time_exponent)
+
+    def _amplitude(self, time):
+        if np.ndim(time) == 0:
+            if not 0.0 < time <= self._upper or not math.isfinite(time):
+                raise ValueError(f"TabulatedR time must lie in (0, {self._last:.6g}]")
+            if time < self._first:
+                value = float(self._front_amplitude(time))
+            else:
+                value = float(np.exp(self._spline(np.log(min(time, self._last)))))
+            if not float_info.min <= value < math.inf:
+                raise ValueError("TabulatedR amplitude is outside the normal float64 range")
+            return value
+
+        if np.any(~np.isfinite(time) | (time <= 0) | (time > self._upper)):
+            raise ValueError(f"TabulatedR time must lie in (0, {self._last:.6g}]")
+        front = time < self._first
+        values = np.exp(self._spline(np.log(np.clip(time, self._first, self._last))))
+        values[front] = self._front_amplitude(time[front])
+        if np.any(~np.isfinite(values) | (values < float_info.min)):
+            raise ValueError("TabulatedR amplitude is outside the normal float64 range")
+        return values
+
+    def _ratios(self, t, s):
+        # Two points in the linear continuation share the same slope. If
+        # their amplitudes would lose precision, cancel it before rounding.
+        front = (s > 0) & (t < self._first)
+        cancel_slope = np.zeros(t.shape, dtype=bool)
+        cancel_slope[front] = self._front_amplitude(s[front]) < float_info.min
+        ratio = np.empty_like(t)
+        ratio[cancel_slope] = s[cancel_slope] / t[cancel_slope]
+        direct = ~cancel_slope
+        ratio[direct] = self._amplitude(s[direct]) / self._amplitude(t[direct])
+        return ratio
+
+    def __call__(self, t, s):
+        late, early = np.asarray(t), np.asarray(s)
+        if late.dtype.kind not in "iuf" or early.dtype.kind not in "iuf":
+            raise ValueError("TabulatedR times must contain real numbers")
+        if late.ndim == early.ndim == 0:
+            t, s = float(late), float(early)
+            if not t > s:
+                return 0.0
+            with np.errstate(over="ignore", under="ignore"):
+                if 0.0 < s < t < self._first and self._front_amplitude(s) < float_info.min:
+                    ratio = s / t
+                else:
+                    ratio = self._amplitude(s) / self._amplitude(t)
+            try:
+                value = ratio ** 2
+            except OverflowError as error:
+                raise ValueError("TabulatedR response exceeds the float64 range") from error
+            if not math.isfinite(value):
+                raise ValueError("TabulatedR response exceeds the float64 range")
+            return value
+
+        with np.errstate(over="ignore", under="ignore"):
+            late, early = np.broadcast_arrays(
+                late.astype(float, copy=False), early.astype(float, copy=False),
+            )
+        result = np.zeros(late.shape)
+        causal = late > early
+        if np.any(causal):
+            with np.errstate(over="ignore", under="ignore"):
+                ratio = self._ratios(late[causal], early[causal])
+                # The array exponent keeps NumPy on the pow path, matching
+                # the scalar rounding instead of optimizing to multiplication.
+                values = np.power(ratio, np.full(ratio.shape, 2.0))
+            if np.any(~np.isfinite(values)):
+                raise ValueError("TabulatedR response exceeds the float64 range")
+            result[causal] = values
+        return result
 
 
 class _SeparableTranslationKappa2:
@@ -653,14 +783,95 @@ class ExplicitR(LinearOp):
                 f"{type(self.vectorized).__name__} {shown(self.vectorized)}."
             )
 
-    def build_R_callable(self) -> Callable:
+    def build_R_callable(self, *, xp=np) -> Callable:
+        fn = _bind_namespace(self.R_time, xp)
         if self.vectorized:
-            return _VectorizedR(self.R_time)
-        return self.R_time
+            return _VectorizedR(fn)
+        return fn
 
     @property
     def is_iso_R(self) -> bool:
         return self.iso_R
+
+
+@dataclass(frozen=True, init=False)
+class TabulatedR(LinearOp):
+    """Scalar response :math:`R(t,s)=[D(s)/D(t)]^2` for ``t > s``, else zero.
+
+    ``t_grid`` and ``values`` tabulate a positive amplitude D on at least
+    four positive, increasing time nodes. ``method="log_cubic"`` uses a
+    not-a-knot cubic spline of ``log(D)`` against ``log(time)``. In front of
+    the first node D continues linearly from zero. At the upper boundary,
+    queries up to ``t_grid[-1] * (1 + 1e-12)`` use the last node. Other
+    causal queries outside this positive time domain raise ``ValueError``.
+    The ratio uses normal float64 amplitudes. In the linear continuation,
+    if both times are before the first node, the shared slope can cancel
+    before rounding. The response must remain finite.
+
+    The specification owns an immutable binary64 snapshot. ``digest``
+    identifies that snapshot and the interpolation convention. The lowered
+    NumPy callable accepts two real scalar times or broadcastable arrays
+    and evaluates them in float64.
+    """
+
+    _grid_bytes: bytes = field(repr=False)
+    _value_bytes: bytes = field(repr=False)
+    method: str
+
+    def __init__(self, t_grid, values, method="log_cubic"):
+        if type(method) is not str or method != "log_cubic":
+            raise ValueError("TabulatedR method must be 'log_cubic'")
+        coordinates, amplitudes = np.asarray(t_grid), np.asarray(values)
+        if coordinates.dtype.kind not in "iuf" or amplitudes.dtype.kind not in "iuf":
+            raise ValueError("TabulatedR t_grid and values must contain real numbers")
+        with np.errstate(over="ignore", under="ignore"):
+            grid = np.array(coordinates, dtype="<f8")
+            data = np.array(amplitudes, dtype="<f8")
+        if (
+            grid.ndim != 1
+            or grid.size < 4
+            or not np.all(np.isfinite(grid) & (grid > 0))
+            or not np.all(np.diff(np.log(grid)) > 0)
+        ):
+            raise ValueError("TabulatedR t_grid needs at least four positive nodes increasing in log time")
+        if data.shape != grid.shape or not np.all(np.isfinite(data) & (data > 0)):
+            raise ValueError("TabulatedR values must be finite, positive and match t_grid")
+        object.__setattr__(self, "_grid_bytes", grid.tobytes())
+        object.__setattr__(self, "_value_bytes", data.tobytes())
+        object.__setattr__(self, "method", method)
+
+    @property
+    def t_grid(self) -> np.ndarray:
+        """Read-only view of the stored time nodes."""
+        return np.frombuffer(self._grid_bytes, dtype="<f8")
+
+    @property
+    def values(self) -> np.ndarray:
+        """Read-only view of the stored amplitude values."""
+        return np.frombuffer(self._value_bytes, dtype="<f8")
+
+    @staticmethod
+    def _content_digest(method: str, grid: bytes, values: bytes) -> str:
+        from hashlib import sha256
+
+        digest = sha256(b"sft-wick-tabulated-r-v1\0")
+        digest.update(method.encode("ascii") + b"\0")
+        digest.update(len(grid).to_bytes(8, "little"))
+        digest.update(grid)
+        digest.update(values)
+        return digest.hexdigest()
+
+    @property
+    def digest(self) -> str:
+        """SHA-256 identity of the tabulation and its interpolation rule."""
+        return self._content_digest(self.method, self._grid_bytes, self._value_bytes)
+
+    def build_R_callable(self) -> Callable:
+        return _LogCubicResponse(self.t_grid, self.values)
+
+    @property
+    def is_iso_R(self) -> bool:
+        return True
 
 
 # =========================================================================
@@ -936,8 +1147,8 @@ class GeneralKappa2(Kappa2):
 
     fn: Callable
 
-    def build_callable(self, n_components: int) -> Callable:
-        return self.fn
+    def build_callable(self, n_components: int, *, xp=np) -> Callable:
+        return _bind_namespace(self.fn, xp)
 
     @property
     def homogeneity(self) -> str:
@@ -1001,8 +1212,8 @@ class CustomImpulse(Sigma2):
 
     fn: Callable
 
-    def build_callable(self, n_components: int) -> Callable:
-        return self.fn
+    def build_callable(self, n_components: int, *, xp=np) -> Callable:
+        return _bind_namespace(self.fn, xp)
 
 
 def _nested_tuple(arr: np.ndarray) -> Any:
@@ -1638,12 +1849,11 @@ class NonLocalVertex:
 
 
 # Preserve definitions before the lazy disk-cache identity helper is imported.
-from ._native_protocol import capture_native_protocol as _capture_native_protocol
-
 _NATIVE_CALLABLE_PROTOCOL = _capture_native_protocol(
     globals(),
     (
-        "FieldSpec", "DiagonalA", "GaussianNoise", "SeparableTranslation",
+        "FieldSpec", "DiagonalA", "TabulatedR", "_LogCubicResponse",
+        "GaussianNoise", "SeparableTranslation",
         "SeparableRotation", "ExponentialTemporal", "GaussianTemporal",
         "Matern32Temporal", "DampedCosineTemporal",
         "ExponentialSpatial", "GaussianSpatial", "LegendreAngular", "ConstantImpulse",

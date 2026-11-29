@@ -62,6 +62,9 @@ Specification objects
    :show-inheritance:
    :member-order: bysource
 
+.. autoclass:: sft_wick.workflow._tabulated_covariance.TabulatedC
+   :members: digest, diagonal, t_grid
+
 Expansion
 ---------
 

@@ -64,6 +64,8 @@ from .specs import (
     SeparableRotation,
     SeparableTranslation,
     Sigma2,
+    TabulatedR,
+    TabulatedC,
 )
 from .system import System
 from ._initial_state import InitialState
@@ -110,6 +112,8 @@ __all__ = [
     "SeparableRotation",
     "SeparableTranslation",
     "Sigma2",
+    "TabulatedR",
+    "TabulatedC",
     "SweepResult",
     "System",
 ]

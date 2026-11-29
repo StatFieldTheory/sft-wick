@@ -216,6 +216,7 @@ _LOCATIONS = {
     },
     "system.linear<diagonal>": (("system", "linear"), None),
     "system.linear<explicit>": (("system", "linear"), None),
+    "system.linear<tabulated>": (("system", "linear"), None),
     "system.noise": (("system", "noise"), None),
     "system.noise.kappa2<separable_translation>":
         (("system", "noise", "kappa2"), None),
@@ -264,6 +265,7 @@ _LOCATIONS = {
     "system.km_vertices[]": (("system", "km_vertices", 0), None),
     "expand": (("expand",), None),
     "propagators": (("propagators",), None),
+    "propagators.c_table": (("propagators", "c_table"), None),
     "sweep": (("sweep",), None),
     "output[]": (("output", 0), None),
 }

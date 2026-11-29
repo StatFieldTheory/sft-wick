@@ -12,10 +12,10 @@ Accessors cover three common analyses:
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from itertools import chain
 from math import fsum, isfinite, nan, nextafter
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -133,6 +133,25 @@ def _enhanced_gl_error(rows, signed_sums=None) -> _GLEstimate:
     return _GLEstimate(error, delta, residual, roundoff)
 
 
+class _TruncationSummary(Protocol):
+    @property
+    def sd(self) -> float | None: ...
+    @property
+    def breakdown(self) -> str | None: ...
+    def half_width(self, probability: float) -> float | None: ...
+
+
+@dataclass(frozen=True)
+class ErrorBudget:
+    """Separate integration, C-table and model-dependent truncation errors."""
+
+    numerical: float | None
+    numerical_kind: str | None
+    c_table_delta: float | None
+    truncation: _TruncationSummary
+    truncation_target: str
+
+
 @dataclass(frozen=True)
 class Result:
     """Single-point evaluation result.
@@ -153,6 +172,7 @@ class Result:
         n_samples, seed: integrator settings (for reproducibility).
         qmc_diagnostics: Sample concentration metrics indexed by
             ``(order, diagram_idx)`` when ``qmc_heavy_tail`` was requested.
+        error_budget: Optional attached numerical and truncation estimates.
     """
 
     total: float
@@ -171,6 +191,7 @@ class Result:
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
+    error_budget: ErrorBudget | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -214,6 +235,8 @@ class Result:
                 result["gl_delta_by_vertex_type"] = self._errors_by(
                     "vertex_type", self.by_vertex_type, raw_gl=True,
                 )
+        if self.error_budget is not None:
+            result["error_budget"] = asdict(self.error_budget)
         return result
 
     @property
@@ -306,6 +329,12 @@ class SweepResult:
     # Kept off the public table so existing sweep outputs have the same
     # columns. IDs are unique within a perturbative order, not across them.
     _vertex_degrees: dict | None = field(default=None, repr=False, compare=False)
+    _error_budgets: tuple[tuple[tuple, ErrorBudget], ...] = field(default=(), repr=False)
+
+    @property
+    def error_budgets(self) -> dict[tuple, ErrorBudget]:
+        """Budgets keyed in totals() point-column order, followed by perturbation order."""
+        return dict(self._error_budgets)
 
     def to_dataframe(self):
         """Convert to a :class:`pandas.DataFrame`.  Requires pandas.
@@ -331,12 +360,23 @@ class SweepResult:
         ``value`` column; the components are ``a, b`` for a 2-point
         observable and ``a, b, c, ...`` for longer ones.
         """
-        group_cols = (
+        group_cols = self._point_columns() + ["order"]
+        totals = self._totals(group_cols)
+        if self._error_budgets:
+            lookup = dict(self._error_budgets)
+            budgets = [lookup.get(key) for key in totals[group_cols].itertuples(index=False, name=None)]
+            totals["trunc_sd"] = [b.truncation.sd if b is not None else None for b in budgets]
+            totals["num_err"] = [b.numerical if b is not None else None for b in budgets]
+            totals["breakdown"] = [
+                b.truncation.breakdown is not None if b is not None else None for b in budgets
+            ]
+        return totals
+
+    def _point_columns(self):
+        return (
             list(self.position_keys) + ["t_final"]
             + list(self.external_time_keys) + list(self.component_keys)
-            + ["order"]
         )
-        return self._totals(group_cols)
 
     def by_vertex_type_totals(self) -> "pd.DataFrame":  # noqa: F821
         """Sum across diagrams grouped by (positions, t_final,

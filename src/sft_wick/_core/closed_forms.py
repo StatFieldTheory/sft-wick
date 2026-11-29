@@ -33,17 +33,8 @@ where, for ``t_1 ≤ t_2``, ``d = t_2 − t_1`` and
        \frac{1 - e^{-(\gamma_a + \gamma_b) t_l}}{\gamma_a + \gamma_b},
        \qquad t_l = \min(t_1, t_2).
 
-Every exponential above has a non-positive argument, so the expression
-is overflow-free at any ``t`` (the textbook form multiplies
-``exp(+2γ t)`` by ``exp(−γ(t₁ + t₂))`` and overflows near ``γ t ≈ 350``),
-and the removable singularities at ``a = γ`` and ``γ = 0`` are handled
-through ``D`` and ``(1 − e^{-x})/x``, which are evaluated with ``expm1``.
-
-The object returned by :func:`builtin_closed_form_for` is a callable with
-the same ``(n1, t1, n2, t2)`` contract as a user ``c_closed_form_module``:
-scalar times give an ``(N, N)`` matrix, batched ``(n,)`` times give
-``(n, N, N)``.  It plugs into every existing path, including
-``c_closed_form_only=True`` with the vectorised lookup.
+These forms use nonpositive exponential arguments and ``expm1`` at removable
+singularities.
 """
 
 from __future__ import annotations
@@ -56,12 +47,6 @@ import numpy as np
 
 from .native_protocol import capture_native_protocol as _capture_native_protocol
 from .stationary_c import damped_cosine_phi, gaussian_phi, matern32_phi
-
-
-
-# --------------------------------------------------------------------- #
-# Numerically stable primitives                                          #
-# --------------------------------------------------------------------- #
 
 
 #: Below this ``(γ + a) t`` the closed form of ``Φ`` loses it to cancellation
@@ -283,7 +268,7 @@ def _ou_exponential_phi_cse(
     return np.asarray(exp_gamma * square + np.exp(-a * delay) * strip)
 
 
-def ou_white_psi(gamma_a: Any, gamma_b: Any, t1: Any, t2: Any) -> np.ndarray:
+def ou_white_psi(gamma_a: Any, gamma_b: Any, t1: Any, t2: Any, *, _intensity: Any = 1.0) -> np.ndarray:
     """``Ψ = ∫₀^{min(t₁,t₂)} e^{−γ_a(t₁−τ)} e^{−γ_b(t₂−τ)} dτ`` (broadcasting)."""
     ga = np.asarray(gamma_a, dtype=float)
     gb = np.asarray(gamma_b, dtype=float)
@@ -291,22 +276,41 @@ def ou_white_psi(gamma_a: Any, gamma_b: Any, t1: Any, t2: Any) -> np.ndarray:
     t2 = np.asarray(t2, dtype=float)
     tl = np.minimum(t1, t2)
     tl_pos = np.where(tl > 0, tl, 0.0)
-    s = ga + gb
-    pref = np.exp(-ga * (t1 - tl_pos) - gb * (t2 - tl_pos))
-    out = pref * tl_pos * _psi(s * tl_pos)
-    return np.where(tl > 0, out, 0.0)
-
-
-# --------------------------------------------------------------------- #
-# The callable                                                           #
-# --------------------------------------------------------------------- #
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        depth = (ga + gb) * tl_pos
+        lag = ga * (t1 - tl_pos) + gb * (t2 - tl_pos)
+        pref, factor = np.exp(-lag), _psi(depth)
+        out = pref * tl_pos * factor
+        scale, divisor = tl_pos, 1.0
+        large = np.isposinf(depth)
+        if np.any(large):
+            # Scale the denominator and sum the rate-time products separately.
+            rate = np.where(large, np.maximum(ga, gb), 1.0)
+            other = np.where(large, np.minimum(ga, gb), 0.0)
+            duration = np.where(large, tl_pos, 0.0)
+            numerator = -np.expm1(-(rate * duration + other * duration))
+            saturated = numerator / (1.0 + other / rate)
+            out = np.where(large, pref * (saturated / rate), out)
+            factor = np.where(large, saturated, factor)
+            scale, divisor = np.where(large, 1.0, tl_pos), rate
+        tiny = np.finfo(float).tiny
+        scaled = (tl_pos > 0) & ((pref < tiny) | (out < tiny))
+        has_scaled = np.any(scaled)
+        if has_scaled:
+            # A quarter decay is normal whenever the full product can survive rounding.
+            decay, ed = np.frexp(np.exp(np.where(scaled, -0.25 * lag, 0.0)))
+            amp, ea = np.frexp(_intensity)
+            base, eb = np.frexp(scale)
+            weight, ew = np.frexp(factor)
+            den, er = np.frexp(divisor)
+            mantissa = np.where(scaled, amp * base * weight * decay**4 / den, 0.0)
+            exponent = ea + eb + ew + 4 * ed - er
+    result = _intensity * np.where((tl > 0) & ~scaled, out, 0.0)
+    return np.where(scaled, np.ldexp(mantissa, exponent), result) if has_scaled else np.asarray(result)
 
 
 def _resolve_positions(x: Any, n: int) -> np.ndarray:
-    """Scalar / ``(n,)`` / ``(d,)`` / ``(n, d)`` → ``(n,)`` or ``(n, d)``.
-
-    Same convention as :meth:`PropagatorCache.C_at_batch`.
-    """
+    """Broadcast shared positions into a batch, as in ``C_at_batch``."""
     arr = np.asarray(x, dtype=float)
     if arr.ndim == 0:
         return np.full(n, float(arr))
@@ -362,10 +366,7 @@ def _separation(x1: np.ndarray, x2: np.ndarray, *, batched=True) -> np.ndarray:
 class ClosedFormC:
     """Finite-start ``C`` for constant diagonal drift and a stationary kernel.
 
-    Instances are produced by :func:`builtin_closed_form_for`; the fields
-    are the *lowered* parameters, kept as plain tuples so the object has a
-    deterministic ``repr`` (it is part of the on-disk propagator-cache key)
-    and pickles cleanly into joblib workers.
+    The lowered parameters use tuples for a deterministic cache identity and pickling.
 
     Attributes:
         gamma: per-component decay rates ``(γ_0, …, γ_{N−1})``.
@@ -402,8 +403,6 @@ class ClosedFormC:
     @property
     def n_components(self) -> int:
         return len(self.gamma)
-
-    # -- pieces ---------------------------------------------------------
 
     def spatial_factor(self, r: Any) -> np.ndarray:
         """``K_x(r)`` for scalar or ``(n,)`` ``r`` (evaluated once per distinct value)."""
@@ -445,12 +444,10 @@ class ClosedFormC:
         t1s = np.asarray(t1, dtype=float) - self.t_min
         t2s = np.asarray(t2, dtype=float) - self.t_min
         g = np.asarray(self.gamma, dtype=float)
-        psi = ou_white_psi(
+        return ou_white_psi(
             g[:, None], g[None, :], t1s[..., None, None], t2s[..., None, None],
+            _intensity=np.asarray(self.sigma2, dtype=float),
         )
-        return np.asarray(self.sigma2, dtype=float) * psi
-
-    # -- the (n1, t1, n2, t2) contract ------------------------------------
 
     def __call__(self, n1: Any, t1: Any, n2: Any, t2: Any) -> np.ndarray:
         t1a = np.asarray(t1, dtype=float)

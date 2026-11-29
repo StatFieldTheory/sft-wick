@@ -42,6 +42,7 @@ Documentation = "https://sft-wick.readthedocs.io"
 
 [project.optional-dependencies]
 arb = ["python-flint>=0.9"]
+jax = ["jax>=0.5.3"]
 parallel = [
     "joblib>=1.3",
 ]

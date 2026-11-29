@@ -554,15 +554,18 @@ def test_RH11_extracted_evaluate_helpers_do_not_import_evaluate(tmp_path):
 #: new modules count towards the core budget until explicitly classified.
 EXT_MODULES = frozenset("""
     ext.certified _ball_result _ball_ou _ball_gl _ball_poisson
-    inference sensitivity moment_polynomial _derivative_coordinates _tensor_polynomial
+    inference sensitivity moment_polynomial emulator _derivative_coordinates _tensor_polynomial
     _covariance_polynomial _indexed_coupling _marked_evaluation _path_moments _path_wick _accurate_sum _pointwise_ou
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
+    jax jax._fixed jax._lower jax._ou jax._program jax._tabulated_response
+    uq uq.estimators uq.fisher uq.truncation
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
     resum _opt ext.resum ext._scalar_quartic ext.graded_gl workflow.version_compare
     ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit
 """.split())
 LAZY_ADAPTERS = {
+    ("workflow.expansion", "Expansion.covariance", "uq.estimators"),
     ("workflow.expansion", "Expansion.self_energy", "ext.self_energy"),
     ("workflow.expansion", "Expansion.amputated_terms", "ext.amputation"),
     ("_connected", "kernel_incidence_for", "ext.kernel_targets"),
@@ -596,7 +599,16 @@ FILE_IMPORTS = {
 # Deliberate budget changes require a per-module delta and a reason in review.
 # The two-point targets add core dispatch, input checks, certificate and IR
 # support, and a lazy workflow adapter. Graph cuts and amputation live in ext.
-CORE_MAX_LINES = 47450
+# TabulatedR is a native workflow spec with guarded cache admission. It
+# adds 184 lines to specs, 25 to propagator identity and 2 to workflow exports.
+# TabulatedC adds 229 for the interpolation/spec, 22 for identity, 17 for
+# propagators, 9 for expansion validation, and 3 for its workflow exports.
+# Tabulated YAML adds 63 for loading, 21 for schema, 88 for preflight, 3 for
+# shared build checks, 2 for CLI reporting, and 9 for input provenance.
+# Estimator covariance adds a six-line lazy workflow adapter. The optional
+# Result budget adds 40 lines for readout and serializable diagnostics.
+# Explicit array-namespace callbacks add 25 spec lines.
+CORE_MAX_LINES = 48175
 
 
 def _package_sources(root=None):
@@ -730,6 +742,7 @@ ext_modules = {sorted(EXT_MODULES)!r}
 loaded = sorted(m for m in ext_modules if f"sft_wick.{{m}}" in sys.modules)
 assert loaded == [], f"cold import loaded extensions: {{loaded}}"
 assert not any(n == "matplotlib" or n.startswith("matplotlib.") for n in sys.modules)
+assert "jax" not in sys.modules and "jaxlib" not in sys.modules
 assert set(sw.__all__) <= set(dir(sw))
 # Historically visible immediately after importing the root package.
 modules = ("diagrams", "drawing_tikz", "latex", "quadratic", "render_labels",
@@ -766,6 +779,7 @@ assert sw.SpectralPropagatorCache is new_cls
 scope = {{}}
 exec("from sft_wick import *", scope)
 assert set(scope) - {{"__builtins__"}} == set(sw.__all__)
+assert "jax" not in sys.modules and "jaxlib" not in sys.modules
 """
     subprocess.run(
         [sys.executable, "-B", "-c", program],

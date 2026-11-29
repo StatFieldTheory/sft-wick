@@ -66,6 +66,32 @@ SUBJECTS = [
 
 # file -> (subject, what is checked, reference, tolerance)
 FILE_META: dict[str, tuple[str, str, str, str]] = {
+    "tests/test_truncation_uq.py": (
+        "Inference",
+        "finite remainder, correlated scales, least term, Padé intervals and error budget",
+        "analytic conditional scale model, Q-mixture, rational approximation and unit checks",
+        "1e-13 analytical agreement, 1e-14 rational agreement and exact budget admission",
+    ),
+    "tests/test_estimator_covariance.py": (
+        "Inference",
+        "covariances of lagged, weighted and pinned field products; separated Gaussian Fisher terms",
+        "exact Brownian and matrix normal likelihood calculations",
+        "2e-15 absolute Brownian covariance and 1e-14 relative Fisher terms",
+    ),
+    "tests/test_moment_emulator.py": (
+        "Inference",
+        "native amplitude moment polynomials, shape box, and calibrated simultaneous error estimates",
+        "analytic polynomial and independent calibration witnesses",
+        "exact amplitude dependence and test-specific numerical tolerances",
+    ),
+    "tests/test_jax_wickir.py": (
+        "Integrators",
+        "optional binary64 JAX lowering, causal and diagonal domains, autodiff, "
+        "dense covariance component routing, fixed-time sweeps, unsupported WickIR, "
+        "traceable native response tables",
+        "exact Brownian moments and derivatives; closed-form NumPy GL and SciPy response splines",
+        "1e-13 absolute for Brownian checks, 1e-12 relative for table values",
+    ),
     "tests/test_factorized_coupling.py": (
         "Integrators",
         "original static monomial snapshots, lazy true ndarray materialization, "
@@ -929,6 +955,24 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "delta-density reduction to OU",
         "OU closed form at a delta density; Marchenko-Pastur convergence",
         "1e-12 (delta) / recorded",
+    ),
+    "tests/test_tabulated_response.py": (
+        "Integrators",
+        "scalar tabulated response, causal and interpolation bounds, frozen data and two-process native caching",
+        "analytic cubic in log time; direct build versus disk read and changed table data",
+        "3e-14 relative for the analytic response; exact cache and mask checks",
+    ),
+    "tests/test_tabulated_covariance.py": (
+        "Integrators",
+        "tabulated equal-time covariance, component exchange and cross-process cache reuse",
+        "Wiener covariance and finite-dimensional nodal factors; direct build versus disk read",
+        "exact on dyadic times, nodal blocks and cache checks",
+    ),
+    "tests/test_tabulated_yaml.py": (
+        "Integrators",
+        "relative NPZ inputs, immutable run snapshots, and table destination and domain checks",
+        "analytic scalar first-order moment and config input provenance",
+        "1e-13 relative for the moment; exact file paths and validation checks",
     ),
     "tests/test_gauss_legendre_integrator.py": (
         "Integrators",
@@ -2084,6 +2128,10 @@ REFERENCE_KINDS = ("exact_analytic", "independent_code", "simulation",
 #: repository code is compared with; see "Reference kinds" in the catalogue.
 #: Keys in alphabetical order.
 REFERENCE_KIND: dict[str, str] = {
+    "tests/test_estimator_covariance.py": "exact_analytic",
+    "tests/test_jax_wickir.py": "exact_analytic",
+    "tests/test_moment_emulator.py": "exact_analytic",
+    "tests/test_truncation_uq.py": "exact_analytic",
     "tests/test_R_contracted_vertex.py": "exact_analytic",
     "tests/test_amputation.py": "exact_analytic",
     "tests/test_ambiguous_user_names.py": "self_consistency",
@@ -2246,6 +2294,9 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_simplify.py": "exact_analytic",
     "tests/test_spec_wrapper_aliasing.py": "exact_analytic",
     "tests/test_spectral.py": "exact_analytic",
+    "tests/test_tabulated_response.py": "exact_analytic",
+    "tests/test_tabulated_covariance.py": "exact_analytic",
+    "tests/test_tabulated_yaml.py": "exact_analytic",
     "tests/test_sweep_component_tuples.py": "exact_analytic",
     "tests/test_sweep_integrand_reuse.py": "exact_analytic",
     "tests/test_sweep_selectors.py": "independent_code",

@@ -290,7 +290,7 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
             f"the actual table is checked at table_rtol={pc.table_rtol:g}; "
             "these timings exclude the acceptance probes"
         )
-    if props.c_source.startswith("closed_form") or pc.c_closed_form_only:
+    if cache._closed_form_only or props.c_source.startswith("closed_form"):
         n_c_calls, t_c = 0, None
     elif cache.c_method_resolved == "panel_recursion":
         if props.is_lazy:

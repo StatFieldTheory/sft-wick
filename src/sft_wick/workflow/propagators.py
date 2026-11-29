@@ -21,7 +21,8 @@ from sft_wick._c_table_certificate import (
 )
 
 from ._messages import shown
-from .specs import _flag
+from ._tabulated_covariance import TabulatedC
+from .specs import _bind_namespace, _flag
 
 _BUILTIN_C_OPTIONS = ("auto", "ou_cse")
 
@@ -217,7 +218,11 @@ class Propagators:
                 ``diag_C=True``, when C has off-diagonal entries.
         """
         diag_C = _flag(diag_C, "diag_C", "Propagators.build")
-        if c_method != "panel_recursion":
+        tabulated = type(c_closed_form) is TabulatedC
+        if tabulated:
+            system._require_gamma_grid(t_max)
+            _check_tabulated_c(system, c_closed_form, t_max, diag_C)
+        elif c_method != "panel_recursion":
             system._require_buildable(t_max, diag_C)
         from .cache import load_or_compute
 
@@ -239,7 +244,7 @@ class Propagators:
 
         _check_c_method(c_method)
         panel_model = None
-        if c_method == "panel_recursion":
+        if c_method == "panel_recursion" and not tabulated:
             if c_fn is None:
                 from ..ext.panel_recursion import validate_panel_model
 
@@ -256,7 +261,7 @@ class Propagators:
             system_identity = _minimal_propagator_spec(system)
             closed_identity = native_closed_form_identity(c_fn)
         native_selection = (
-            c_closed_form is None
+            tabulated or c_closed_form is None
             or type(c_closed_form) is str and c_closed_form in _BUILTIN_C_OPTIONS
         )
         shared_cache_path = (
@@ -303,7 +308,7 @@ class Propagators:
                 table_rtol=None if c_closed_form_only else table_rtol,
             )
             cache._closed_form_vectorized = (
-                c_closed_form_vectorized or c_fn_source == "closed_form:builtin"
+                tabulated or c_closed_form_vectorized or c_fn_source == "closed_form:builtin"
             )
 
             if c_closed_form_only:
@@ -384,6 +389,17 @@ class Propagators:
         )
 
 
+def _check_tabulated_c(system, table, t_max, diag_C):
+    if table.n_components != system.n_components:
+        raise ValueError("TabulatedC component count must match the System")
+    table._check_components(diag_C)
+    grid = table.t_grid
+    if not grid[0] <= system.t_min <= t_max <= grid[-1]:
+        raise ValueError("TabulatedC grid must cover System.t_min through t_max")
+    if system.initial_state is not None and system.initial_state.covariance is not None:
+        raise ValueError("TabulatedC supplies the complete C, including any initial covariance")
+
+
 def _resolve_closed_form_flags(
     system, c_closed_form, c_closed_form_only, c_closed_form_vectorized,
     *, full_spatial_grid=False,
@@ -402,6 +418,10 @@ def _resolve_closed_form_flags(
     c_closed_form_vectorized = _flag(
         c_closed_form_vectorized, "c_closed_form_vectorized", "Propagators.build",
     )
+    if type(c_closed_form) is TabulatedC:
+        if c_closed_form_only is False:
+            raise ValueError("TabulatedC uses direct lookup and requires c_closed_form_only=True")
+        return c_closed_form, "tabulated", True
     if c_closed_form_only and c_closed_form is None:
         raise ValueError(
             "c_closed_form_only=True requires c_closed_form to be "
@@ -459,7 +479,7 @@ def _resolve_closed_form(system, c_closed_form):
             return None, None
         return cf, "closed_form:builtin"
     if callable(c_closed_form):
-        return c_closed_form, "closed_form:user"
+        return _bind_namespace(c_closed_form), "closed_form:user"
     raise TypeError(
         f"c_closed_form must be 'auto', 'ou_cse', None or a callable; "
         f"got {type(c_closed_form).__name__}."

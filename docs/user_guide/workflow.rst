@@ -402,6 +402,66 @@ simplifications when R or C has off-diagonal entries), and
 ``propagators.diag_C: false``, so the tables hold every ``C_ab``.  Every
 ``sweep.method`` evaluates a matrix R.
 
+Tabulated scalar response
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use :class:`~sft_wick.workflow.specs.TabulatedR` as ``System.linear`` when a
+positive, one-dimensional amplitude determines the retarded response. For
+example, ``sw.TabulatedR(time_nodes, amplitudes)`` interpolates the log of
+the amplitude against log time. It evaluates the squared ratio of the
+earlier to the later amplitude and returns zero at equal or reversed times.
+The callable accepts scalar times and broadcastable arrays.
+
+The spec copies the input table and exposes its SHA-256 ``digest``. To
+change the data, construct a new spec such as
+``sw.TabulatedR(linear.t_grid, updated_amplitudes)``. A ``cache_path`` can
+reuse the R and C tables when the noise is also a native separable spec
+and C uses the built-in calculation.
+
+Tabulated covariance
+~~~~~~~~~~~~~~~~~~~~
+
+Pass ``c_closed_form=sw.TabulatedC(time_nodes, covariance)`` to
+``System.propagators`` to look up a complete, time-only C directly.
+Supply ``(n, n)`` samples for a scalar field or ``(n, n, N, N)`` for
+components, with symmetry under simultaneous time and component exchange. The grid must
+cover the integration interval. Set ``diag_C=False`` in both expansion
+and propagator construction when the covariance mixes components.
+
+:class:`~sft_wick.workflow._tabulated_covariance.TabulatedC` stores the
+equal-time blocks separately. It interpolates them linearly and uses
+triangular interpolation in time-diagonal cells. The table includes any
+initial covariance. For a native response and noise, ``cache_path``
+reuses the lookup by the content digest of the table.
+
+YAML input files
+^^^^^^^^^^^^^^^^
+
+In a workflow YAML file, select the response and covariance with these
+settings::
+
+   system:
+     linear:
+       type: tabulated
+       path: tables/response.npz
+       method: log_cubic
+   propagators:
+     t_max: 2.0
+     c_table:
+       path: tables/covariance.npz
+       method: linear
+
+Both input paths are relative to the YAML file. In each NPZ archive,
+``t_grid`` holds the time nodes and ``values`` holds the response's
+one-dimensional amplitude or the sampled covariance blocks. For example,
+``np.savez(path, t_grid=times, values=samples)`` writes either table.
+Each config load reads a single snapshot of the two arrays.
+
+The covariance table selects direct lookup. Use it with the default
+``c_closed_form: auto`` and no C module. Set ``propagators.diag_C: false``
+for cross-component covariance. The CLI reports the resolved input paths
+under ``validate --print-resolved``.
+
 Dynamic coupling (spacetime-dependent κ^(m))
 --------------------------------------------
 
@@ -1140,6 +1200,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      c_closed_form:           auto
      c_closed_form_module:    null   # ./c_closed_form.py
      c_closed_form_attr:      C_fn   # callable name in the module
+     c_table:                 null   # or {path: covariance.npz, method: linear}
      c_closed_form_only:      null   # automatic selection (true = direct, false = table)
      c_closed_form_vectorized: false # batched c_fn returns (n, N, N)
 

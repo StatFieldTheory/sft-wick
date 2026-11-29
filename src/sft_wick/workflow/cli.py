@@ -513,7 +513,9 @@ def _print_summary(cfg) -> None:
         f"orders={list(e.orders)}, target={getattr(e, 'target', 'moment')}"
     )
     p = cfg.propagators
-    if p.c_closed_form_module is not None:
+    if p.c_table is not None:
+        c_src = f"tabulated C ({p.c_table.path})"
+    elif p.c_closed_form_module is not None:
         c_src = f"closed_form:user ({p.c_closed_form_module})"
     else:
         c_src = f"c_closed_form={p.c_closed_form!r}, c_method={p.c_method!r}"

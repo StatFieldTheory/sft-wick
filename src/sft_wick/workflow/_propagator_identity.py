@@ -19,13 +19,17 @@ from typing import Any
 import numpy as np
 
 from .._core import closed_forms as covariance_core, response, stationary_c
-from . import closed_forms, specs
+from . import _tabulated_covariance, closed_forms, specs
 from . import system as system_module
 from ._native_protocol import native_protocol_unchanged
 from .system import System
 
 # Literal roles, tags and fields do not depend on mutable class metadata.
 _SPEC_ROLES = (
+    (
+        _tabulated_covariance, "TabulatedC", _tabulated_covariance.TabulatedC, "tabulated-c",
+        ("method", "n_components", "_grid", "_diagonal", "_lower"),
+    ),
     (specs, "FieldSpec", specs.FieldSpec, "field", ("name", "n_components")),
     (
         specs,
@@ -33,6 +37,13 @@ _SPEC_ROLES = (
         specs.DiagonalA,
         "diagonal-a",
         ("gamma", "t_max_cache", "n_grid_cache", "t_min_cache"),
+    ),
+    (
+        specs,
+        "TabulatedR",
+        specs.TabulatedR,
+        "tabulated-r",
+        ("method", "_grid_bytes", "_value_bytes"),
     ),
     (
         specs,
@@ -136,6 +147,7 @@ _CLASS_ROLES = (
     (specs, "Sigma2", specs.Sigma2),
     (specs, "_StaticIsoR", specs._StaticIsoR),
     (specs, "_StaticMatR", specs._StaticMatR),
+    (specs, "_LogCubicResponse", specs._LogCubicResponse),
     (specs, "_SeparableTranslationKappa2", specs._SeparableTranslationKappa2),
     (specs, "_SeparableRotationKappa2", specs._SeparableRotationKappa2),
     (specs, "_ConstantImpulseIso", specs._ConstantImpulseIso),
@@ -146,6 +158,7 @@ _CLASS_ROLES = (
 _SLOT_ROLES = (
     (specs._StaticIsoR, ("gamma",)),
     (specs._StaticMatR, ("gamma_arr", "_n")),
+    (specs._LogCubicResponse, ("_first", "_last", "_upper", "_slope", "_scaled_slope", "_spline")),
     (specs._SeparableTranslationKappa2, ("temporal", "spatial", "_n")),
     (specs._SeparableRotationKappa2, ("temporal", "angular", "_n")),
     (specs._ConstantImpulseIso, ("amp", "_n")),
@@ -174,11 +187,13 @@ _MODULE_ROLES = (
             "ou_white_psi",
             "_resolve_positions",
             "_separation",
-
         )
     ),
 )
-_PROTOCOL_MODULES = (specs, system_module, closed_forms, covariance_core, response, stationary_c)
+_PROTOCOL_MODULES = (
+    specs, system_module, closed_forms, covariance_core, response, stationary_c,
+    _tabulated_covariance,
+)
 _GENERATED_METHODS = frozenset(
     ("__init__", "__repr__", "__eq__", "__hash__", "__setattr__", "__delattr__")
 )
@@ -264,7 +279,7 @@ def _source_function(
         [node.lineno, *(decorator.lineno for decorator in node.decorator_list)]
     )
     return (
-        code.co_filename == str(path)
+        Path(code.co_filename).resolve() == path
         and code.co_name == node.name
         and code.co_firstlineno == first_line
         and fn.__qualname__ == qualname
@@ -324,7 +339,7 @@ def _origins_native() -> bool:
     try:
         trees = {
             name: ast.parse((base / (name + ".py")).read_text())
-            for name in ("specs", "system", "closed_forms", "../_core/closed_forms", "../_core/stationary_c", "../_core/response")
+            for name in ("specs", "system", "_tabulated_covariance", "closed_forms", "../_core/closed_forms", "../_core/stationary_c", "../_core/response")
         }
         for module, class_name, cls in _CLASS_ROLES:
             if type(cls) is not type:
@@ -335,6 +350,8 @@ def _origins_native() -> bool:
                 short, module_name = "../_core/response", "sft_wick._core.response"
             elif module is system_module:
                 short, module_name = "system", "sft_wick.workflow.system"
+            elif module is _tabulated_covariance:
+                short, module_name = "_tabulated_covariance", "sft_wick.workflow._tabulated_covariance"
             else:
                 short, module_name = "specs", "sft_wick.workflow.specs"
             if vars(module).get(class_name) is not cls:
@@ -390,7 +407,7 @@ def _origins_native() -> bool:
                         if (
                             type(fn.__module__) is not str
                             or fn.__module__ != module_name
-                            or fn.__code__.co_filename != str(base / (short + ".py"))
+                            or Path(fn.__code__.co_filename).resolve() != (base / (short + ".py")).resolve()
                         ):
                             return False
                     elif not _generated_function(fn, name, module_name, class_name):
@@ -412,7 +429,7 @@ def _origins_native() -> bool:
             ):
                 return False
         return True
-    except (OSError, SyntaxError):
+    except (OSError, RuntimeError, SyntaxError, ValueError):
         return False
 
 
@@ -641,6 +658,33 @@ def _encode(value: Any, active: set[int]) -> tuple:
             raise _Ineligible
         field_names = spec_role[4]
         state = _native_state(value, field_names)
+        if kind is _tabulated_covariance.TabulatedC:
+            method, n, grid, diagonal, lower = (state[name] for name in field_names)
+            if (
+                type(method) is not str or method != "linear" or type(n) is not int or n < 1
+                or any(type(data) is not bytes for data in (grid, diagonal, lower))
+                or len(grid) < 16 or len(grid) % 8
+            ):
+                raise _Ineligible
+            count = len(grid) // 8
+            if len(diagonal) != len(grid) * n**2 or len(lower) != 4 * count * (count - 1) * n**2:
+                raise _Ineligible
+            digest = _tabulated_covariance.TabulatedC._content_digest(method, n, grid, diagonal, lower)
+            return ("native-spec", spec_role[3], ("sha256", digest))
+        if kind is specs.TabulatedR:
+            method, grid, amplitudes = (state[name] for name in field_names)
+            if (
+                type(method) is not str
+                or method != "log_cubic"
+                or type(grid) is not bytes
+                or type(amplitudes) is not bytes
+                or len(grid) != len(amplitudes)
+                or len(grid) < 32
+                or len(grid) % 8
+            ):
+                raise _Ineligible
+            digest = specs.TabulatedR._content_digest(method, grid, amplitudes)
+            return ("native-spec", spec_role[3], ("sha256", digest))
         return (
             "native-spec",
             spec_role[3],
@@ -653,8 +697,8 @@ def _encode(value: Any, active: set[int]) -> tuple:
 def native_propagator_identity(system: Any) -> tuple | None:
     """Return a complete version-4 native identity, or bypass with ``None``.
 
-    Only constant ``DiagonalA`` and the package's native separable kernels
-    (optionally ``ConstantImpulse``) are admitted.  Interaction vertices and
+    Only constant ``DiagonalA`` or ``TabulatedR`` with native separable
+    noise (optionally ``ConstantImpulse``) are admitted. Interaction vertices and
     the field's symbolic name do not determine R/C and are excluded.  Full
     array contents are retained, independently of NumPy's display options.
     Mutable native arrays are read anew for each build.  Concurrent mutation
@@ -674,7 +718,9 @@ def native_propagator_identity(system: Any) -> tuple | None:
         if state.get("initial_state") is not None:
             return None
         linear = state["linear"]
-        if state["explicit_R"] is not None or type(linear) is not specs.DiagonalA:
+        if state["explicit_R"] is not None or not any(
+            type(linear) is cls for cls in (specs.DiagonalA, specs.TabulatedR)
+        ):
             return None
         if "_effective_linear" in state and state["_effective_linear"] is not linear:
             return None
@@ -695,7 +741,7 @@ def native_propagator_identity(system: Any) -> tuple | None:
         if sigma2 is not None and type(sigma2) is not specs.ConstantImpulse:
             return None
         # Encode the exact raw inputs, without running is_iso_R or a getter.
-        # The guarded native lowering determines iso_R from these same rates.
+        # The guarded native lowering determines R from these same inputs.
         active: set[int] = set()
         return (
             "sft-wick-native-propagator",
@@ -721,9 +767,10 @@ def native_closed_form_identity(c_fn: Any) -> tuple | None:
         return None
     if c_fn is None:
         return ("none",)
-    if type(c_fn) is not closed_forms.ClosedFormC:
+    if not any(type(c_fn) is cls for cls in (closed_forms.ClosedFormC, _tabulated_covariance.TabulatedC)):
         return None
     try:
-        return _encode(c_fn, set())
+        key = _encode(c_fn, set())
+        return ("closed-form-v2", key) if type(c_fn) is closed_forms.ClosedFormC else key
     except (_Ineligible, RecursionError):
         return None
