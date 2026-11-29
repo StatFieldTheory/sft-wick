@@ -7,9 +7,138 @@ New pickles that name these classes require a version with this module.
 from __future__ import annotations
 
 import itertools
+from copy import copy
+from threading import Condition
 from typing import Any
 
 import numpy as np
+
+
+class _LazyTableReplaced(Exception):
+    """A lookup must restart after a spatial table replacement."""
+
+
+class _LazyBuilds:
+    """Single-flight cold builds with the parent lock as the metadata lock."""
+
+    def __init__(self, lock):
+        self._ready = Condition(lock)
+        self._pending = set()
+
+    def wait_for_key(self, lazy, key):
+        """Join an in-flight build while releasing all parent RLock holds."""
+        parent, attr = lazy.parent, "_lazy_" + lazy.mode
+        token = (lazy, key)
+        self._ready.wait_for(
+            lambda: token not in self._pending or getattr(parent, attr) is not lazy
+        )
+        if getattr(parent, attr) is not lazy:
+            raise _LazyTableReplaced
+        return token
+
+    def get_splines(self, lazy, key, x1, x2):
+        parent = lazy.parent
+        attr = "_lazy_" + lazy.mode
+        with self._ready:
+            token = self.wait_for_key(lazy, key)
+            if key in lazy._splines_by_key:
+                return lazy._splines_by_key[key]
+            staged = copy(lazy)
+            staged.parent = parent._table_candidate()
+            staged.n_grid_builds = 0
+            self._pending.add(token)
+
+        completed = None
+        try:
+            completed = staged._build_and_certify(x1, x2)
+        finally:
+            with self._ready:
+                lazy.n_grid_builds += staged.n_grid_builds
+                active = getattr(parent, attr) is lazy
+                if active and completed is not None:
+                    splines, certificate = completed
+                    if certificate is not None:
+                        lazy._certificates[key] = certificate
+                    lazy._splines_by_key[key] = splines
+                self._pending.remove(token)
+                self._ready.notify_all()
+        if not active:
+            raise _LazyTableReplaced
+        return completed[0]
+
+    def table_replaced(self):
+        """Wake waiters once a newly staged table is visible."""
+        self._ready.notify_all()
+
+
+def _polynomial_weights(x: np.ndarray, nodes: np.ndarray) -> np.ndarray:
+    """Lagrange weights on a short, dimensionless stencil."""
+    weights = np.ones((len(x), len(nodes)))
+    for k, node in enumerate(nodes):
+        for other_index, other in enumerate(nodes):
+            if k != other_index:
+                weights[:, k] *= (x - other) / (node - other)
+    return weights
+
+
+class _MinLagGrid:
+    """Physical samples and an auxiliary extension of a min-time/lag table.
+
+    Only the triangle ``s + u <= t_max`` is sampled from the physical
+    kernels.  The rectangular spline needs values beyond that triangle;
+    these are polynomial continuations of *table values*, not evaluations
+    of R, noise or a user C outside its declared domain.
+
+    For each lag, continue the last four in-domain min-time samples.  The
+    two shortest nonzero intervals get three extra samples in total, all
+    inside the domain, so their continuation remains cubic.  At maximum
+    lag the interval has zero length; continue the preceding lag columns
+    instead, preserving its single physical node.  Every original physical
+    grid node is retained exactly.  Small full grids use the available
+    lower-degree stencil at the last column.
+    """
+
+    def __init__(self, ts: np.ndarray):
+        self.n = n = len(ts)
+        if n < 2:
+            raise ValueError("C tables require at least two time grid nodes")
+        span = float(ts[-1] - ts[0])
+        self.points: list[tuple[float, float]] = []
+        self.columns: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        for j in range(n):
+            count = n - j
+            indices = list(range(count))
+            if count == 2:
+                indices.extend((1.0 / 3.0, 2.0 / 3.0))
+            elif count == 3:
+                indices.append(0.5)
+            start = len(self.points)
+            for i in indices:
+                earlier = float(ts[0] + span * i / (n - 1))
+                # i+j <= n-1 by construction.  Clamp only roundoff at
+                # the physical upper boundary, never an out-of-domain node.
+                later = float(min(ts[-1], ts[0] + span * (i + j) / (n - 1)))
+                self.points.append((later, earlier))
+            regular = np.arange(start, start + count)
+            order = np.argsort(indices)[-4:]
+            self.columns.append(
+                (regular, start + order, np.asarray(indices, dtype=float)[order])
+            )
+
+    def complete(self, values: np.ndarray) -> np.ndarray:
+        """Expand ``(physical samples, *spatial)`` to ``(s, u, *spatial)``."""
+        n = self.n
+        grid = np.empty((n, n) + values.shape[1:], dtype=values.dtype)
+        for j, (regular, support, coords) in enumerate(self.columns):
+            count = len(regular)
+            grid[:count, j] = values[regular]
+            if j < n - 1 and count < n:
+                weights = _polynomial_weights(np.arange(count, n), coords)
+                grid[count:, j] = np.tensordot(weights, values[support], axes=(1, 0))
+        start = max(0, n - 5)
+        weights = _polynomial_weights(np.array([n - 1]), np.arange(start, n - 1))[0]
+        grid[1:, -1] = np.tensordot(grid[1:, start:-1], weights, axes=(1, 0))
+        return grid
 
 
 def _spatial_row_groups(x1, x2, make_key):

@@ -518,6 +518,7 @@ def _sweep() -> _Block:
         "vertex_types": _null({"anyOf": [_STRING, _STRINGS]}),
         "integrate_over": _null({"anyOf": [_STRING, _STRINGS]}),
         "method": _enum(cf.INTEGRATION_METHODS),
+        "executor": _enum(cf.SWEEP_EXECUTORS),
         "propagator_cache_contract": _null(_enum(("fixed_model",))),
         "contraction_backend": _enum(CONTRACTION_BACKENDS),
         "gl_chunk_size": _null(_STRICT_INTEGER),

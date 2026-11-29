@@ -92,6 +92,20 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "exact Brownian moments and derivatives; closed-form NumPy GL and SciPy response splines",
         "1e-13 absolute for Brownian checks, 1e-12 relative for table values",
     ),
+    "tests/test_wickir_gl_jax.py": (
+        "Integrators",
+        "point-bound WickIR clock regions and component routing, numerical admission, "
+        "and ordered NumPy and XLA diagram estimates through fourth order",
+        "native ordered GL and the signed Brownian mean",
+        "exact NumPy bytes and 1e-13 relative XLA differences",
+    ),
+    "tests/test_sweep_threads.py": (
+        "Workflow and YAML",
+        "thread executor selection, GIL and shared-cache admission, ordered rows, "
+        "scoped temporal reuse",
+        "serial sweep with the same Gauss-Legendre nodes",
+        "exact row equality and explicit rejection of unsupported inputs",
+    ),
     "tests/test_factorized_coupling.py": (
         "Integrators",
         "original static monomial snapshots, lazy true ndarray materialization, "
@@ -764,7 +778,7 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     "tests/test_c_table_certificate.py": (
         "Propagator numerics",
         "C-table time, space and node probes, atomic publication, lazy cache keys, "
-        "helper bindings, spatial-unit changes and diagonal table storage",
+        "concurrent per-key construction, helper bindings, spatial-unit changes and diagonal table storage",
         "analytic covariances; independent refined quadrature; failure injection; "
         "warm lookups, runtime type hints and interpolator binding after sampling",
         "declared threshold and rollback invariants",
@@ -2130,6 +2144,8 @@ REFERENCE_KINDS = ("exact_analytic", "independent_code", "simulation",
 REFERENCE_KIND: dict[str, str] = {
     "tests/test_estimator_covariance.py": "exact_analytic",
     "tests/test_jax_wickir.py": "exact_analytic",
+    "tests/test_wickir_gl_jax.py": "exact_analytic",
+    "tests/test_sweep_threads.py": "self_consistency",
     "tests/test_moment_emulator.py": "exact_analytic",
     "tests/test_truncation_uq.py": "exact_analytic",
     "tests/test_R_contracted_vertex.py": "exact_analytic",

@@ -39,6 +39,7 @@ singularities.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from math import factorial, isfinite
 from typing import Any, Callable
@@ -362,6 +363,14 @@ def _separation(x1: np.ndarray, x2: np.ndarray, *, batched=True) -> np.ndarray:
     return length
 
 
+_SWEEP_TIME_FACTORS = ContextVar("sft_wick_sweep_time_factors", default=None)
+
+
+def _sweep_temporal_values(model, t1, t2):
+    lookup = _SWEEP_TIME_FACTORS.get()
+    return model.temporal(t1, t2) if lookup is None else lookup(model, t1, t2)
+
+
 @dataclass(frozen=True)
 class ClosedFormC:
     """Finite-start ``C`` for constant diagonal drift and a stationary kernel.
@@ -460,7 +469,7 @@ class ClosedFormC:
         t2v = np.broadcast_to(t2v, (n,))
         r = _separation(_resolve_positions(n1, n), _resolve_positions(n2, n))
         N = self.n_components
-        diag = self.spatial_factor(r)[:, None] * self.temporal(t1v, t2v)  # (n, N)
+        diag = self.spatial_factor(r)[:, None] * _sweep_temporal_values(self, t1v, t2v)
         C = np.zeros((n, N, N))
         idx = np.arange(N)
         C[:, idx, idx] = diag

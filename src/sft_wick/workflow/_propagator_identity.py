@@ -694,6 +694,60 @@ def _encode(value: Any, active: set[int]) -> tuple:
         active.remove(ident)
 
 
+def _native_translation_model(model):
+    """Admit the known static response and translational covariance kernels."""
+    from .._core.response import _StaticIsoR, _StaticMatR
+    from .specs import (
+        _ConstantImpulseIso, _ConstantImpulseMat, _SeparableTranslationKappa2,
+        DampedCosineTemporal, ExponentialSpatial, ExponentialTemporal, GaussianSpatial,
+        GaussianTemporal, Matern32Temporal,
+    )
+
+    response, kappa, sigma = model.R_time, model.kappa2, model.sigma2
+    if not (
+        model.c_initial is None
+        and type(response) in (_StaticIsoR, _StaticMatR)
+        and type(kappa) is _SeparableTranslationKappa2
+        and type(kappa.temporal) in (
+            ExponentialTemporal, GaussianTemporal, Matern32Temporal, DampedCosineTemporal,
+        )
+        and type(kappa.spatial) in (ExponentialSpatial, GaussianSpatial)
+        and (sigma is None or type(sigma) in (_ConstantImpulseIso, _ConstantImpulseMat))
+    ):
+        return False
+    if type(response) is _StaticMatR and (
+        type(response.gamma_arr) is not np.ndarray or response.gamma_arr.dtype.kind != "f"
+    ):
+        return False
+    if type(sigma) is _ConstantImpulseMat and (
+        type(sigma.mat) is not np.ndarray or sigma.mat.dtype.kind not in "fiu"
+    ):
+        return False
+    # Native spec classes accept number-like parameters. Their callables
+    # are independent only when arithmetic cannot dispatch to user objects.
+    numbers = (int, float, np.int32, np.int64, np.float32, np.float64)
+    temporal = kappa.temporal
+    return (
+        all(type(value) in numbers for value in (
+            temporal.lam, temporal.sigma_t, kappa.spatial.sigma_x, model.t_min,
+        ))
+        and (
+            type(temporal) is not DampedCosineTemporal or type(temporal.omega) in numbers
+        )
+        and type(temporal.is_even) is bool
+        and type(temporal.has_diagonal_cusp) is bool
+        and (type(response) is not _StaticIsoR or type(response.gamma) is float)
+        and (type(sigma) is not _ConstantImpulseIso or type(sigma.amp) is float)
+    )
+
+
+def _independent_lazy_model(model, mode):
+    """Exclude translation's shared separable base build."""
+    return _native_translation_model(model) and (
+        mode == "general" or (mode == "translation" and model.sigma2 is not None)
+    )
+
+
 def native_propagator_identity(system: Any) -> tuple | None:
     """Return a complete version-4 native identity, or bypass with ``None``.
 

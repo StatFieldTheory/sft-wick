@@ -1278,6 +1278,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
 
      n_jobs:           1               # parallel over grid points
                                        # (mutually exclusive with expand.n_jobs > 1)
+     executor:         loky            # 'loky' | 'threads'
 
    # ============================================================
    # output: optional artefact emitters (list of plugins)
@@ -1797,6 +1798,10 @@ Section reference: ``sweep``
      - ``int``
      - ``1``
      - Parallelise across grid points (``-1`` = all cores). Mutually exclusive with ``expand.n_jobs > 1``
+   * - ``executor``
+     - ``"loky"`` or ``"threads"``
+     - ``"loky"``
+     - Use processes or threads for grid points. Threads require a free-threaded Python with the GIL disabled, native non-lazy translational propagators, and static couplings. Use a closed-form C or a full C table, and leave ``propagator_cache_bytes`` disabled. Use an isolated environment if an optional extension enables the GIL on import
    * - ``gl_chunk_size``
      - positive ``int`` or ``null``
      - ``4096``
@@ -1812,7 +1817,7 @@ Section reference: ``sweep``
    * - ``reuse_integrands``
      - ``bool``
      - ``false``
-     - Prepare static coupling tensors and spatial analysis once per component tuple within this sweep. Dynamic diagrams keep the ordinary preparation path. See below for the memory trade-off
+     - Prepare static coupling tensors and spatial analysis once per component tuple within this sweep. Dynamic diagrams keep the ordinary preparation path. The thread executor always prepares once and can reuse the temporal part of a native purely colored OU covariance within the sweep. See below for the memory trade-off
    * - ``qmc_coupling_chunk_size``
      - positive ``int`` or ``null``
      - ``null``

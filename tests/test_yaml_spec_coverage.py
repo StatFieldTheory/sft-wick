@@ -841,6 +841,7 @@ _SWEEP_VALUES = {
     "qmc_heavy_tail": True,
     "seed": 5,
     "n_jobs": 2,
+    "executor": "threads",
     "n_gauss": 6,
     "external_times_grid": {"x": [1.1], "y": [0.9]},
     "reuse_integrands": True,

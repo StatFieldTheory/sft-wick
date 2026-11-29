@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event
+import pickle
+from threading import Barrier, Event, Lock
 from typing import get_type_hints
 
 import joblib
@@ -13,6 +14,7 @@ import pytest
 import sft_wick as sw
 from sft_wick import evaluate as ev
 from sft_wick.evaluate import CTableAccuracyError, PropagatorCache
+from sft_wick.progress import progress
 from sft_wick.workflow.cache import load_or_compute
 
 
@@ -236,6 +238,209 @@ def test_simultaneous_lazy_reads_publish_one_certified_key():
     np.testing.assert_array_equal(first, second)
     assert len(cache.table_certificates) == 1
     assert cache._lazy_translation.n_grid_builds == 1
+
+
+def _fixed_lazy_cache(*, table_rtol=None):
+    cache = PropagatorCache(
+        _system().build_propagator_model(), homogeneity="general", table_rtol=table_rtol,
+    )
+    cache.precompute_C_table_general(1.0, 6, c_method="gauss_legendre", n_gauss=6)
+    assert cache._parallel_lazy_table() is cache._lazy_general
+    return cache
+
+
+@pytest.mark.parametrize("protected", [True, False], ids=["key-lock", "negative-control"])
+def test_thousand_cold_lazy_requests(monkeypatch, protected):
+    cache = _fixed_lazy_cache()
+    time = np.array([0.4])
+    workers = 8
+    first_wave = Barrier(workers)
+    builds_overlap = Barrier(workers)
+    first_inside_build = Event()
+    all_waiting = Event()
+    instrumentation = Lock()
+    actual_builds = waiters = 0
+    grid = ev._LazyTimeSplineCache._grids_by_quadrature
+
+    def count_grid(self, x1, x2):
+        nonlocal actual_builds
+        with instrumentation:
+            actual_builds += 1
+            trial = actual_builds
+        if protected:
+            first_inside_build.set()
+            assert all_waiting.wait(timeout=15)
+        elif trial <= workers:
+            builds_overlap.wait(timeout=15)
+        return grid(self, x1, x2)
+
+    if protected:
+        wait = cache._lazy_builds._ready.wait
+
+        def observe_wait(timeout=None):
+            nonlocal waiters
+            with instrumentation:
+                waiters += 1
+                if waiters >= workers - 1:
+                    all_waiting.set()
+            return wait(timeout)
+
+        monkeypatch.setattr(cache._lazy_builds._ready, "wait", observe_wait)
+    else:
+        class UntrackedBuilds(set):
+            def __contains__(self, value):
+                return False
+
+            def add(self, value):
+                pass
+
+            def remove(self, value):
+                pass
+
+        monkeypatch.setattr(cache._lazy_builds, "_pending", UntrackedBuilds())
+    monkeypatch.setattr(ev._LazyTimeSplineCache, "_grids_by_quadrature", count_grid)
+
+    def read(index):
+        if not protected and index < workers:
+            first_wave.wait(timeout=15)
+        if protected and index == 1:
+            # The scalar reader waits while already holding the parent RLock.
+            return cache.C_value(0.2, time[0], 0.5, time[0])
+        return cache.C_at_batch(time, time, 0.2, 0.5)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        first = pool.submit(read, 0)
+        if protected:
+            assert first_inside_build.wait(timeout=15)
+        rest = list(pool.map(read, range(1, 1000)))
+        expected = first.result()
+    np.testing.assert_array_equal(rest, np.broadcast_to(expected, (999, 1, 1)))
+    assert actual_builds == cache._lazy_general.n_grid_builds
+    assert actual_builds == 1 if protected else actual_builds >= workers
+    assert len(cache._lazy_general._splines_by_key) == 1
+
+
+def test_distinct_cold_native_lazy_keys_can_build_together(monkeypatch):
+    cache = _fixed_lazy_cache()
+    serial = _fixed_lazy_cache()
+    time = np.array([0.4, 0.8])
+    pairs = [(0.0, 0.2), (0.0, 0.9)]
+    with progress(lambda *_: None):
+        assert serial._parallel_lazy_table() is None
+        expected = [serial.C_at_batch(time, time, *pair) for pair in pairs]
+    overlapping_builds = Barrier(2)
+    grid = ev._LazyTimeSplineCache._grids_by_quadrature
+
+    def meet_in_grid(self, x1, x2):
+        overlapping_builds.wait(timeout=15)
+        return grid(self, x1, x2)
+
+    monkeypatch.setattr(ev._LazyTimeSplineCache, "_grids_by_quadrature", meet_in_grid)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(cache.C_at_batch, time, time, *pair) for pair in pairs]
+        np.testing.assert_array_equal([future.result() for future in futures], expected)
+    assert cache._lazy_general.n_grid_builds == 2
+    assert len(cache._lazy_general._splines_by_key) == 2
+
+
+def test_serialized_fallback_joins_pending_lazy_key(monkeypatch):
+    cache = _fixed_lazy_cache()
+    time = np.array([0.4])
+    building = Event()
+    waiting = Event()
+    release = Event()
+    grid = ev._LazyTimeSplineCache._grids_by_quadrature
+    wait = cache._lazy_builds._ready.wait
+
+    def pause_grid(self, x1, x2):
+        building.set()
+        assert release.wait(timeout=15)
+        return grid(self, x1, x2)
+
+    def observe_wait(timeout=None):
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(ev._LazyTimeSplineCache, "_grids_by_quadrature", pause_grid)
+    monkeypatch.setattr(cache._lazy_builds._ready, "wait", observe_wait)
+
+    def read_with_callback():
+        def callback(*_):
+            # A foreign callback could reenter the cache with its own key
+            # in flight. Fail immediately if called instead of waiting.
+            pytest.fail("another reader's build invoked this callback")
+
+        with progress(callback):
+            assert cache._parallel_lazy_table() is None
+            return cache.C_at_batch(time, time, 0.2, 0.5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(cache.C_at_batch, time, time, 0.2, 0.5)
+        try:
+            assert building.wait(timeout=15)
+            second = pool.submit(read_with_callback)
+            assert waiting.wait(timeout=15)
+        finally:
+            release.set()
+        np.testing.assert_array_equal(first.result(timeout=15), second.result(timeout=15))
+    assert cache._lazy_general.n_grid_builds == 1
+
+
+def test_inflight_lazy_build_cannot_publish_into_replacement(monkeypatch):
+    cache = _fixed_lazy_cache()
+    original = cache._lazy_general
+    time = np.array([0.75])
+    building = Event()
+    release = Event()
+    grid = ev._LazyTimeSplineCache._grids_by_quadrature
+
+    def pause_grid(self, x1, x2):
+        building.set()
+        assert release.wait(timeout=15)
+        return grid(self, x1, x2)
+
+    monkeypatch.setattr(ev._LazyTimeSplineCache, "_grids_by_quadrature", pause_grid)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reader = pool.submit(cache.C_at_batch, time, time, 0.2, 0.5)
+        try:
+            assert building.wait(timeout=15)
+            rebuild = pool.submit(
+                cache.precompute_C_table_general, 0.5, 6,
+                c_method="gauss_legendre", n_gauss=6,
+            )
+            rebuild.result(timeout=15)
+        finally:
+            release.set()
+        with pytest.raises(ValueError, match="table"):
+            reader.result(timeout=15)
+    assert cache._lazy_general is not original
+    assert cache._lazy_general.n_grid_builds == 0
+    assert cache._lazy_general._splines_by_key == original._splines_by_key == {}
+
+
+def test_fixed_lazy_build_failure_retries_and_pickles_success(monkeypatch):
+    cache = _fixed_lazy_cache(table_rtol=0.2)
+    certify = PropagatorCache._certify_table
+
+    def refuse_first(self, *args):
+        monkeypatch.setattr(PropagatorCache, "_certify_table", certify)
+        raise RuntimeError("interrupted certificate")
+
+    monkeypatch.setattr(PropagatorCache, "_certify_table", refuse_first)
+    time = np.array([0.4])
+    with pytest.raises(RuntimeError, match="interrupted certificate"):
+        cache.C_at_batch(time, time, 0.2, 0.5)
+    assert cache.table_certificates == {}
+    assert cache._lazy_general._splines_by_key == {}
+    assert cache._lazy_general.n_grid_builds == 1
+    expected = cache.C_at_batch(time, time, 0.2, 0.5)
+    assert len(cache.table_certificates) == 1
+    restored = pickle.loads(pickle.dumps(cache))
+    np.testing.assert_array_equal(restored.C_at_batch(time, time, 0.2, 0.5), expected)
+    assert restored.table_certificates == cache.table_certificates
+    assert restored._lazy_general.n_grid_builds == 2
+    restored.C_at_batch(time, time, 0.0, 0.9)
+    assert restored._lazy_general.n_grid_builds == 3
 
 
 def test_direct_batch_reads_bypass_table_lock(monkeypatch):

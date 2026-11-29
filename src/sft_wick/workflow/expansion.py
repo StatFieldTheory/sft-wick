@@ -12,9 +12,11 @@ import itertools
 import math
 import numbers
 import string
+import sys
 import warnings
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from functools import partial
 from statistics import mean
 from typing import Any, Iterable, Iterator, Literal, Mapping
 
@@ -39,6 +41,9 @@ from sft_wick.expressions import IntegralOver, Product, Sum, SumOverIndex, Symbo
 from sft_wick.perturbation import _collect_symbol_names
 
 from ._messages import shown
+
+
+SWEEP_EXECUTORS = ("loky", "threads")
 
 
 def _check_sweep_columns(
@@ -1045,6 +1050,7 @@ class Expansion(ExpansionDrawing):
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
         contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
+        executor: Literal["loky", "threads"] = "loky",
     ):
         """Cartesian-product sweep over positions, t_final, external
         times and component tuples.
@@ -1101,7 +1107,11 @@ class Expansion(ExpansionDrawing):
                 tuples``).
                 ``1`` (default) preserves the original sequential
                 behaviour, bit-identical when seed is fixed.
-                ``-1`` uses all CPU cores via joblib loky.
+                ``-1`` uses all available CPU cores.
+            executor: ``'loky'`` uses the process executor. ``'threads'``
+                requires a free-threaded Python with the GIL disabled and
+                native, non-lazy translational propagators with static couplings. A
+                shared propagator lookup cache is not supported in this mode.
             evaluate_n_jobs: parallelise over diagrams **inside** each
                 grid point's :meth:`evaluate` call.  Mutually
                 exclusive with ``n_jobs > 1`` (nested loky pools are
@@ -1179,6 +1189,7 @@ class Expansion(ExpansionDrawing):
                 seed=seed,
                 n_jobs=n_jobs,
                 evaluate_n_jobs=evaluate_n_jobs,
+                **({"executor": executor} if executor != "loky" else {}),
                 n_gauss=n_gauss,
                 reuse_integrands=reuse_integrands,
                 gl_chunk_size=gl_chunk_size,
@@ -1216,8 +1227,14 @@ class Expansion(ExpansionDrawing):
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
         contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
+        executor: str = "loky",
     ):
         from sft_wick.evaluate import _execution_options, _propagator_scope
+
+        if executor not in SWEEP_EXECUTORS:
+            raise ValueError(f"sweep executor must be 'loky' or 'threads'; got {shown(executor)}")
+        if executor == "threads":
+            _check_threaded_sweep(self.system, propagators, propagator_cache_bytes)
 
         execution = _execution_options(
             propagator_cache_bytes,
@@ -1245,6 +1262,7 @@ class Expansion(ExpansionDrawing):
                 seed=seed,
                 n_jobs=n_jobs,
                 evaluate_n_jobs=evaluate_n_jobs,
+                **({"executor": executor} if executor != "loky" else {}),
                 n_gauss=n_gauss,
                 reuse_integrands=reuse_integrands,
                 gl_chunk_size=gl_chunk_size,
@@ -1280,6 +1298,7 @@ class Expansion(ExpansionDrawing):
         gl_error=False,
         _lookup_cache=None,
         _execution=None,
+        executor="loky",
     ):
         from .result import SweepResult
         from sft_wick.evaluate import (
@@ -1435,6 +1454,8 @@ class Expansion(ExpansionDrawing):
 
         # Diagrams per grid point, for the progress bar's total.
         n_diag = len(tasks)
+        parallel = not sweep_runs_serially(n_jobs, len(grid_tasks))
+        threaded = parallel and executor == "threads"
         prepared = (
             self._prepare_sweep(
                 tasks,
@@ -1450,7 +1471,7 @@ class Expansion(ExpansionDrawing):
                     }
                 ),
             )
-            if reuse_integrands
+            if reuse_integrands or threaded
             else {}
         )
 
@@ -1486,20 +1507,36 @@ class Expansion(ExpansionDrawing):
                     else {"qmc_coupling_chunk_size": qmc_coupling_chunk_size}
                 ),
             )
+            if executor == "threads":
+                _require_gil_disabled()
             return positions, t_f, ext_times, comp, res
+
+        evaluate_point = _eval_grid_point
+        if threaded and method == "gauss_legendre":
+            from sft_wick._core.closed_forms import ClosedFormC
+            from ._sweep_temporal import _SweepTimeFactors
+
+            model = propagators.cache.c_value_fn
+            if (
+                type(model) is ClosedFormC
+                and model.temporal_kind == "exponential"
+                and model.sigma2 is None
+            ):
+                evaluate_point = partial(_SweepTimeFactors(model).run, _eval_grid_point)
 
         from sft_wick.progress import progress_bar
 
         desc = f"sweep ({len(grid_tasks)} grid points x {n_diag} diagrams)"
         with progress_bar(len(grid_tasks) * n_diag, desc, unit="diagram") as tick:
-            if sweep_runs_serially(n_jobs, len(grid_tasks)):
+            if not parallel:
                 # Sequential: bit-identical to the pre-refactor nested loops.
                 results = [_eval_grid_point(t, tick) for t in grid_tasks]
             else:
                 from joblib import Parallel, delayed
 
-                gen = Parallel(n_jobs=n_jobs, backend="loky", return_as="generator")(
-                    delayed(_eval_grid_point)(t) for t in grid_tasks
+                backend = "threading" if threaded else "loky"
+                gen = Parallel(n_jobs=n_jobs, backend=backend, return_as="generator")(
+                    delayed(evaluate_point)(t) for t in grid_tasks
                 )
                 results = []
                 for r in gen:
@@ -1825,6 +1862,60 @@ def nested_jobs(expand_jobs, sweep_jobs) -> bool:
     """Whether two parallel layers would nest: joblib's loky backend has no
     nested process pools."""
     return int(expand_jobs) != 1 and int(sweep_jobs) != 1
+
+
+class _ThreadedSweepUnavailable(ValueError):
+    """The selected workflow cannot run as a threaded sweep."""
+
+
+def _require_gil_disabled() -> None:
+    if getattr(sys, "_is_gil_enabled", lambda: True)():
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires free-threaded Python with the GIL "
+            "disabled. Use executor='loky' if an extension such as pynauty "
+            "has enabled the GIL."
+        )
+
+
+def _check_threaded_sweep(system, propagators, cache_bytes) -> None:
+    from sft_wick.evaluate import PropagatorCache, PropagatorModel
+    from ._propagator_identity import (
+        _native_translation_model, native_closed_form_identity, native_propagator_identity,
+    )
+    from .propagators import Propagators
+
+    _require_gil_disabled()
+    if cache_bytes:
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' cannot share propagator_cache_bytes across workers"
+        )
+    cache = propagators.cache if type(propagators) is Propagators else None
+    if (
+        type(cache) is not PropagatorCache
+        or type(cache.model) is not PropagatorModel
+        or not _native_translation_model(cache.model)
+        or native_propagator_identity(system) is None
+        or native_closed_form_identity(cache.c_value_fn) is None
+        or any(callable(value) for value in system.build_coupling_values().values())
+        or any(
+            name in vars(cache)
+            for name, method in vars(PropagatorCache).items()
+            if callable(method)
+        )
+    ):
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires native translational propagators and static couplings"
+        )
+    if propagators.is_lazy or any(
+        value is not None for value in (
+            cache._lazy_translation, cache._lazy_rotation, cache._lazy_general,
+        )
+    ):
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires non-lazy propagators because rounded "
+            "spatial keys use the first requested coordinates. Use a full C "
+            "table, closed-form C, or executor='loky'."
+        )
 
 
 def sweep_runs_serially(n_jobs, n_points: int) -> bool:

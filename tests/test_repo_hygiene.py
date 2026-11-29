@@ -362,7 +362,7 @@ def test_RH8_commit_rules_are_not_vacuous(tmp_path, monkeypatch):
 
 #: Monotonic line-count ceiling for ``src/sft_wick/evaluate.py``.  Lower this
 #: bound whenever another cohesive block is extracted; never raise it.
-EVALUATE_MAX_LINES = 6156
+EVALUATE_MAX_LINES = 6129
 
 #: Private modules extracted out of ``src/sft_wick/evaluate.py`` that must stay
 #: acyclic (never import ``sft_wick.evaluate``).
@@ -559,10 +559,11 @@ EXT_MODULES = frozenset("""
     quadratic _mixed_exact _mixed_contraction _mixed_rounding campbell
     white_cumulant hawkes _hawkes_third network disorder selfconsistency spectral
     jax jax._fixed jax._lower jax._ou jax._program jax._tabulated_response
+    jax._wickir_gl jax._wickir_gl_positions
     uq uq.estimators uq.fisher uq.truncation
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
     resum _opt ext.resum ext._scalar_quartic ext.graded_gl workflow.version_compare
-    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit
+    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit ext.wickir_gl
 """.split())
 LAZY_ADAPTERS = {
     ("workflow.expansion", "Expansion.covariance", "uq.estimators"),
@@ -608,7 +609,9 @@ FILE_IMPORTS = {
 # Estimator covariance adds a six-line lazy workflow adapter. The optional
 # Result budget adds 40 lines for readout and serializable diagnostics.
 # Explicit array-namespace callbacks add 25 spec lines.
-CORE_MAX_LINES = 48175
+# Threaded sweeps add per-key table coordination, scoped time-factor reuse,
+# progress isolation, and executor plumbing in the workflow.
+CORE_MAX_LINES = 48514
 
 
 def _package_sources(root=None):

@@ -47,6 +47,8 @@ def resource_controls(cfg: WorkflowConfig) -> list[dict]:
         callable(v["coupling"]) for v in vertices
     )
     n_points = grid_points(sw)
+    threaded = sw.executor == "threads" and not sweep_runs_serially(sw.n_jobs, n_points)
+    reuse_integrands = sw.reuse_integrands or threaded
     out = []
 
     def add(name, requested, scope, status, reason):
@@ -111,11 +113,11 @@ def resource_controls(cfg: WorkflowConfig) -> list[dict]:
         "sweep.reuse_integrands",
         sw.reuse_integrands,
         "static preparation per component tuple within one sweep",
-        "conditional" if sw.reuse_integrands else "disabled",
+        "conditional" if reuse_integrands else "disabled",
         (
             "retains prepared static tensors; dynamic diagrams use ordinary preparation; "
             "a short sweep may not amortize preparation"
-            if sw.reuse_integrands
+            if reuse_integrands
             else "prepare each grid point independently"
         ),
     )
@@ -134,6 +136,8 @@ def resource_controls(cfg: WorkflowConfig) -> list[dict]:
             "invalid",
             "positive budget requires the fixed_model caller promise",
         )
+    elif cache_bytes and sw.executor == "threads":
+        status, reason = "invalid", "threads cannot share the propagator lookup cache"
     elif cache_bytes and runs_scalar_loop(sw.method):
         status, reason = (
             "ignored",
@@ -231,6 +235,8 @@ def resource_controls(cfg: WorkflowConfig) -> list[dict]:
                 "ignored",
                 "at most two grid points: sweep executes serially",
             )
+        elif name == "sweep" and threaded:
+            reason = "threads share the native model and prepared tensors, with private workspaces"
         elif name == "propagators" and jobs != 1 and cfg.propagators.c_closed_form_only:
             status, reason = "ignored", "c_closed_form_only skips C-table construction"
         elif name == "propagators" and jobs != 1:

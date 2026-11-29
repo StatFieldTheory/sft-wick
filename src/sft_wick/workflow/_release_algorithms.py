@@ -35,6 +35,9 @@ _CALCULATIONS = (
                 "4da10fe71491227f25a97e8a5a152ee20e3307c2b61fdbd2941345e32dcce745",
                 "d92c1971daea47ffdccfde2df45c122af5fd204feef023565f5a6944c6006bb7",
             ),
+            "sft_wick._core.gauss_legendre:GaussLegendreIntegral._integrate_gl_leaf": (
+                "3de3d31636a83c7099097d59127b23cdc65fe5cb1d161a7de2ea4fd424816237",
+            ),
             "sft_wick.evaluate:DiagramIntegrand.integrate_moment_gauss_legendre": (
                 "904a22d64def20dc773d52c49f889e35ef0d170600f866cee9cae68363f8f33d",
             ),

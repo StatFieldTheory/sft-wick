@@ -117,10 +117,14 @@ from ._c_table_certificate import (
 )
 from ._c_tables import (
     _DiagLineSpline,
+    _LazyBuilds,
+    _LazyTableReplaced,
+    _MinLagGrid as _MinLagGrid,
     _MinLagInterp,
     _MinLagSpline,
     _MinLagTable as _MinLagTable,
     _diag_line_eval,
+    _polynomial_weights as _polynomial_weights,
     _spatial_row_groups,
 )
 from ._causal_times import (
@@ -585,76 +589,6 @@ class PropagatorModel:
     c_initial: Callable | None = None
 
 
-def _polynomial_weights(x: np.ndarray, nodes: np.ndarray) -> np.ndarray:
-    """Lagrange weights on a short, dimensionless stencil."""
-    weights = np.ones((len(x), len(nodes)))
-    for k, node in enumerate(nodes):
-        for l, other in enumerate(nodes):
-            if k != l:
-                weights[:, k] *= (x - other) / (node - other)
-    return weights
-
-
-class _MinLagGrid:
-    """Physical samples and an auxiliary extension of a min-time/lag table.
-
-    Only the triangle ``s + u <= t_max`` is sampled from the physical
-    kernels.  The rectangular spline needs values beyond that triangle;
-    these are polynomial continuations of *table values*, not evaluations
-    of R, noise or a user C outside its declared domain.
-
-    For each lag, continue the last four in-domain min-time samples.  The
-    two shortest nonzero intervals get three extra samples in total, all
-    inside the domain, so their continuation remains cubic.  At maximum
-    lag the interval has zero length; continue the preceding lag columns
-    instead, preserving its single physical node.  Every original physical
-    grid node is retained exactly.  Small full grids use the available
-    lower-degree stencil at the last column.
-    """
-
-    def __init__(self, ts: np.ndarray):
-        self.n = n = len(ts)
-        if n < 2:
-            raise ValueError("C tables require at least two time grid nodes")
-        span = float(ts[-1] - ts[0])
-        self.points: list[tuple[float, float]] = []
-        self.columns: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
-        for j in range(n):
-            count = n - j
-            indices = list(range(count))
-            if count == 2:
-                indices.extend((1.0 / 3.0, 2.0 / 3.0))
-            elif count == 3:
-                indices.append(0.5)
-            start = len(self.points)
-            for i in indices:
-                earlier = float(ts[0] + span * i / (n - 1))
-                # i+j <= n-1 by construction.  Clamp only roundoff at
-                # the physical upper boundary, never an out-of-domain node.
-                later = float(min(ts[-1], ts[0] + span * (i + j) / (n - 1)))
-                self.points.append((later, earlier))
-            regular = np.arange(start, start + count)
-            order = np.argsort(indices)[-4:]
-            self.columns.append(
-                (regular, start + order, np.asarray(indices, dtype=float)[order])
-            )
-
-    def complete(self, values: np.ndarray) -> np.ndarray:
-        """Expand ``(physical samples, *spatial)`` to ``(s, u, *spatial)``."""
-        n = self.n
-        grid = np.empty((n, n) + values.shape[1:], dtype=values.dtype)
-        for j, (regular, support, coords) in enumerate(self.columns):
-            count = len(regular)
-            grid[:count, j] = values[regular]
-            if j < n - 1 and count < n:
-                weights = _polynomial_weights(np.arange(count, n), coords)
-                grid[count:, j] = np.tensordot(weights, values[support], axes=(1, 0))
-        start = max(0, n - 5)
-        weights = _polynomial_weights(np.array([n - 1]), np.arange(start, n - 1))[0]
-        grid[1:, -1] = np.tensordot(grid[1:, start:-1], weights, axes=(1, 0))
-        return grid
-
-
 class _LazyTimeSplineCache:
     """Per-parameter-value 2-D ``(t1, t2)`` spline cache for lazy
     spatial evaluation.
@@ -720,21 +654,14 @@ class _LazyTimeSplineCache:
         if key is None:
             key = self._make_key(x1_val, x2_val)
         with self.parent._table_lock:
+            self.parent._lazy_builds.wait_for_key(self, key)
             if key in self._splines_by_key:
                 return self._splines_by_key[key]
             parent = self.parent._table_candidate()
             candidate = copy(self)
             candidate.parent = parent
-            if self.mode == "translation":
-                parent._require_even_separation([(x1_val, x2_val)])
             try:
-                splines = candidate._build(x1_val, x2_val)
-                certificate = parent._certify_table(
-                    self.ts,
-                    [(x1_val, x2_val, lambda t1, t2: np.column_stack(
-                        [spline(t1, t2, grid=False) for spline in splines]
-                    ))],
-                )
+                splines, certificate = candidate._build_and_certify(x1_val, x2_val)
             finally:
                 self.n_grid_builds = candidate.n_grid_builds
             self.parent._publish_table_rules(parent)
@@ -743,6 +670,17 @@ class _LazyTimeSplineCache:
                 self._certificates[key] = certificate
             self._splines_by_key[key] = splines
             return splines
+
+    def _build_and_certify(self, x1, x2):
+        if self.mode == "translation":
+            self.parent._require_even_separation([(x1, x2)])
+        splines = self._build(x1, x2)
+        certificate = self.parent._certify_table(
+            self.ts, [(x1, x2, lambda t1, t2: np.column_stack(
+                [spline(t1, t2, grid=False) for spline in splines]
+            ))],
+        )
+        return splines, certificate
 
     def _make_key(self, x1_val, x2_val):
         """Derive the memoization key.  In translation mode the key is the
@@ -1817,21 +1755,17 @@ def _lazy_key_separation(x1: Any, x2: Any) -> float:
 _LAZY_TABLE_ATTRS = ("_lazy_translation", "_lazy_rotation", "_lazy_general")
 
 
-def _with_c_table_lock(*, bypass_direct=False):
-    def lock(method):
-        @wraps(method)
-        def locked(self, *args, **kwargs):
-            if bypass_direct and self._closed_form_only:
-                return method(self, *args, **kwargs)
-            with self._table_lock:
-                return method(self, *args, **kwargs)
-        return locked
-    return lock
+def _with_c_table_lock(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._table_lock:
+            return method(self, *args, **kwargs)
+    return locked
 
 
 def _stage_c_table(build):
     """Give a builder isolated state until its table can be published."""
-    @_with_c_table_lock()
+    @_with_c_table_lock
     @wraps(build)
     def staged(self, *args, **kwargs):
         candidate = self._table_candidate(copy_lazy=True)
@@ -1843,6 +1777,7 @@ def _stage_c_table(build):
         # Publish all selectors, rules and their corresponding interpolators
         # while the lookup lock is held.
         self.__dict__.update(PropagatorCache.__getstate__(candidate))
+        self._lazy_builds.table_replaced()
     return staged
 
 
@@ -2006,6 +1941,7 @@ class PropagatorCache:
         self.table_rtol = validate_table_rtol(table_rtol)
         self._table_certificate = None
         self._table_lock = RLock()
+        self._lazy_builds = _LazyBuilds(self._table_lock)
         #: Rules of :meth:`_c_rule`, by pair of positions and horizon.
         self._c_rules: dict = {}
         #: The error that ended a search of those that ended in one, as text.
@@ -2120,7 +2056,7 @@ class PropagatorCache:
             result *= float(self.R_time(t_l, t_r))
         return result
 
-    @_with_c_table_lock()
+    @_with_c_table_lock
     def C_value(
         self,
         n1: Any,
@@ -2269,7 +2205,7 @@ class PropagatorCache:
                 self._c_cache.popitem(last=False)
         return C_mat
 
-    @_with_c_table_lock()
+    @_with_c_table_lock
     def C_diagonal(
         self,
         n: Any,
@@ -2321,6 +2257,7 @@ class PropagatorCache:
         state = self.__dict__.copy()
         state["_c_cache"] = OrderedDict()
         state.pop("_table_lock", None)
+        state.pop("_lazy_builds", None)
         return state
 
     def __setstate__(self, state: dict) -> None:
@@ -2338,6 +2275,7 @@ class PropagatorCache:
         self.__dict__.setdefault("_table_certificate", None)
         self.__dict__.setdefault("_c_legacy_table_range", state.get("_c_table_range"))
         self._table_lock = RLock()
+        self._lazy_builds = _LazyBuilds(self._table_lock)
 
     def _table_candidate(self, *, copy_lazy=False):
         candidate = copy(self)
@@ -2372,7 +2310,7 @@ class PropagatorCache:
                 return {None: self._table_certificate}
             return {}
 
-    @_with_c_table_lock()
+    @_with_c_table_lock
     def clear_cache(self) -> None:
         """Clear the C value cache and spline table, and the rules of that
         table.  A spatial table stays, with its range and rules."""
@@ -2580,7 +2518,7 @@ class PropagatorCache:
         _refuse_past_table("t1", t1, lo, hi, remedy)
         _refuse_past_table("t2", t2, lo, hi, remedy)
 
-    @_with_c_table_lock()
+    @_with_c_table_lock
     def C_diagonal_batch(
         self,
         t1: np.ndarray,
@@ -2627,7 +2565,7 @@ class PropagatorCache:
                     result[on_diag, a] = _diag_line_eval(self._c_diag_splines[k], td)
         return result
 
-    @_with_c_table_lock()
+    @_with_c_table_lock
     def C_matrix_batch(
         self,
         t1: np.ndarray,
@@ -4016,7 +3954,6 @@ class PropagatorCache:
 
         return C_mat
 
-    @_with_c_table_lock(bypass_direct=True)
     def C_at_batch(
         self,
         t1: np.ndarray,
@@ -4088,12 +4025,43 @@ class PropagatorCache:
         # is only practical for small sweeps.
         if self._closed_form_only:
             return self._closed_form_at_batch_diag(t1, t2, x1, x2)
-        self._refuse_times_past_table(t1, t2)
+
+        while True:
+            try:
+                with self._table_lock:
+                    self._refuse_times_past_table(t1, t2)
+                    x1_b = _positions_per_sample(x1, len(t1))
+                    x2_b = _positions_per_sample(x2, len(t1))
+                    lazy = PropagatorCache._parallel_lazy_table(self)
+                    if lazy is None:
+                        return PropagatorCache._C_at_batch_locked(self, t1, t2, x1_b, x2_b)
+                return self._lazy_lookup(lazy, t1, t2, x1_b, x2_b, independent=True)
+            except _LazyTableReplaced:
+                # A different table may also have different time bounds.
+                continue
+
+    def _parallel_lazy_table(self):
+        """Select fixed-rule tables whose staged builds share no state."""
+        from .progress import current_setting
+
+        lazy = getattr(self, "_lazy_" + self.homogeneity, None)
+        if (type(self) is PropagatorCache and type(self.model) is PropagatorModel
+                and lazy is not None and lazy.n_jobs == 1
+                and self._table_horizon is None and self.c_value_fn is None
+                and self._table_rules.get(None, (None,))[0] == "gauss_legendre"
+                and not _overrides(self, PropagatorCache._lazy_lookup,
+                                   PropagatorCache._assemble_C,
+                                   PropagatorCache._C_value_direct,
+                                   PropagatorCache._C_driver_value_direct)
+                and not callable(current_setting())):
+            from .workflow._propagator_identity import _independent_lazy_model
+
+            if _independent_lazy_model(self.model, lazy.mode):
+                return lazy
+        return None
+
+    def _C_at_batch_locked(self, t1, t2, x1_b, x2_b):
         n = len(t1)
-
-        x1_b = _positions_per_sample(x1, n)
-        x2_b = _positions_per_sample(x2, n)
-
         if self.homogeneity == "translation":
             # Full-grid 3-D (t1, t2, r) spline takes precedence.
             if self._c_translation_splines is not None:
@@ -4265,6 +4233,8 @@ class PropagatorCache:
         t2: np.ndarray,
         x1: np.ndarray,
         x2: np.ndarray,
+        *,
+        independent: bool = False,
     ) -> np.ndarray:
         """Look up C via per-parameter 2-D lazy splines, grouping
         samples by memoization key so each distinct parameter value
@@ -4275,7 +4245,10 @@ class PropagatorCache:
             raise ValueError("a lazy C lookup requires one position pair per time pair")
         columns = [np.empty(n) for _ in self._c_table_entries()]
         for key, rep_k, sel in _spatial_row_groups(x1, x2, lazy._make_key):
-            splines = lazy.get_splines(x1[rep_k], x2[rep_k], key)
+            if independent:
+                splines = self._lazy_builds.get_splines(lazy, key, x1[rep_k], x2[rep_k])
+            else:
+                splines = lazy.get_splines(x1[rep_k], x2[rep_k], key)
             t1_sel = t1[sel]
             t2_sel = t2[sel]
             for e, col in enumerate(columns):

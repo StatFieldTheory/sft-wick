@@ -30,6 +30,59 @@ denote unspecified provenance. Pass the flags used at expansion time to
 document an override. Numerical R and C kernels and coupling values are
 bound by the caller.
 
+Point-bound Gauss–Legendre plans
+--------------------------------
+
+Bind ordinary WickIR records to one observation point to obtain an ordered
+array with one fixed-order Gauss–Legendre estimate per input diagram. The
+runtime plan holds the physical clock bounds, the ordered covariance kink
+regions and the static coefficients. WickIR remains the serializable graph.
+
+.. code-block:: python
+
+   from sft_wick.ext.wickir_gl import compile_wickir_gl, evaluate_wickir_gl
+
+   t_final = 2.1
+   records = [
+       to_ir(term, target=expansion.target, t_min=system.t_min)
+       for term in expansion.diagrams(2)
+   ]
+   props = system.propagators(t_max=t_final, c_closed_form_only=True)
+   plan = compile_wickir_gl(
+       records, propagators=props, couplings=system.build_coupling_values(),
+       components={"a": 0, "b": 1}, positions={"x": 0.0, "y": 0.7},
+       t_final=t_final, n_gauss=16,
+   )
+   rows = evaluate_wickir_gl(plan)
+
+The plan covers static field-only moments with real phase-adjusted
+coefficients, scalar positions and all observation clocks pinned at
+``t_final``. Fixed-order GL estimates have no numerical error estimate.
+NumPy uses the bound native propagator cache. With ``sft-wick[jax]``
+installed and binary64 enabled, ``sft_wick.jax.evaluate_wickir_gl(plan)``
+recomputes the propagator factors on the device. It supports native
+direct closed-form covariances with diagonal constant drift, exponential
+colored noise, Gaussian or exponential spatial envelopes, and constant
+dense white impulses. XLA refuses scales where its intermediate factors
+or weighted contributions could leave the supported binary64 range. Use
+the NumPy evaluator when that happens.
+
+For a direct pure-colored covariance, a spatial sweep at a fixed time
+can reuse the collocated XLA integrals. Each diagram is rescaled by the
+product of its C-edge spatial factors. Use records without bound positions
+and diagrams with sign-consistent nonzero coefficients.
+
+.. code-block:: python
+
+   from sft_wick.jax import evaluate_wickir_gl_positions
+
+   rows_by_position = evaluate_wickir_gl_positions(
+       records, propagators=props, couplings=system.build_coupling_values(),
+       components={"a": 0, "b": 1},
+       points=[{"x": 0.0, "y": 0.5}, {"x": 0.0, "y": 0.7}],
+       t_final=t_final, n_gauss=16,
+   )
+
 Differentiable Gauss–Legendre evaluation
 ----------------------------------------
 

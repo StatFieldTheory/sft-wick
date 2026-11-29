@@ -63,6 +63,7 @@ from ._initial_state import InitialState
 from ._kramers_moyal import KramersMoyalVertex
 from ._grouped import GroupedVertex
 from ._markov_embedding import EmbeddedProcess, ErlangDelay, PronyMemory, embed_system
+from .expansion import SWEEP_EXECUTORS, _ThreadedSweepUnavailable, _require_gil_disabled
 from .propagators import _BUILTIN_C_OPTIONS
 
 # =========================================================================
@@ -199,6 +200,7 @@ class SweepConfig:
     qmc_heavy_tail: bool = False
     gl_error: bool | Literal["enhanced"] = False
     gl_tol: float | None = None
+    executor: Literal["loky", "threads"] = "loky"
 
     @property
     def component_tuples(self) -> list:
@@ -945,6 +947,7 @@ _SWEEP_KEYS = frozenset(
         "n_samples",
         "seed",
         "n_jobs",
+        "executor",
         "n_gauss",
         "orders",
         "vertex_types",
@@ -2898,6 +2901,12 @@ def _parse_sweep(d: dict) -> SweepConfig:
         qmc_coupling_chunk_size = _validate_qmc_coupling_chunk_size(
             d.get("qmc_coupling_chunk_size")
         )
+    executor = d.get("executor", SweepConfig.executor)
+    if executor not in SWEEP_EXECUTORS:
+        raise ConfigError(
+            "invalid_value", "sweep.executor",
+            f"must be one of {_or_list(SWEEP_EXECUTORS)}; got {shown(executor)}",
+        )
     return SweepConfig(
         propagator_cache_bytes=d.get("propagator_cache_bytes"),
         propagator_cache_contract=d.get("propagator_cache_contract"),
@@ -2918,6 +2927,7 @@ def _parse_sweep(d: dict) -> SweepConfig:
         n_samples=n_samples,
         seed=None if seed is None else _seed(seed, qmc),
         n_jobs=_jobs(d.get("n_jobs", SweepConfig.n_jobs), "sweep.n_jobs"),
+        executor=executor,
         n_gauss=n_gauss,
         gl_tol=gl_tol,
         reuse_integrands=_flag(
@@ -3739,6 +3749,7 @@ def sweep_kwargs(cfg: WorkflowConfig) -> dict:
         vertex_types=sw.vertex_types,
         n_samples=sw.n_samples,
         n_jobs=sw.n_jobs,
+        **({"executor": sw.executor} if sw.executor != "loky" else {}),
         evaluate_n_jobs=cfg.expand.n_jobs,
         reuse_integrands=sw.reuse_integrands,
     )
@@ -3748,6 +3759,9 @@ def _run_workflow(cfg: WorkflowConfig, stage):
     from ._run_checks import check_after_expansion
 
     sweep_args = sweep_kwargs(cfg)
+    if cfg.sweep.executor == "threads":
+        with _refused_at("sweep.executor"):
+            _require_gil_disabled()
 
     # The component axis, the order selection and the parallel layers are
     # checked before the expensive stages run; Expansion.sweep checks them
@@ -3778,7 +3792,10 @@ def _run_workflow(cfg: WorkflowConfig, stage):
     )
 
     with stage("sweep", f"method={cfg.sweep.method}"):
-        sweep = expansion.sweep(props, **sweep_args)
+        try:
+            sweep = expansion.sweep(props, **sweep_args)
+        except _ThreadedSweepUnavailable as exc:
+            raise ConfigError("invalid_value", "sweep.executor", str(exc)) from exc
 
     totals = sweep.totals()
     for out in cfg.output:

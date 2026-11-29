@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10471 tests** in 213 files (parametrised
+The suite has **10495 tests** in 215 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1741 tests in 23 files.*
+*1747 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -294,11 +294,11 @@ Propagator numerics
      - 35
      - 0
    * - ``test_c_table_certificate.py``
-     - C-table time, space and node probes, atomic publication, lazy cache keys, helper bindings, spatial-unit changes and diagonal table storage
+     - C-table time, space and node probes, atomic publication, lazy cache keys, concurrent per-key construction, helper bindings, spatial-unit changes and diagonal table storage
      - analytic covariances; independent refined quadrature; failure injection; warm lookups, runtime type hints and interpolator binding after sampling
      - exact analytic
      - declared threshold and rollback invariants
-     - 59
+     - 65
      - 0
    * - ``test_carma.py``
      - positive spectral AAA and finite real CARMA compression; exact Matérn and damped cosine; Gaussian global error and finite-start covariance; zero-cusp failure witness; asymmetric order-two moment
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3187 tests in 83 files.*
+*3199 tests in 84 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1045,11 +1045,18 @@ Integrators
      - 1e-14 absolute analytic; exact refusal codes
      - 7
      - 0
+   * - ``test_wickir_gl_jax.py``
+     - point-bound WickIR clock regions and component routing, numerical admission, and ordered NumPy and XLA diagram estimates through fourth order
+     - native ordered GL and the signed Brownian mean
+     - exact analytic
+     - exact NumPy bytes and 1e-13 relative XLA differences
+     - 12
+     - 0
 
 Workflow and YAML
 -----------------
 
-*2869 tests in 53 files.*
+*2875 tests in 54 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1349,6 +1356,13 @@ Workflow and YAML
      - 1e-9
      - 139
      - 4
+   * - ``test_sweep_threads.py``
+     - thread executor selection, GIL and shared-cache admission, ordered rows, scoped temporal reuse
+     - serial sweep with the same Gauss-Legendre nodes
+     - self consistency
+     - exact row equality and explicit rejection of unsupported inputs
+     - 5
+     - 0
    * - ``test_system_t_min.py``
      - System.t_min reaches the integrators through Expansion.evaluate and sweep; a cache built for another t_min is refused
      - time-translation invariance (stationary noise, constant drift)
@@ -1389,7 +1403,7 @@ Workflow and YAML
      - the parsed config; an edited copy of the file; a real subprocess for the exit status
      - none
      - exact
-     - 176
+     - 177
      - 0
    * - ``test_workflow_config.py``
      - YAML → System lowering, run_workflow, overrides, dt, parallel layers, closed-form-only path, explicit R, callable modules and by-value hook transport to an existing worker pool
@@ -1764,13 +1778,13 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 117
+     - 118
    * - independent code
      - 45
    * - simulation
      - 0
    * - self consistency
-     - 19
+     - 20
    * - none
      - 32
 

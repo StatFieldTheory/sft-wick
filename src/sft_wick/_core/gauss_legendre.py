@@ -121,9 +121,8 @@ class GaussLegendreIntegral:
     def _coupling_pairs_at(self, *args):
         return self._coupling_kink_pairs
 
-    def _sum_kink_pieces(
+    def _kink_regions(
         self,
-        integrate_piece: Callable[..., tuple[float, float]],
         c_kink: bool,
         time_orderings: list,
         fixed_times: dict,
@@ -134,18 +133,8 @@ class GaussLegendreIntegral:
         extra_orderings: tuple,
         extra_bounds: tuple,
         coupling_pairs: tuple,
-    ) -> tuple[float, float] | None:
-        """The summed ``(value, error)`` of the pieces the time domain splits
-        into at its next kink, or ``None`` when no kink is left.
-
-        A split at kink pairs comes first: ordering one pair can give a
-        variable two unordered parents, so the pairs are re-detected under
-        the orderings added so far, and each pass orders at least one more
-        pair.  Then the kinks against a fixed external time, one cut per
-        pass: the cut resolves that variable against that time and the
-        candidates are a property of the diagram.  So the recursion through
-        ``integrate_piece(orderings, cuts)`` terminates.
-        """
+    ):
+        """Ordered child regions at the next split, or None for a leaf."""
         if getattr(self.spatial, "time_lags", ()):
             domain = ShiftedDomain(
                 self.spatial, reversed(self.spatial.time_integration_vars), swept,
@@ -154,12 +143,7 @@ class GaussLegendreIntegral:
             kinks = list(coupling_pairs)
             if c_kink:
                 kinks.extend((a, b) for a, b, _, _ in self.spatial.c_propagators)
-            total = error = 0.0
-            for panel in domain.panels(kinks):
-                value, estimate = integrate_piece((), (), _shifted_panel=panel)
-                total += value
-                error += estimate
-            return total, error
+            return (((), (), {"_shifted_panel": panel}) for panel in domain.panels(kinks))
         pairs = self._kink_pairs_under(c_kink, time_orderings, swept=swept, coupling_pairs=coupling_pairs)
         if pairs:
             pieces = (
@@ -187,9 +171,15 @@ class GaussLegendreIntegral:
                 (extra_orderings, tuple(extra_bounds) + ((var, side, t_star),))
                 for side in ("le", "ge")
             ]
-        total, total_err = 0.0, 0.0
-        for orderings, bounds in pieces:
-            val, err = integrate_piece(orderings, bounds)
+        return ((orderings, cuts, {}) for orderings, cuts in pieces)
+
+    def _sum_kink_pieces(self, integrate_piece, *domain):
+        regions = self._kink_regions(*domain)
+        if regions is None:
+            return None
+        total = total_err = 0.0
+        for orderings, cuts, panel in regions:
+            val, err = integrate_piece(orderings, cuts, **panel)
             total += val
             total_err += err
         return total, total_err
@@ -384,37 +374,38 @@ class GaussLegendreIntegral:
         )
         if split is not None:
             return split
-        if _extra_orderings:
-            int_vars_pf = list(
-                reversed(
-                    _topological_sort_times(
-                        tuple(spatial.time_integration_vars), time_orderings
-                    )
-                )
-            )
 
         u_1d, w_1d = (_unit_rule or _gauss_legendre_unit_rule)(n_gauss)
         if gl_chunk_size is not None and int(n_gauss) ** n_total <= gl_chunk_size:
             gl_chunk_size = None  # one block is the eager grid
 
-        # The causal mapping of the QMC path, with this piece's orderings
-        # and cuts.
-        bounds = _shifted_panel or _causal_bounds(
-            spatial,
-            int_vars_pf,
-            ext_integrated,
-            fixed_times,
-            lambda_f,
-            t_ceiling,
-            t_min,
-            orderings=time_orderings,
-            cuts=_applied_cut_bounds(
-                spatial, time_orderings, _extra_bounds, swept=ext_integrated
-            ),
+        bounds, columns = self._gl_time_bounds(
+            ext_integrated, fixed_times, lambda_f, t_ceiling, t_min, time_orderings,
+            _extra_orderings, _extra_bounds, _shifted_panel,
         )
         if _check_gl_bounds is not None:
             _check_gl_bounds(bounds)
-        columns = {var: i for i, var in enumerate(ext_integrated + int_vars_pf)}
+        return self._integrate_gl_leaf(
+            bounds, columns, fixed_times, lambda_f, cache, positions, direction,
+            u_1d, w_1d, gl_chunk_size, _reserve_gl_nodes, _observe_gl_terms,
+        )
+
+    def _gl_time_bounds(self, swept, fixed, final, ceiling, start, orderings,
+                        extra_orderings, extra_bounds, shifted_panel=None):
+        spatial = self.spatial
+        times = tuple(spatial.time_integration_vars)
+        internal = list(reversed(_topological_sort_times(times, orderings) if extra_orderings else times))
+        bounds = shifted_panel or _causal_bounds(
+            spatial, internal, swept, fixed, final, ceiling, start, orderings=orderings,
+            cuts=_applied_cut_bounds(spatial, orderings, extra_bounds, swept=swept),
+        )
+        return bounds, {var: i for i, var in enumerate([*swept, *internal])}
+
+    def _integrate_gl_leaf(self, bounds, columns, fixed_times, lambda_f, cache, positions,
+                           direction, u_1d, w_1d, gl_chunk_size,
+                           _reserve_gl_nodes=None, _observe_gl_terms=None):
+        spatial = self.spatial
+        n_total = len(columns)
         where = "DiagramIntegrand.integrate_moment_gauss_legendre"
         lookup_C = self._c_lookup(cache, positions, direction, where)
         leg_x = (
