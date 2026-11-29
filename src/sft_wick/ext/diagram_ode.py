@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from decimal import Context, Decimal, DecimalException, localcontext
 from fractions import Fraction
 from functools import lru_cache
 from itertools import permutations, product
-from math import frexp, ldexp, prod
+from math import frexp, ldexp, prod, sqrt
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -36,6 +37,9 @@ _MAX_EVALUATIONS = 30_000
 _RTOL = 3e-11
 _ATOL = 5e-13
 _INITIAL_DENSE_STEP = 1e-4
+# Beyond this depth, a seed-scaled absolute tolerance can control the
+# step error long before it represents a decayed diagram contribution.
+_MAX_UNSCALED_DEPTH = 4.0
 
 
 @dataclass(frozen=True)
@@ -125,8 +129,10 @@ class _Stages:
                 padded[j, :len(f)] = f
             gathers = tuple((col != -1, col[col != -1]) for col in padded.T)
 
-        def rhs(values, rates, covariance):
-            result = -np.einsum("ij,jk->ik", damping, rates) * values
+        def rhs(values, rates, covariance, *, decay=None):
+            if decay is None:
+                decay = np.einsum("ij,jk->ik", damping, rates)
+            result = -decay * values
             if fixed is not None:
                 result += fixed @ values
             if variable:
@@ -347,24 +353,104 @@ def _dense_solve(rhs, query_times, initial, *, rtol, atol, max_step):
     ).sol
 
 
-def _rate_step_bound(splines, lo, hi):
-    """Resolve features of the stored cubic rates on the integration interval."""
+def _balanced_suffix(
+    suffix, rhs, rates, covariances, seed, block_for_row, begin, end, *, rtol, atol, max_step,
+):
+    """Evolve a deeply separated row in a sector-specific integrating factor."""
+    damping = np.asarray(suffix.damping, dtype=float)
+    starts = suffix.block_starts
+    width = end - begin
+    scale = np.maximum.reduceat(np.abs(seed), starts)
+    active = scale > 0.
+    initial = seed / np.where(active, scale, 1.)[block_for_row]
+    size = seed.size
+
+    def shifted_rhs(s, values):
+        now = (1 - s) * begin + s * end
+        local_rates = rates(now)[:, 0]
+        decay = damping @ local_rates
+        # For a causal sector z' = (-D + K) z, the substitution
+        # z = exp(-∫m) u leaves the insertion matrix K unchanged and
+        # replaces D by D-m. The slowest open-line state sets m.
+        # The remaining diagonal rates are nonnegative, so the common
+        # tail never becomes a numerically unstable growing solution.
+        offset = np.minimum.reduceat(decay, starts)
+        tail = rhs(
+            values[:size, None], local_rates[:, None], covariances(now),
+            decay=(decay - offset[block_for_row])[:, None],
+        )
+        return np.r_[tail[:, 0], offset] * width
+
+    sol = _checked_solve(
+        shifted_rhs, (0., 1.), np.r_[initial, np.zeros(len(starts))],
+        rtol=rtol, atol=atol, t_eval=(1.,), max_step=max_step / width,
+    )
+    return sol.y[:size, -1], scale, sol.y[size:, -1]
+
+
+def _read_balanced_suffix(
+    outputs, state, scale, depth, block_for_row, covariance, exponents, atol,
+):
+    """Combine the common decay, cut weights and physical scales before rounding."""
+    # An individual state's error can exceed the RMS step tolerance.
+    # The integrating factor does not resolve residual scale disparities.
+    resolution = 8. * sqrt(state.size + scale.size) * atol
+    # Large physical prefactors can make tails visible even after a
+    # double-precision exp has underflowed. Combine the sector readout
+    # outside binary64 and round the diagram only at the end.
+    with localcontext(Context(prec=48)):
+        sums = [Decimal(0) for _ in exponents]
+        lift = [Decimal(2) ** int(power) for power in exponents]
+        attenuation = {}
+
+        try:
+            for target, source, factors, weight in outputs:
+                block = block_for_row[source]
+                entries = [float(covariance[k, 0]) for k in factors]
+                if scale[block] == 0. or any(value == 0. for value in entries):
+                    continue
+                if abs(state[source]) <= resolution:
+                    raise ValueError(
+                        "diagram ODE cannot resolve the scaled suffix; use quadrature"
+                    )
+                if block not in attenuation:
+                    attenuation[block] = (
+                        Decimal.from_float(-float(depth[block])).exp()
+                        * Decimal.from_float(float(scale[block]))
+                    )
+                contribution = (
+                    attenuation[block] * Decimal.from_float(float(state[source]))
+                    * Decimal.from_float(weight) * lift[target]
+                )
+                for value in entries:
+                    contribution *= Decimal.from_float(value)
+                sums[target] += contribution
+        except DecimalException as exc:
+            raise ValueError("diagram ODE cannot represent the scaled suffix") from exc
+        return [float(value) for value in sums]
+
+
+def _rate_bounds(splines, lo, hi):
+    """Bound rates and resolve features of the native cubic splines."""
     if hi <= lo:
-        return np.inf
+        return np.inf, 0.
     edges = splines[0].x
     active = (edges[:-1] < hi) & (edges[1:] > lo)
     widths = np.diff(edges)[active]
     if not widths.size:
         raise ValueError("diagram ODE has no native rate spline on the requested interval")
     max_step = np.inf
+    max_rate = 0.
     for spline in splines:
-        for order in range(1, 4):
+        for order in range(4):
             coeff = np.abs(spline.derivative(order).c[:, active])
             powers = np.arange(coeff.shape[0] - 1, -1, -1)[:, None]
             envelope = float(np.max(np.sum(coeff * widths**powers, axis=0)))
             if not np.isfinite(envelope):
                 raise ValueError("diagram ODE cannot represent rate spline derivatives")
-            if envelope > 0:
+            if order == 0:
+                max_rate = max(max_rate, envelope)
+            elif envelope > 0:
                 max_step = min(max_step, envelope ** (-1.0 / (order + 1)))
         # A narrow excursion can have the same rate on both ends of a
         # long adaptive step. Certify monotonicity from all extrema of
@@ -375,7 +461,7 @@ def _rate_step_bound(splines, lo, hi):
         values = slope(check[(lo <= check) & (check <= hi)])
         if np.min(values) < 0 < np.max(values):
             max_step = min(max_step, float(np.min(widths)))
-    return max_step
+    return max_step, max_rate
 
 
 def _scaled_clock(system, times, temporal):
@@ -428,6 +514,7 @@ def _scaled_clock(system, times, temporal):
         raise ValueError("diagram ODE cannot represent the normalized drift rates")
     rate_spline = None
     max_step = np.inf
+    rate_bound = float(np.max(np.abs(scaled_gamma)))
     if grid is not None:
         knots = elapsed(grid)
         if np.any(np.diff(knots) <= 0):
@@ -439,7 +526,7 @@ def _scaled_clock(system, times, temporal):
                 rate_spline = CubicSpline(knots, scaled_gamma, axis=0)
         except FloatingPointError as exc:
             raise ValueError("diagram ODE cannot represent the normalized rate spline") from exc
-        max_step = _rate_step_bound(
+        max_step, rate_bound = _rate_bounds(
             [PPoly.construct_fast(rate_spline.c[:, :, i].copy(), knots)
              for i in range(gamma.shape[1])],
             0., float(np.max(normalized)),
@@ -459,7 +546,7 @@ def _scaled_clock(system, times, temporal):
         all_components = np.broadcast_to(at_times, (n, values.size))
         return np.concatenate((all_components, np.full((1, values.size), beta)), axis=0)
 
-    return normalized, unit, rates, beta, max_step, isotropic
+    return normalized, unit, rates, beta, max_step, isotropic, max(rate_bound, beta)
 
 
 def _covariance_model(system, times, rtol, atol):
@@ -477,7 +564,9 @@ def _covariance_model(system, times, rtol, atol):
         raise ValueError("diagram ODE requires static local quadratic drift vertices")
     if not np.isfinite(kernel.temporal.lam) or kernel.temporal.lam < 0:
         raise ValueError("diagram ODE requires finite nonnegative OU amplitude")
-    times, unit, rates, beta, max_step, scalar_response = _scaled_clock(system, times, kernel.temporal)
+    times, unit, rates, beta, max_step, scalar_response, rate_bound = _scaled_clock(
+        system, times, kernel.temporal,
+    )
     n = system.n_components
     color = float(kernel.temporal.lam != 0)
     amplitude_input = np.asarray(0.0 if sigma is None else sigma.amplitude)
@@ -548,7 +637,7 @@ def _covariance_model(system, times, rtol, atol):
         return lookup
 
     isotropic = {"R": scalar_response, "C": scalar_response and bool(np.all(white == white[0]))}
-    return times, unit, rates, covariances, noise_channel, isotropic, max_step
+    return times, unit, rates, covariances, noise_channel, isotropic, max_step, rate_bound
 
 
 def solve_diagram_curve(
@@ -566,7 +655,9 @@ def solve_diagram_curve(
     separable OU noise and optional component-diagonal constant white
     noise. It accepts static local quadratic drift and moment or connected
     expansions of two physical fields. Solver tolerances apply in elapsed
-    time units and to internally scaled states.
+    time units and to internally scaled states. Widely separated times
+    use a decay-adjusted solve per pair. If a normalized sector still
+    drops below the solver's resolution, the method raises ValueError.
     """
     system = expansion.system
     observable = expansion.observable_repr
@@ -591,7 +682,7 @@ def solve_diagram_curve(
     if len(set(names)) != 2 or set(positions) != set(names):
         raise ValueError("diagram ODE positions must name both distinct external labels")
     terms = expansion.diagrams(2)
-    times, unit, rates, make_covariances, noise_channel, isotropic, max_step = _covariance_model(
+    times, unit, rates, make_covariances, noise_channel, isotropic, max_step, rate_bound = _covariance_model(
         system, times, rtol, atol,
     )
     out = np.zeros((len(times), len(terms)))
@@ -624,10 +715,27 @@ def solve_diagram_curve(
             lambda t, z: pref_rhs(z[:, None], rates(t), covariances(t)).ravel(),
             first, z0, rtol=rtol, atol=atol, max_step=max_step,
         )
-        # Normalize the independent post-mark intervals to one clock. Each
+        # Isolate exponentially separated observations from the ordinary
+        # batch. Their common decay is restored only at the readout.
+        decay_bound = rate_bound * max(map(sum, suffix.damping))
+        with np.errstate(over="ignore"):
+            strong = (last - first) * decay_bound > _MAX_UNSCALED_DEPTH
+        for index in np.flatnonzero(strong):
+            begin, end = first[index], last[index]
+            start_state = pre(begin) if pre is not None else z0
+            seed = mark(start_state[:, None], covariances(begin))[:, 0]
+            state, scale, depth = _balanced_suffix(
+                suffix, suff_rhs, rates, covariances, seed, block_for_row, begin, end,
+                rtol=rtol, atol=atol, max_step=max_step,
+            )
+            out[subset[index]] = _read_balanced_suffix(
+                outputs, state, scale, depth, block_for_row, covariances(end), exponents, atol,
+            )
+        # Normalize the remaining post-mark intervals to one clock. Each
         # column evolves only at elapsed times inside its own interval.
-        for start in range(0, len(subset), _BATCH_SIZE):
-            sl = slice(start, start + _BATCH_SIZE)
+        ordinary = np.flatnonzero(~strong)
+        for start in range(0, len(ordinary), _BATCH_SIZE):
+            sl = ordinary[start:start + _BATCH_SIZE]
             ends = last[sl]
             begins = first[sl]
             widths = ends - begins

@@ -578,9 +578,13 @@ def integrate_treewidth(
     if not np.isfinite(upper) or not np.all(np.isfinite(list(fixed.values()))):
         raise ValueError("treewidth requires finite fixed and integration times")
     if not spatial.time_integration_vars:
-        return result(integrand._evaluate_zero_dimensional(
+        value = integrand._evaluate_zero_dimensional(
             lambda_f, cache, direction=direction, positions=positions, external_times=external_times,
-        ))
+        )
+        # One row per requested input factor, as in the batched path. The
+        # cache can satisfy a causal zero without evaluating its kernel.
+        count = len(spatial.c_propagators) + len(integrand._kept_r_propagator_objects())
+        return result(value, count)
     if upper <= lower:
         return result(0.0)
     span = upper - lower

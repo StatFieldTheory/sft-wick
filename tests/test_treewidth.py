@@ -128,3 +128,25 @@ def test_treewidth_matches_kink_split_gl_on_a_mixed_component_loop(monkeypatch):
     shifted = replace(system, t_min=1e14).propagators(t_max=1e14 + 1, progress=False)
     with pytest.raises(ValueError, match="nearby time origin"):
         integrate_treewidth(integrand, 1e14 + 1, shifted.cache, positions=options["positions"])
+
+
+def test_zero_dimensional_treewidth_counts_covariance_reads(monkeypatch):
+    system = System(
+        FieldSpec("phi", 1), DiagonalA(1.0),
+        GaussianNoise(SeparableTranslation(ExponentialTemporal(1., .3), ExponentialSpatial(1.))),
+    )
+    expansion = system.expand(["phi(x)", "phi(y)"], orders=[0], progress=False)
+    integrand = expansion.diagrams(0)[0].build_integrand(system.build_coupling_values())
+    cache = system.propagators(t_max=1., progress=False).cache
+    original = cache.C_value
+    calls = []
+
+    def lookup(*args):
+        calls.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(cache, "C_value", lookup)
+    result = integrate_treewidth(integrand, 1., cache, return_stats=True)
+    assert result.value > 0
+    assert result.factor_evaluations == len(calls) == 1
+    assert result.width == 0

@@ -296,3 +296,24 @@ def test_rate_graded_gl_refuses_unresolved_absolute_clock():
     expansion, props, opts = _rate_graded_demo(origin=2.0**42)
     with pytest.raises(ValueError, match="rebase the clocks"):
         expansion.evaluate(props, n_gauss=RateGradedGL(24), **opts)
+
+
+def test_rate_graded_gl_falls_back_with_an_explicit_response():
+    from dataclasses import replace
+
+    import sft_wick as sw
+    from sft_wick.ext.graded_gl import RateGradedGL
+    from sft_wick.workflow.closed_forms import builtin_closed_form_for
+
+    expansion, _, opts = _rate_graded_demo(horizon=5)
+    native = expansion.system
+    rates = np.asarray(native.linear.gamma)
+    explicit = sw.ExplicitR(lambda t, s: np.diag(np.exp(-rates * (t - s))), iso_R=False)
+    system = replace(native, linear=explicit)
+    props = system.propagators(
+        t_max=opts["t_final"], c_closed_form=builtin_closed_form_for(native),
+        c_closed_form_only=True, progress=False,
+    )
+    expansion = system.expand(["phi_a(x)", "phi_b(y)"], [2], progress=False)
+    fixed = expansion.evaluate(props, n_gauss=13, **opts)
+    assert expansion.evaluate(props, n_gauss=RateGradedGL(13), **opts).per_diagram == fixed.per_diagram

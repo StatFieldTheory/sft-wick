@@ -8,6 +8,7 @@ the semigroup property ``R(t, u) R(u, s) = R(t, s)``.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any, Callable
 
 import numpy as np
@@ -15,6 +16,7 @@ from numpy.polynomial.legendre import leggauss as _leggauss
 
 from sft_wick._core.response import _StaticIsoR, _StaticMatR
 from sft_wick._eval_guards import _own_copy
+from sft_wick.workflow._initial_state import _InitialCovariance, _InitialResponse
 from sft_wick.workflow.specs import (
     DampedCosineTemporal,
     ExponentialTemporal,
@@ -29,12 +31,18 @@ from sft_wick.workflow.specs import (
     _separation,
 )
 
-_RESPONSE_TYPES = (_StaticIsoR, _StaticMatR, _TimeDepIsoR, _TimeDepMatR)
+_STATIC_RESPONSES = (_StaticIsoR, _StaticMatR)
+_RESPONSE_TYPES = (*_STATIC_RESPONSES, _TimeDepIsoR, _TimeDepMatR)
 _SEPARABLE_TYPES = (_SeparableTranslationKappa2, _SeparableRotationKappa2)
 _TEMPORAL_TYPES = (ExponentialTemporal, GaussianTemporal, Matern32Temporal, DampedCosineTemporal)
 _WORK_BYTES = 16 * 1024**2
 _TABLE_WORK_BYTES = 256 * 1024**2
 _SUBPANEL_RATE_LIMIT = 3.0
+_CLOCK_ERROR = ("panel recursion cannot resolve quadrature nodes on the time mesh. "
+                "Use elapsed times or a known closed form.")
+# Two finite binary64 amplitudes and the Matérn slope cannot make
+# an exp(-2304) tail visible. exp(-2304/4) is still normal.
+_TAIL_LIMIT = 2304.
 
 
 def validate_panel_model(model: Any, t_max: float) -> None:
@@ -134,23 +142,74 @@ def _r_matrices(model: Any, t: float, times: np.ndarray) -> np.ndarray:
     return values
 
 
-def _eval_temporal_array(temporal: Any, dt: np.ndarray) -> np.ndarray:
+def _stationary_panels(model: Any) -> bool:
+    return (type(model.R_time) in _STATIC_RESPONSES
+            and type(model.kappa2) in _SEPARABLE_TYPES
+            and type(model.kappa2.temporal) in _TEMPORAL_TYPES
+            and (model.sigma2 is None or type(model.sigma2) in (
+                _ConstantImpulseIso, _ConstantImpulseMat,
+            )))
+
+
+def _panel_clock(model: Any, ts: np.ndarray) -> np.ndarray:
+    with np.errstate(over="ignore", invalid="ignore"):
+        width = np.diff(ts)
+    if not np.all(np.isfinite(width) & (width > 0.)):
+        raise ValueError(_CLOCK_ERROR)
+    if _stationary_panels(model) and ts[0] != 0.:
+        with np.errstate(over="ignore", invalid="ignore"):
+            elapsed = ts - ts[0]
+            width_error = abs(np.diff(elapsed) - width)
+        # A translation can lose resolution when the grid spans multiple
+        # orders of magnitude. Keep the original clock in that case.
+        if np.all(width_error <= (4. * np.finfo(float).eps) * width):
+            return elapsed
+    return ts
+
+
+def _scaled_temporal_decay(
+    amplitude: float, spatial: float, decay: np.ndarray, shape: Any = 1.,
+) -> np.ndarray:
+    if spatial == 0.:
+        return np.zeros_like(decay)
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        profile = shape * np.exp(-decay)
+        scaled = amplitude * profile
+        values = np.asarray(scaled * spatial)
+        if np.isfinite(spatial):
+            tiny = np.finfo(float).tiny
+            wide = (decay < _TAIL_LIMIT) & (
+                (abs(profile) < tiny) | (abs(scaled) < tiny) | ~np.isfinite(scaled)
+            )
+            if np.any(wide):
+                # Evaluate only one quarter of the damping before taking
+                # the fourth power in binary mantissa/exponent form.
+                part, shift = np.frexp(np.exp(-0.25 * decay[wide]))
+                a, ae = math.frexp(amplitude)
+                x, xe = math.frexp(spatial)
+                factor, fe = np.frexp(np.broadcast_to(shape, decay.shape)[wide])
+                values[wide] = np.ldexp((a * x * factor) * part**4, ae + xe + fe + 4 * shift)
+    return values
+
+
+def _eval_temporal_array(temporal: Any, dt: np.ndarray, spatial: float = 1.) -> np.ndarray:
     kind = type(temporal)
     if temporal.lam == 0:
-        return np.zeros_like(dt)
+        return np.zeros_like(dt) * spatial
+    amplitude = float(temporal.lam)
     with np.errstate(over="ignore"):
         z = np.abs(dt) / float(temporal.sigma_t)
         if kind is GaussianTemporal:
-            return float(temporal.lam) * np.exp(-0.5 * z**2)
+            return _scaled_temporal_decay(amplitude, spatial, 0.5 * z**2)
         if kind is Matern32Temporal:
-            # Above this limit the exponential vanishes in binary64.
-            z = np.minimum(math.sqrt(3.0) * z, 1000.)
-            return float(temporal.lam) * ((1.0 + z) * np.exp(-z))
-        values = float(temporal.lam) * np.exp(-z)
-    if kind is DampedCosineTemporal:
-        with np.errstate(over="ignore", invalid="ignore"):
-            return np.where(values == 0, 0, values * np.cos(temporal.omega * dt))
-    return values
+            z = np.minimum(math.sqrt(3.0) * z, _TAIL_LIMIT)
+            return _scaled_temporal_decay(amplitude, spatial, z, 1.0 + z)
+        if kind is DampedCosineTemporal:
+            with np.errstate(invalid="ignore"):
+                # The phase cannot contribute where the envelope is zero.
+                phase = temporal.omega * np.where(z < _TAIL_LIMIT, dt, 0.)
+                return _scaled_temporal_decay(amplitude, spatial, z, np.cos(phase))
+        return _scaled_temporal_decay(amplitude, spatial, z)
 
 
 def _make_kappa2_block_fn(model: Any, x1: Any, x2: Any):
@@ -167,8 +226,8 @@ def _make_kappa2_block_fn(model: Any, x1: Any, x2: Any):
 
         def block(t1, t2, *, paired=False):
             dt = t1 - t2 if paired else t1[:, None] - t2[None, :]
-            values = _eval_temporal_array(kappa.temporal, dt)
-            return (values * spatial)[..., None, None] * eye
+            values = _eval_temporal_array(kappa.temporal, dt, spatial)
+            return values[..., None, None] * eye
 
         return block
 
@@ -190,16 +249,22 @@ def _make_kappa2_block_fn(model: Any, x1: Any, x2: Any):
     return scalar_block
 
 
+def _physical_nodes(lo, hi, gl_nodes):
+    half = 0.5 * (hi - lo)
+    pts = lo + half * (1. + gl_nodes)
+    if (not np.all((lo < pts) & (pts < hi))
+            or np.any(np.diff(pts, axis=-1) <= 0.)):
+        raise ValueError(_CLOCK_ERROR)
+    return pts, half
+
+
 def _subpanel_nodes(
     t_lo: float, t_hi: float, sub: int, gl_nodes: np.ndarray, gl_weights: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Composite GL nodes and weights on ``[t_lo, t_hi]`` with ``sub`` sub-panels."""
     edges = np.linspace(t_lo, t_hi, sub + 1)
-    mids = 0.5 * (edges[:-1] + edges[1:])
-    halves = 0.5 * (edges[1:] - edges[:-1])
-    pts = (mids[:, None] + halves[:, None] * gl_nodes[None, :]).ravel()
-    wts = (halves[:, None] * gl_weights[None, :]).ravel()
-    return pts, wts
+    pts, half = _physical_nodes(edges[:-1, None], edges[1:, None], gl_nodes)
+    return pts.ravel(), (half * gl_weights).ravel()
 
 
 def _diag_panel_integral(
@@ -237,8 +302,7 @@ def _diag_panel_integral(
     outer = pts[:, None]
     for lo, hi in ((np.repeat(edges[:-1], q)[:, None], outer),
                    (outer, np.repeat(edges[1:], q)[:, None])):
-        half = (hi - lo) * 0.5
-        inner = lo + half * (1 + gl_nodes)
+        inner, half = _physical_nodes(lo, hi, gl_nodes)
         W2 = _r_matrices(model, t_hi, inner.ravel()).reshape(len(pts), q, N, N)
         W2 *= (half * gl_weights)[..., None, None]
         if not transpose_r:
@@ -388,6 +452,7 @@ def panel_recursion_grid(
     if 8 * n * n * N * N * 3 > _TABLE_WORK_BYTES:
         raise ValueError("panel recursion exceeds its covariance-table memory budget.")
 
+    ts = _panel_clock(model, ts)
     gl_nodes, gl_weights = _leggauss(q)
     kappa_fn = _make_kappa2_block_fn(model, x1, x2)
 
@@ -490,12 +555,28 @@ def build_panel_recursion_samples(
         indices[rows, 0] = earlier + lag
         indices[rows, 1] = earlier
 
-    points = np.asarray(layout.points)
+    model = cache.model
+    elapsed = _panel_clock(model, ts)
+    initial = model.c_initial
+    native_initial = (type(initial) is _InitialCovariance
+                      and type(initial.response) is _InitialResponse
+                      and initial.response.r_time is model.R_time
+                      and initial.response.t_min == ts[0])
+    if elapsed is not ts and (initial is None or native_initial):
+        from sft_wick.evaluate import _MinLagGrid
+
+        if native_initial:
+            initial = replace(initial, response=replace(initial.response, t_min=0.))
+        # Construct the fractional interpolation knots in the same elapsed
+        # coordinates, before they can round against the absolute origin.
+        ts = elapsed
+        points = np.asarray(_MinLagGrid(ts).points)
+    else:
+        points = np.asarray(layout.points)
     combined = np.union1d(ts, points[~regular].ravel())
     indices[regular] = np.searchsorted(combined, ts[indices[regular]])
     indices[~regular] = np.searchsorted(combined, points[~regular])
     later, earlier = indices.T
-    model = cache.model
     physical = panel_recursion_grid(
         model, combined, x1, x2,
         has_diagonal_cusp=type(model.kappa2.temporal) is not GaussianTemporal,
@@ -503,7 +584,9 @@ def build_panel_recursion_samples(
     entries = cache._c_table_entries()
 
     def read(left, right):
-        driven = cache._with_initial_covariance(physical[left, right], combined[left], combined[right])
+        values, t1, t2 = physical[left, right], combined[left], combined[right]
+        driven = (cache._with_initial_covariance(values, t1, t2) if initial is model.c_initial
+                  else cache._add_initial_covariance(values, initial(t1, t2)))
         if not np.all(np.isfinite(driven)):
             raise ValueError("panel recursion produced nonfinite covariance including initial state.")
         return [driven[:, a, b].copy() for a, b in entries]

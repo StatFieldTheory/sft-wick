@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import lru_cache
+from math import exp, log
 
 import numpy as np
 import pytest
+from scipy.integrate import quad
 from scipy.interpolate import BSpline
 
 from sft_wick import (
@@ -75,6 +78,49 @@ def test_diagram_ode_white_noise_matches_a_two_time_ito_polynomial():
     )
     got = solve_diagram_curve(expansion, times, positions={"x": 0., "y": 0.})
     np.testing.assert_allclose(got.sum(axis=1), want, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("slope", [0., 4e-4])
+def test_diagram_ode_restores_deep_connected_tails_after_amplitude_scaling(slope):
+    f, q = 1e100, 1e50
+    model = replace(
+        _system(gamma=1., strength=0., white=q, coupling=f),
+        t_min=0.,
+    )
+    if slope:
+        model = replace(model, linear=DiagonalA(
+            lambda t: 1. + slope * t, t_min_cache=0., t_max_cache=1000., n_grid_cache=65,
+        ))
+    expansion = model.expand(["phi(x)", "phi(y)"], orders=[2], target="connected")
+    positions = {"x": 0., "y": 0.}
+
+    def primitive(t):
+        return t * (1 + .5 * slope * t)
+
+    @lru_cache
+    def variance(t):
+        return quad(lambda s: exp(-2 * (primitive(t) - primitive(s))), 0., t)[0]
+
+    def expected(late):
+        # The first connected term is Cov(X1(1), X1(late)). The two
+        # triangles of Cov(X0(u)^2, X0(v)^2) use either V(v)^2 or V(u)^2.
+        # Remove exp(-[A(late)-A(1)]) before independently integrating them.
+        def inner(u):
+            a = primitive(u)
+            before = quad(lambda v: exp(-3 * (a - primitive(v))) * variance(v)**2, 0., u)[0]
+            after = variance(u)**2 * quad(lambda v: exp(a - primitive(v)), u, late)[0]
+            return exp(-2 * (primitive(1.) - a)) * (before + after)
+
+        attenuation = exp(2 * (log(f) + log(q)) - primitive(late) + primitive(1.))
+        return 2 * attenuation * quad(inner, 0., 1.)[0]
+
+    alone = solve_diagram_curve(expansion, [[1., 500.]], positions=positions)
+    mixed = solve_diagram_curve(
+        expansion, [[1000., 1.], [1., 3.], [1., 500.]], positions=positions,
+    )
+    np.testing.assert_allclose(mixed[-1], alone[0], rtol=3e-9, atol=0.)
+    np.testing.assert_allclose(mixed[[0, 2], 0], [expected(1000.), expected(500.)], rtol=3e-9, atol=0.)
+    assert np.all(mixed > 0.)
 
 
 @pytest.mark.parametrize(("f", "q"), [

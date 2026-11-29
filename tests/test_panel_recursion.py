@@ -334,6 +334,59 @@ def test_panel_recursion_table_only_mode_preserves_direct_and_closed_form_routin
     assert props.cache.C_value(0., 1., 0., 1.5).item() == pytest.approx(1.5, abs=1e-12)
 
 
+def test_panel_recursion_preserves_elapsed_time_at_a_large_origin():
+    origin = float(2**51)
+    system = replace(_ou_system(gamma=0., lam=1., sigma_t=10.), t_min=origin)
+    expected = 200. * (0.1 + np.expm1(-0.1))
+    grid = origin + np.arange(7.)
+    model = system.build_propagator_model()
+    raw = panel_recursion_grid(model, grid, 0., 0.)
+    assert raw[1, 1, 0, 0] == pytest.approx(expected, abs=2e-14)
+    for spatial in ({}, {"r_max": 0.1, "n_grid_r": 2}):
+        props = system.propagators(
+            t_max=grid[-1], n_grid_t=len(grid), c_method="panel_recursion",
+            c_closed_form=None, table_rtol=None, **spatial,
+        )
+        assert props.cache.C_value(0., grid[1], 0., grid[1]).item() == pytest.approx(
+            expected, abs=2e-14,
+        )
+
+    # Interpolation support includes fractional elapsed knots. Native
+    # boundary covariance must be sampled on that same elapsed clock.
+    settings = dict(n_grid_t=7, c_method="panel_recursion", c_closed_form=None, table_rtol=None)
+    system = replace(system, initial_state=InitialState(covariance=[[0.3]]))
+    shifted = system.propagators(t_max=origin + 6., **settings)
+    unshifted = replace(system, t_min=0.).propagators(t_max=6., **settings)
+    np.testing.assert_allclose(
+        shifted.cache.C_value(0., origin + 5.5, 0., origin + .5),
+        unshifted.cache.C_value(0., 5.5, 0., .5), atol=2e-14, rtol=0.,
+    )
+
+
+def test_panel_recursion_rejects_an_unresolved_physical_callback_clock():
+    origin = float(2**51)
+    grid = origin + np.arange(7.)
+    model = replace(
+        _ou_system().build_propagator_model(), t_min=origin,
+        R_time=lambda t, u: np.exp(-(t - u)),
+    )
+    # The private comparison path can use a physical-clock callback. It
+    # cannot move its evaluation points to a different time origin.
+    with pytest.raises(ValueError, match="cannot resolve quadrature nodes"):
+        panel_recursion_grid(model, grid, 0., 0., sub=2)
+
+
+def test_panel_recursion_keeps_amplitude_through_a_wide_colored_tail():
+    amplitude, late, early = 1e50, 800., 2.
+    model = _ou_system(gamma=3., lam=amplitude, sigma_t=1.).build_propagator_model()
+    grid = np.linspace(0., late, 401)
+    value = panel_recursion_grid(model, grid, 0., 0.)[-1, 1, 0, 0]
+    # Exact OU integral at this gap. Terms decaying at 3*(late-early)
+    # round to zero even after restoring the physical amplitude.
+    expected = np.exp(np.log(amplitude) - (late - early)) * -np.expm1(-8.) / 8.
+    assert value == pytest.approx(expected, rel=2e-13, abs=0.)
+
+
 def test_panel_recursion_handles_zeros_and_checks_the_requested_horizon():
     # At integer periods the quadrature sums cancel to zero, so convergence
     # must be assessed with a physically scaled rounding allowance.

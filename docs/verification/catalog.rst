@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10389 tests** in 206 files (parametrised
+The suite has **10398 tests** in 206 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1730 tests in 23 files.*
+*1736 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -305,7 +305,7 @@ Propagator numerics
      - analytic spectra and erfcx covariance; independent polynomial Markov hierarchy
      - exact analytic
      - 1e-12 / 1e-8 / 1e-11
-     - 20
+     - 22
      - 1
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
@@ -403,7 +403,7 @@ Propagator numerics
      - closed forms and independent dblquad; explicit unsupported-mode failures
      - exact analytic
      - 1e-12 (closed-form and routing checks) / 1e-10 (dblquad)
-     - 16
+     - 19
      - 0
    * - ``test_propagator_cache_identity.py``
      - full native content identities, response/callback bypass, mutation and protocol safety
@@ -445,13 +445,13 @@ Propagator numerics
      - ordered-simplex polynomial integral and independent kink-split Gauss-Legendre
      - exact analytic
      - 1e-14 / 1e-11
-     - 3
+     - 4
      - 1
 
 Integrators
 -----------
 
-*3160 tests in 79 files.*
+*3163 tests in 79 files.*
 
 .. list-table::
    :header-rows: 1
@@ -476,7 +476,7 @@ Integrators
      - analytic covariance integrals and an independent long-time Itô hierarchy
      - exact analytic
      - actual error within the estimate and the requested relative tolerance
-     - 17
+     - 18
      - 1
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC
@@ -665,7 +665,7 @@ Integrators
      - fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial
      - exact analytic
      - 1e-12 absolute; shape and fail-closed model/step-budget checks
-     - 22
+     - 24
      - 1
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction

@@ -287,7 +287,7 @@ class Propagators:
             "diag_C": bool(diag_C),
         }
         if c_method == "panel_recursion":
-            spec_key["panel_table_version"] = 2
+            spec_key["panel_table_version"] = 3
         if not c_closed_form_only:
             spec_key["table_certificate"] = (C_TABLE_CERTIFICATE_VERSION, table_rtol)
 

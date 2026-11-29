@@ -248,6 +248,36 @@ def test_native_damped_cosine_retains_physical_detuning():
         np.testing.assert_array_equal(fitted.spectrum(-frequency), fitted.spectrum(frequency))
 
 
+def test_stationary_carma_preserves_exact_binary_phases_and_gram_positivity():
+    times = np.array([.101, .111, .198, .199])
+    width, carrier = .7, 1e20
+    fitted = compress_temporal(DampedCosineTemporal(1., width, carrier))
+    result = fitted(np.subtract.outer(times, times))
+    with mp.workdps(100):
+        reference = np.array([
+            [mp.exp(-abs(mp.mpf(t) - mp.mpf(s)) / mp.mpf(width))
+             * mp.cos(mp.mpf(carrier) * (mp.mpf(t) - mp.mpf(s))) for s in times]
+            for t in times
+        ], dtype=float)
+    assert np.linalg.eigvalsh(result)[0] > 0.
+    np.testing.assert_allclose(result, reference, atol=2e-15, rtol=0.)
+
+    # The input phase need not fit in binary64 for its rotation to do so.
+    width, carrier, lag = 1e154, 1e154, 2e154
+    fitted = compress_temporal(DampedCosineTemporal(1., width, carrier))
+    with mp.workdps(750):
+        expected = float(mp.exp(-mp.mpf(lag) / mp.mpf(width)) * mp.cos(mp.mpf(carrier) * mp.mpf(lag)))
+    assert fitted(lag) == pytest.approx(expected, abs=0., rel=2e-15)
+
+
+def test_stationary_carma_combines_amplitude_before_rounding_attenuation():
+    amplitude, lag = 1e300, 800.
+    fitted = compress_temporal(ExponentialTemporal(amplitude, 1.))
+    with mp.workdps(100):
+        expected = float(mp.mpf(amplitude) * mp.exp(-lag))
+    np.testing.assert_allclose(fitted([-lag, lag]), expected, atol=0., rtol=1e-13)
+
+
 def test_carma_rejects_complex_scalar_options():
     omega = np.linspace(0., 5., 41)
     density = 2 / (1 + omega**2)

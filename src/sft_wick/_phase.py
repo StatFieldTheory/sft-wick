@@ -22,17 +22,19 @@ def two_pi(precision):
         return (a + b) ** 2 / (2 * t)
 
 
-@lru_cache(maxsize=1)
-def _binary64_half_pi():
-    # A finite binary64 angle has at most 309 integer digits. Keep more
-    # than 324 digits after range reduction to resolve subnormal residuals.
-    half_pi = Fraction(two_pi(670)) / 4
-    return half_pi.numerator, half_pi.denominator
+@lru_cache(maxsize=4)
+def _binary64_half_pi(precision):
+    return (Fraction(two_pi(precision)) / 4).as_integer_ratio()
 
 
 def binary64_rotation(angle: Fraction) -> complex:
-    """Reduce a representable angle exactly against a high-precision π/2."""
-    numerator, denominator = _binary64_half_pi()
+    """Reduce an exact rational angle and return a binary64 rotation."""
+    bits = angle.numerator.bit_length() - angle.denominator.bit_length()
+    # Exact phase products may exceed binary64. Leave enough residual
+    # digits to round both rotation components, even near an axis.
+    digits = (max(0, bits) * 30103) // 100000 + 350
+    precision = max(670, ((digits + 99) // 100) * 100)
+    numerator, denominator = _binary64_half_pi(precision)
     step = angle.denominator * numerator
     quadrant, residual = divmod(angle.numerator * denominator, step)
     if 2 * residual > step:

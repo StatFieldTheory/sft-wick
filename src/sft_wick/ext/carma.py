@@ -239,18 +239,33 @@ class CarmaTemporal:
 
     def __call__(self, lag):
         lag = _real_values(lag, "time lag")
-        with np.errstate(over="ignore", invalid="ignore"):
-            scaled = np.abs(lag) / self.time_scale
-            finite = np.isfinite(scaled)
-            t = np.where(finite, scaled, 0.)
-            age = np.where(finite, np.abs(lag), 0.)
-            out = sum(
-                np.real((c + d*t) * np.exp(p.real*t + 1j*(pole.imag*age)))
-                for (p, c, d), pole in zip(self._terms, self._physical_poles)
-            )
-        with np.errstate(invalid="ignore", over="ignore"):
-            value = np.where(np.isnan(lag), np.nan, np.where(finite, self.amplitude * out, 0.))
-        if np.any(np.isfinite(lag) & ~np.isfinite(value)):
+        finite = np.isfinite(lag)
+        value = np.where(np.isnan(lag), np.nan, 0.)
+        if self.amplitude != 0. and finite.any():
+            age = np.abs(lag[finite])
+            age_part, age_power = np.frexp(age)
+            scale, scale_power = frexp(self.time_scale)
+            total = _CovarianceSum(age, self.amplitude)
+            rows = slice(None)
+            with np.errstate(over="ignore", under="ignore"):
+                for (pole, coefficient, slope), mode in zip(self._terms, self._modes):
+                    decay, decay_power = frexp(-pole.real)
+                    damping = np.ldexp(
+                        age_part * decay / scale, age_power + decay_power - scale_power,
+                    )
+                    if mode.frequency:
+                        carrier = Fraction(mode.frequency) / Fraction(self.time_scale)
+                        rotation = _carrier_rotation(
+                            carrier, age, age, 0., damping < _DAMPING_LIMIT, reduce=binary64_rotation,
+                        )
+                        total.add(rows, rotation.real, damping, None, (coefficient.real,), ())
+                        total.add(rows, rotation.imag, damping, None, (-coefficient.imag,), ())
+                    else:
+                        total.add(rows, 1., damping, None, (coefficient.real,), ())
+                    if slope:
+                        total.add(rows, 1., damping, None, (slope, age), (self.time_scale,))
+                value[finite] = total.value()
+        if np.any(finite & ~np.isfinite(value)):
             raise ValueError("CARMA kernel is outside the representable numerical range")
         return float(value) if lag.ndim == 0 else value
 
@@ -389,8 +404,10 @@ class _CovarianceSum:
         visible = damping < _DAMPING_LIMIT
         damping = np.where(visible, damping, 0.)
         power = -np.floor(damping / np.log(2.)).astype(int)
+        hi, lo = 0.6931471803691238, 1.9082149292705877e-10
+        remainder = (damping + power * hi) + power * lo
         rotation = phase if phase is not None else 1.
-        value = np.where(visible, np.real(shape * rotation), 0.) * np.exp(-damping - power*np.log(2.))
+        value = np.where(visible, np.real(shape * rotation), 0.) * np.exp(-remainder)
         fraction, exponent = np.frexp(value)
         exponent = exponent + power
         for factor in (*factors, self.amplitude):
@@ -433,9 +450,14 @@ def _exact_rotation(angle):
     return binary64_rotation(angle)
 
 
-def _carrier_rotation(carrier, elapsed, end, start, active):
+def _carrier_rotation(carrier, elapsed, end, start, active, *, reduce=_exact_rotation):
     """Rotation from two binary64 time labels, without rounding high angles."""
-    estimate = float(carrier)*elapsed
+    try:
+        approximate_carrier = float(carrier)
+    except OverflowError:
+        approximate_carrier = np.inf
+    with np.errstate(over="ignore", invalid="ignore"):
+        estimate = approximate_carrier * elapsed
     regular = active & (abs(estimate) < _STRIP_DIRECT_PHASE_LIMIT)
     rotation = np.ones(elapsed.shape, dtype=complex)
     rotation[regular] = np.exp(1j*estimate[regular])
@@ -449,7 +471,7 @@ def _carrier_rotation(carrier, elapsed, end, start, active):
     start = np.broadcast_to(start, elapsed.shape)
     for i in np.flatnonzero(precise):
         angle = carrier*(Fraction(float(end[i])) - Fraction(float(start[i])))
-        rotation[i] = _exact_rotation(angle)
+        rotation[i] = reduce(angle)
     return rotation
 
 

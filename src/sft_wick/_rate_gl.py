@@ -27,7 +27,7 @@ class RateGradedGL:
     exponential and Matérn-3/2 covariances, zero initial covariance, and
     closely spaced fixed physical pins. The same fixed GL node count is
     used outside the supported geometry and for short or undamped histories.
-    An eligible damped moment requires a native static diagonal bare response.
+    A response without native static diagonal rates also uses fixed GL.
 
     As with fixed GL, the node count controls resolution. Compare refinements
     where error control matters. The graded map does not truncate the past.
@@ -51,7 +51,7 @@ class RateGradedGL:
         elif type(response) is _StaticMatR:
             rates = response.gamma_arr
         else:
-            raise ValueError("RateGradedGL requires a native static diagonal response")
+            return None
         if not np.isfinite(rates).all():
             raise ValueError("RateGradedGL requires finite response rates")
         decay = 0.5 * float(np.min(rates))
