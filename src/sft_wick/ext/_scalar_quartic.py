@@ -159,7 +159,11 @@ class _QuarticRule:
                     for factor in monomial:
                         value = value * powers[factor]
                     total += value
-                out[active] += (total * jacobian) @ self.weights
+                # Each pin uses the same reduction even when extending the
+                # grid changes the number of active pins in this batch.
+                total *= jacobian
+                total *= self.weights
+                out[active] += total.sum(axis=1)
         return result
 
     def __call__(self, response, covariance, coupling):

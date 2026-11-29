@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   test:
-    name: Tests (Python ${{ matrix.python-version }})
+    name: Tests (Python ${{ matrix.python-version }}${{ matrix.suffix }})
     runs-on: ubuntu-latest
     # A test that hangs, such as a canonical-key search that blows up in
     # process, would otherwise hold the job until GitHub's 6 h limit.
@@ -24,7 +24,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        include:
+          # Separate runner budgets for the two disjoint parts of Python
+          # 3.10's non-slow suite, which can time out on a single runner.
+          - python-version: '3.10'
+            markers: 'not slow and not heavy'
+          - python-version: '3.10'
+            suffix: ', heavy'
+            markers: 'not slow and heavy'
+          - python-version: '3.11'
+            markers: 'not slow'
+          - python-version: '3.12'
+            markers: 'not slow'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,14 +61,15 @@ jobs:
         run: lscpu
 
       - name: Run test suite
-        # -m 'not slow' adds the heavy tests that the local default leaves
-        # out; worksteal keeps the long tests from piling up on one worker.
+        # Every Python version runs both regular and heavy correctness
+        # tests; worksteal spreads long tests across the workers in each job.
         # A test that needs pynauty fails here instead of being skipped when
         # pynauty does not import.
         env:
           SFT_WICK_REQUIRE_PYNAUTY: "1"
           SFT_WICK_EVALUATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: pytest tests/ -v -m "not slow" -n auto --dist worksteal --durations=25
+          TEST_MARKERS: ${{ matrix.markers }}
+        run: pytest tests/ -v -m "$TEST_MARKERS" -n auto --dist worksteal --durations=25
 
   # compute_moment_numerical without the nauty extra: canonical="auto" takes
   # the built-in canonicaliser.  The canonical-key tests, the canonical-form

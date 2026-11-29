@@ -160,7 +160,8 @@ class ScalarQuarticFourthOrder:
 
     Gauss quadrature resolves the time orderings and approximates knots of
     the propagator tables within each ordering. By default every output pair
-    is pinned and integrated. With max_panels the output is interpolated
+    is pinned and integrated using the first time interval as the uniform
+    step. With max_panels the output is interpolated
     from at most that many panels, retaining the full input tables. This
     interpolation is intended for an offline, full-grid solve.
     """
@@ -173,13 +174,16 @@ class ScalarQuarticFourthOrder:
             raise ValueError("the scalar quartic rule needs at least two times")
         with np.errstate(over="ignore"):
             elapsed = times - times[0]
-            dt = elapsed[-1] / (len(times) - 1)
+            mean_step = elapsed[-1] / (len(times) - 1)
         if (
-            not np.isfinite(dt)
-            or dt <= 0
-            or not np.allclose(np.diff(elapsed), dt, rtol=1e-10, atol=0)
+            not np.isfinite(mean_step)
+            or mean_step <= 0
+            or not np.allclose(np.diff(elapsed), mean_step, rtol=1e-10, atol=0)
         ):
             raise ValueError("the scalar quartic rule requires a uniform time grid")
+        # The average checks uniformity, but the quadrature measure must use
+        # a step that cannot change when a future time is appended.
+        dt = elapsed[1]
         panels = len(times) - 1 if max_panels is None else max_panels
         for name, value in (("n_gauss", n_gauss), ("max_panels", panels)):
             if (

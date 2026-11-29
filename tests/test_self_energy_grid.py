@@ -141,8 +141,10 @@ def test_scalar_quartic_fourth_order_balances_field_and_time_units():
         )
 
 
-def test_scalar_quartic_fourth_order_pin_scaling_uses_only_its_history():
-    times = np.arange(3, dtype=float)
+@pytest.mark.parametrize(
+    "times", [(0.0, 1.0, 2.0), (0.1, 0.2, 0.3)], ids=["unit", "rounded"]
+)
+def test_scalar_quartic_fourth_order_pin_scaling_uses_only_its_history(times):
     r = np.array([[1.0, 0.0, 0.0], [0.6, 1.0, 0.0], [0.3, 0.6, 1.0]])
     c = np.array([[0.1, 0.05, 0.0], [0.05, 0.3, 0.0], [0.0, 0.0, 1e85]])
     g = 1e-50
