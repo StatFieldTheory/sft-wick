@@ -592,8 +592,7 @@ _CONSTRUCTOR_ERRORS = (
 
 
 def _load_yaml(stream):
-    """``yaml.safe_load(stream)``, refusing a key written twice in one
-    mapping.
+    """Read safe YAML with deterministic merges and duplicate-key checks.
 
     YAML keeps the last of two equal keys, so a second ``n_samples``, or a
     misspelling that gives a key the block already holds (``y`` for ``x``,
@@ -602,7 +601,7 @@ def _load_yaml(stream):
     in place.  A key that overrides one brought in by the merge, or the
     earlier of two merged mappings, is YAML's merge, not a duplicate.  A
     file whose merges would add more than ``_MAX_MERGED_PAIRS`` pairs is
-    refused before PyYAML lists them.
+    refused before constructing the merged mappings.
 
     What YAML cannot read is a ``yaml.YAMLError``, also where PyYAML raises
     something else, and comes before any repeat in the file.
@@ -633,6 +632,8 @@ def _load_checked(stream):
     count = _MergeCount(written)
 
     class Loader(yaml.SafeLoader):
+        flatten_mapping = _flatten_yaml_mapping
+
         def construct_mapping(self, node, deep=False):
             _keep_as_written(node, written)
             _refuse_merging_too_much(root, node, written, count)
@@ -651,12 +652,52 @@ def _load_checked(stream):
     return document
 
 
+def _flatten_yaml_mapping(loader, node) -> None:
+    """Expand bounded merges before SafeLoader constructs the keys.
+
+    Entries from the first source of a merge sequence take precedence,
+    and local entries override all merged ones. Keep every pair for key
+    construction and duplicate checking, independently of PyYAML's
+    optimisations for merges. Consume each merge key before descending
+    so an alias back to this mapping resumes the remaining keys.
+    """
+    import yaml
+
+    merged = []
+    index = 0
+    while index < len(node.value):
+        key, value = node.value[index]
+        if key.tag != _MERGE_TAG:
+            if key.tag == "tag:yaml.org,2002:value":
+                key.tag = "tag:yaml.org,2002:str"
+            index += 1
+            continue
+
+        del node.value[index]
+        is_sequence = isinstance(value, yaml.SequenceNode)
+        sources = value.value if is_sequence else (value,)
+        groups = []
+        for source in sources:
+            if not isinstance(source, yaml.MappingNode):
+                expected = "a mapping" if is_sequence else "a mapping or list of mappings"
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"expected {expected} for merging, but found {source.id}",
+                    source.start_mark,
+                )
+            loader.flatten_mapping(source)
+            groups.append(source.value)
+        for entries in reversed(groups):
+            merged.extend(entries)
+    if merged:
+        node.value = merged + node.value
+
+
 def _keep_as_written(node, written: dict) -> None:
     """Keep ``node`` and the mappings merged into it, before they are merged.
 
-    These are the mappings where a repeat loses a value.  ``flatten_mapping``
-    rewrites them, and it recurses: an override of it would add a frame per
-    link and halve the merge chain YAML can read.
+    These are the mappings where a repeat loses a value. The flattener
+    rewrites them in place, so this snapshot precedes construction.
     """
     import yaml
 
@@ -684,12 +725,11 @@ class _MergeCount:
 
     Each ``<<`` key is taken once, also by a walk that reaches a mapping
     still being merged, which resumes the keys left in it.  Counted at each
-    mapping PyYAML is about to merge, in its order, ``sizes`` is the length
-    of the list it will build, and the count costs one step per merge
-    source.  A source that is no mapping ends the walk, as PyYAML raises
-    there.  ``written`` holds the mappings as written.  One frame per link
-    and none besides, as in ``flatten_mapping``, so a chain PyYAML can read
-    can be counted.
+    mapping about to be flattened, in its traversal order, ``sizes`` is
+    the length of the expanded list. The count costs one step per merge
+    source and stops at a source that the flattener will refuse.
+    ``written`` holds the mappings as written. Both walks use one
+    recursive frame per merge link.
     """
 
     def __init__(self, written: dict) -> None:

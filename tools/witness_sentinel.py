@@ -23,9 +23,10 @@ from it.  ``("before", anchor, expression)`` evaluates ``expression`` in the
 unmutated function's frame just before the statement whose first line is
 ``anchor``: the condition holds when it is true, or when it raises.
 
-``sys.monitoring`` counts the line events on the lines of the mutated file
-that differ from the unmutated one.  This module does not import the
-package at import time; :func:`install` and the runners import it.
+Line events in the mutated file count only at the lines changed by the
+mutant. Use ``sys.monitoring`` on Python 3.12 and later and trace the target
+code on earlier versions. This module does not import the package at
+import time. :func:`install` and the runners import it.
 """
 from __future__ import annotations
 
@@ -51,8 +52,12 @@ BEFORE_PROBE = "__degeneracy_witness_before__"
 #: The package-case group being evaluated, set by the runner; it prefixes
 #: the tag of an attributed call.
 GROUP: list = [None]
-_REPR = reprlib.Repr(maxstring=120, maxother=120, maxlist=6, maxtuple=6,
-                     maxdict=6)
+_REPR = reprlib.Repr()
+_REPR.maxstring = 120
+_REPR.maxother = 120
+_REPR.maxlist = 6
+_REPR.maxtuple = 6
+_REPR.maxdict = 6
 
 
 # ---------------------------------------------------------------------------
@@ -289,6 +294,26 @@ class Sentinel:
 
 
 def _watch_lines(sentinel: Sentinel, function, lines: set) -> None:
+    if not hasattr(sys, "monitoring"):
+        # The witness runs in a fresh child, so an existing tracer would
+        # indicate another tool already owns the same thread's events.
+        if sys.gettrace() is not None:
+            raise RuntimeError("the degeneracy witness requires an untraced child")
+        code_ids = {id(code) for code in _code_objects(function.__code__)}
+
+        def on_line(frame, event, _arg):
+            if event == "line" and frame.f_lineno in lines:
+                sentinel.line_hits += 1
+            return on_line
+
+        def on_call(frame, event, _arg):
+            if event == "call" and id(frame.f_code) in code_ids:
+                return on_line
+            return None
+
+        sys.settrace(on_call)
+        return
+
     mon = sys.monitoring
     for tool in (3, 4):
         try:

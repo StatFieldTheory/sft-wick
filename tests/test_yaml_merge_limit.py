@@ -1,19 +1,16 @@
-"""A file whose merges would stall PyYAML is refused before PyYAML lists them.
+"""Refuse a file with too many merge pairs before constructing them.
 
-PyYAML copies a merged mapping's pairs into each mapping it lands in, so a
-chain that merges the mapping before it twice doubles at each link, and 600
-bytes take seconds inside ``yaml.safe_load``.
+A chain that merges the mapping before it twice doubles the expanded
+pair count at each link.
 
 ML1 -- the shapes of growth below are refused at once, with the dotted path
        of the merge key, in one line, and naming that path allocates no more
        than the file holds.
 ML2 -- both sides of the limit: a file at it reads as ``yaml.safe_load``
        reads it, one pair more is refused.
-ML3 -- the count is the walk of ``flatten_mapping`` in numbers: it matches
-       the lists PyYAML builds on every mapping, on hand-written files and on
-       random ones, including a merge that reaches a mapping still being
-       merged.  It stops where PyYAML stops, and costs no frame PyYAML does
-       not.
+ML3 -- the count matches the actual expanded lists on hand-written and
+       random files, including a merge that reaches an active mapping.
+       Hand-written files also have independent expected pair totals.
 ML4 -- the commands: ``validate`` and ``run`` print one line and exit with
        status 2, and ``compare-resources`` does not call it a repeated key.
 """
@@ -51,7 +48,7 @@ def hang_fails():
 
 
 class _Merges:
-    """The pairs PyYAML's merges add, watched at ``flatten_mapping``.
+    """Count the actual pairs produced at Wick's flattener.
 
     Each mapping it flattens is kept with the pairs written in it, before
     the first flatten, and ``added`` is what the mappings hold now beyond
@@ -60,7 +57,7 @@ class _Merges:
 
     def __init__(self, monkeypatch) -> None:
         written: dict = {}
-        flatten = yaml.constructor.SafeConstructor.flatten_mapping
+        flatten = cf._flatten_yaml_mapping
 
         def watched(constructor, node):
             if node not in written:
@@ -68,8 +65,7 @@ class _Merges:
                     key.tag != cf._MERGE_TAG for key, _ in node.value)
             flatten(constructor, node)
 
-        monkeypatch.setattr(
-            yaml.constructor.SafeConstructor, "flatten_mapping", watched)
+        monkeypatch.setattr(cf, "_flatten_yaml_mapping", watched)
         self._written = written
 
     def added(self) -> int:
@@ -134,7 +130,7 @@ SHAPES = {
 
 @pytest.mark.parametrize("text, path", SHAPES.values(), ids=SHAPES)
 def test_ML1_growth_is_refused_at_once(hang_fails, monkeypatch, text, path):
-    """PyYAML has added no more than the limit when the refusal comes.  A
+    """The flattener has added no more than the limit at refusal. A
     refusal after the file is read adds 4.5e6 pairs on the square shape, and
     one after the list that passes the limit adds that list too."""
     merges = _Merges(monkeypatch)
@@ -147,8 +143,7 @@ def test_ML1_growth_is_refused_at_once(hang_fails, monkeypatch, text, path):
 
 
 def test_ML1_a_chain_of_any_depth_costs_no_more(hang_fails, monkeypatch):
-    """The file stops at the same link however far it goes on: PyYAML adds
-    the same pairs before the refusal at every depth."""
+    """The file stops at the same link and pair count at every depth."""
     merges = _Merges(monkeypatch)
     seen = []
     for depth in (24, 400, 4000):
@@ -255,12 +250,13 @@ def test_ML2_a_count_does_not_go_down_a_chain_pyyaml_never_reaches():
 
 
 def _counted(text: str):
-    """Read ``text`` with PyYAML, counting before each merge as the parser
-    does.  Returns the mappings read and the count."""
+    """Read ``text`` with the production flattener and the separate counter."""
     written: dict = {}
     count = cf._MergeCount(written)
 
     class Loader(yaml.SafeLoader):
+        flatten_mapping = cf._flatten_yaml_mapping
+
         def construct_mapping(self, node, deep=False):
             cf._keep_as_written(node, written)
             if node in written:
@@ -277,33 +273,32 @@ def _counted(text: str):
     return written, count
 
 
-def _assert_exact(text: str) -> None:
-    written, count = _counted(text)
-    for mapping in written:
-        assert count.sizes[mapping] == len(mapping.value)
-
-
+# Totals come from expanding the fixtures by hand. For the doubling
+# patterns each completed level contributes the next power of two.
 HAND_WRITTEN = {
-    "empty": "{}\n",
-    "no_merge": "a: {b: 1}\n",
-    "one": "a: &a {x: 1}\nb: {<<: *a, y: 2}\n",
-    "two_sources": "a: &a {x: 1}\nb: &b {y: 2}\nc: {<<: [*a, *b]}\n",
-    "same_source_twice": "a: &a {x: 1}\nb: {<<: [*a, *a]}\n",
-    "two_keys": "a: &a {x: 1}\nb: {<<: *a, <<: *a}\n",
-    "in_place": "a: {<<: {x: 1}, y: 2}\n",
-    "in_place_in_a_list": "a: {<<: [{x: 1}, {<<: {y: 2}}]}\n",
-    "self": "a: &a {x: 1, <<: *a}\n",
-    "two_step_cycle": "a: &a {x: 1, <<: &b {y: 2, <<: *a}}\n",
-    "resumed": "a: &a {x: 1, <<: {y: 2, <<: *a}, <<: {z: 3}}\n",
-    "resumed_twice": "a: &a {x: 1, <<: {<<: *a}, <<: {<<: *a}, <<: {<<: *a}}\n",
-    "back_references": _back_references(6),
-    "chain": _doubling(6),
+    "empty": ("{}\n", 0),
+    "no_merge": ("a: {b: 1}\n", 0),
+    "one": ("a: &a {x: 1}\nb: {<<: *a, y: 2}\n", 1),
+    "two_sources": ("a: &a {x: 1}\nb: &b {y: 2}\nc: {<<: [*a, *b]}\n", 2),
+    "same_source_twice": ("a: &a {x: 1}\nb: {<<: [*a, *a]}\n", 2),
+    "two_keys": ("a: &a {x: 1}\nb: {<<: *a, <<: *a}\n", 2),
+    "in_place": ("a: {<<: {x: 1}, y: 2}\n", 1),
+    "in_place_in_a_list": ("a: {<<: [{x: 1}, {<<: {y: 2}}]}\n", 3),
+    "self": ("a: &a {x: 1, <<: *a}\n", 1),
+    "two_step_cycle": ("a: &a {x: 1, <<: &b {y: 2, <<: *a}}\n", 3),
+    "resumed": ("a: &a {x: 1, <<: {y: 2, <<: *a}, <<: {z: 3}}\n", 6),
+    "resumed_twice": ("a: &a {x: 1, <<: {<<: *a}, <<: {<<: *a}, <<: {<<: *a}}\n", 14),
+    "back_references": (_back_references(6), 2**7 - 2),
+    "chain": (_doubling(6), 2**7 - 2),
 }
 
 
-@pytest.mark.parametrize("text", HAND_WRITTEN.values(), ids=HAND_WRITTEN)
-def test_ML3_the_count_is_the_list_pyyaml_builds(text):
-    _assert_exact(text)
+@pytest.mark.parametrize("text,added", HAND_WRITTEN.values(), ids=HAND_WRITTEN)
+def test_ML3_the_count_is_the_list_pyyaml_builds(text, added):
+    written, count = _counted(text)
+    assert count.added == added
+    for mapping in written:
+        assert count.sizes[mapping] == len(mapping.value)
 
 
 def _random_file(rng: random.Random) -> str:
@@ -354,7 +349,7 @@ def test_ML3_the_count_is_exact_on_random_files():
 
 
 def test_ML3_the_count_adds_what_the_merges_add():
-    written, count = _counted(HAND_WRITTEN["two_sources"])
+    written, count = _counted(HAND_WRITTEN["two_sources"][0])
     plain = sum(k.tag != cf._MERGE_TAG for e in written.values() for k, _ in e)
     assert count.added == sum(len(m.value) for m in written) - plain == 2
 
