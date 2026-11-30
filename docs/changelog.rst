@@ -10,6 +10,50 @@ Changelog
    differ, the Markdown file is correct.
 
 
+Version 0.8.0 (2026-11-30)
+--------------------------
+
+*WickIR and independent verification, tabulated propagators and JAX/XLA
+lowering, differentiable moments and uncertainty budgets, extended model classes,
+resummation, reproducible run records, warm service, and optional MCP.*
+
+- **Reproducible run records and local services**: ``RunRecord``
+  (``sft_wick.workflow.record``), ``sft-wick verify`` cross-install replay,
+  ``System.describe()`` / ``System.to_latex()``, owner-only Unix-socket warm
+  service (``sft-wick serve``), and optional ``sft-wick[mcp]`` stdio server
+  (``sft-wick-mcp``).
+- **WickIR and XLA/free-threaded execution**: versioned ``sft_wick.ir``
+  (``to_ir``, ``from_ir``, ``ir_digest``, ``to_sympy``, ``from_sympy``),
+  standalone second evaluator in ``validation/wickir_eval/``, optional
+  ``sft_wick.jax`` XLA lowering, and ``executor="threads"`` for
+  free-threaded Python.
+- **Tabulated propagators, emulator and UQ**: ``TabulatedR`` and
+  ``TabulatedC`` (``linear.type: tabulated`` in YAML),
+  ``MomentPolynomialEmulator`` (``sft_wick.emulator``), and
+  ``sft_wick.uq`` (``TruncationModel``, ``PadeTruncationModel``,
+  ``ErrorBudget``, ``EstimatorCovariance``, ``fisher``).
+- **Differentiable moments and path information**: ``System.sensitivity``,
+  ``Insertion`` vertices, ``MomentPolynomial``, and ``path_fisher``.
+- **Resummation, series diagnostics and certified bounds**:
+  ``target="self_energy"`` / ``"skeleton"``, ``max_noise_power`` grading,
+  ``sft_wick.resum`` (``domb_sykes``, ``optimal_truncation``, ``borel_pade``,
+  OPT selectors), ``sft_wick.ext.resum`` (TCL), and ``sft_wick.ext.certified``
+  (ball-arithmetic bounds via ``sft-wick[arb]``).
+- **Extended model classes and quadrature**: ``GroupedVertex``, fixed delays,
+  coloured multiplicative noise, linear marked ``Hawkes``, ``Campbell``,
+  ``RandomCoupling`` (quenched disorder), ``NetworkSystem``, ``InitialState``,
+  ``KramersMoyalVertex``, adaptive rate-graded GL, panel recursion, and
+  treewidth conditional quadrature.
+- **Typed canonicalisation and verification factory**: built-in typed
+  canonicaliser alongside optional ``sft-wick[nauty]``, count/value
+  certificates, calibrated GL/QMC error bars, auto-oracle fuzzer, mutation
+  harness, and release drift ledger.
+- **Breaking changes on ``DiagonalA``**: static rates must be exact in
+  binary64, only identical rates lower to a scalar response, and built-in
+  closed-form covariance applies only to the base classes unless subclassed
+  explicitly.
+
+
 Version 0.7.0 (2026-10-29)
 --------------------------
 

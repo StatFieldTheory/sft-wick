@@ -55,7 +55,22 @@ Key Features
   component index per operator.
 - **Time-dependent linear operator** and **spacetime-dependent
   non-local couplings** both supported end-to-end through the L1
-  API.
+  API, alongside **tabulated propagators** (``TabulatedR``, ``TabulatedC``).
+- **WickIR and independent verification**: versioned IR (``sft_wick.ir``)
+  with SymPy export, typed canonicalisation (built-in or optional
+  ``pynauty``), count/value certificates, and an independent second evaluator.
+- **Differentiable inference and uncertainty**: ``System.sensitivity``,
+  ``MomentPolynomial``, ``path_fisher``, Chebyshev ``MomentPolynomialEmulator``,
+  ``sft_wick.uq`` truncation/estimator budgets, and optional ``sft_wick.jax``
+  XLA lowering.
+- **Extended model classes and resummation**: ``Hawkes``, ``Campbell``,
+  ``RandomCoupling`` (quenched disorder), ``NetworkSystem``, coloured
+  multiplicative noise, ``self_energy``/``skeleton`` targets, series
+  diagnostics (``sft_wick.resum``), and TCL resummation.
+- **Reproducible workflows and local services**: ``RunRecord`` &
+  ``sft-wick verify``, Unix-socket warm service (``sft-wick serve``),
+  free-threaded execution (``executor="threads"``), and optional
+  ``sft-wick[mcp]`` server.
 
 Quick Start (L2, config file)
 -----------------------------

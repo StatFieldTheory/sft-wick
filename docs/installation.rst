@@ -64,6 +64,22 @@ To include documentation-building dependencies (Sphinx, Furo, etc.):
    pip install -e ".[docs]"
 
 
+Optional Extras (0.8.0+)
+------------------------
+
+Additional capabilities are packaged as optional extras so the core runtime
+remains lightweight:
+
+- ``sft-wick[jax]``: JAX/XLA lowering and compiled WickIR Gauss–Legendre
+  evaluation (``sft_wick.jax``).
+- ``sft-wick[mcp]``: stdio Model Context Protocol server (``sft-wick-mcp``)
+  layered over the local warm service.
+- ``sft-wick[arb]``: ball-arithmetic certified moments and Gauss–Legendre
+  error envelopes via ``python-flint``.
+- ``sft-wick[cas]``: SymPy conversion for WickIR records.
+- ``sft-wick[nauty]``: ``pynauty`` canonicaliser (optional; see below).
+
+
 Optional: pynauty
 -----------------
 

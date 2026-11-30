@@ -1,6 +1,56 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-11-30
+
+### Added: reproducible run records, warm service and optional MCP server
+
+`RunRecord` (`sft_wick.workflow.record`) captures the resolved YAML/config,
+WickIR SHA-256, dependency versions, `c_source`, per-row values, and calibrated
+uncertainties (`uncertainty_kind`). `sft-wick verify` replays a record across
+installs and reports numerical drift. `System.describe()` and
+`System.to_latex()` emit machine-readable SDE specifications and equations.
+`sft-wick serve` runs a local owner-only Unix-socket JSON-RPC warm service
+keyed by content identity (`hash_spec` and propagator identity), matching CLI
+byte-for-byte. The optional `sft-wick[mcp]` extra (`sft-wick-mcp`) exposes
+the warm service over stdio MCP tools without importing `mcp` on normal
+`sft_wick` or CLI startup.
+
+### Added: WickIR execution, XLA/JAX lowering and free-threaded sweeps
+
+`sft_wick.ir` provides versioned WickIR serialization (`to_ir`, `from_ir`,
+`ir_digest`) and SymPy conversion (`to_sympy`, `from_sympy`), backed by a
+standalone NumPy second evaluator in `validation/wickir_eval/`.
+`sft_wick.jax` (optional `[jax]` extra) lowers supported WickIR diagrams and
+fixed OU sweeps to JAX/XLA (`lower`, `lower_fixed_ou`, `lower_response`,
+`evaluate_wickir_gl`, `evaluate_wickir_gl_positions`). `Expansion.sweep`
+accepts `executor="threads"` with per-key lazy-table locking for free-threaded
+Python builds.
+
+### Added: tabulated propagators, emulator and uncertainty quantification
+
+`TabulatedR` and `TabulatedC` (`linear.type: tabulated` in YAML) wrap
+pre-computed response and covariance grids with content-addressed SHA-256
+identities. `MomentPolynomialEmulator` (`sft_wick.emulator`) fits Chebyshev
+coefficients over shape parameters with out-of-box rejection and JAX
+evaluation. `sft_wick.uq` provides `TruncationModel` / `PadeTruncationModel`
+error budgets (`ErrorBudget`), `EstimatorCovariance`, and `fisher`.
+
+### Added: self-energy targets, series diagnostics, TCL resummation and certified bounds
+
+- `System.expand` supports `target="self_energy"` and `target="skeleton"` as
+  well as `max_noise_power` weak-noise grading, plus scalar fourth-order and
+  evaluated self-energy grid exports (`sft_wick.ext.amputation`,
+  `sft_wick.ext.kernel_targets`).
+- `sft_wick.resum` provides series diagnostics (`domb_sykes`,
+  `optimal_truncation`, `borel_pade`) and variational/OPT selectors
+  (`hartree_shift`, `select_fac`, `select_pms`).
+- `sft_wick.ext.resum` adds time-convolutionless (`tcl`) resummation for
+  static-drift local-vertex Gaussian models.
+- `sft_wick.ext.certified` (optional `[arb]` extra via `python-flint`) adds
+  ball-arithmetic certified moment evaluation and Gauss–Legendre error
+  envelopes.
+- Package internals are reorganised into a lean trusted core (`sft_wick._core`)
+  and lazy extension modules (`sft_wick.ext`), preserving all public imports.
 
 ### Added: moment derivatives, moment polynomials and path information
 
