@@ -1,0 +1,224 @@
+{
+  "baseline": {
+    "kind": "wheel",
+    "sha256": "9a369057c2b53eb78dce3b229ea4fd63864ec13a86481c6d5330f9095885f701",
+    "version": "0.6.1"
+  },
+  "candidate": {
+    "kind": "source",
+    "sha256": "16d501a7bf60bea59fae54d40f0c5775c9ffe50ec7b767784f56c9238af6e2a8",
+    "version": "0.7.0"
+  },
+  "candidate_corpus": "v061-v070.yaml",
+  "corpus": "v061-v070.yaml",
+  "declarations": [
+    {
+      "case": "brownian-gl",
+      "kind": "moved",
+      "reason": "Gauss-Legendre splits at the covariance kink against a pinned external time.",
+      "where": {
+        "t_y": 0.65
+      }
+    }
+  ],
+  "gate": "default-change",
+  "input_sha256": {
+    "brownian/gl.yaml": "8e012822e293828f9325f09a60d54e77d35be0eb4feda0054d56113f16c5717c",
+    "brownian/nquad.yaml": "3a12423432829bdebb12f6c079be91be7766ca97c1146066db0b1d5db229268d",
+    "brownian/qmc.yaml": "482fb0b3e1f6f1afd07bbe568977276a049762bdd432d3282c02201da9542bb7",
+    "v061-v070-declared.yaml": "7750619d76fe825950ae3de5f75f24f53135fb7ad52b005a7c58e70b242b7083",
+    "v061-v070-references.yaml": "55169e667663550a624862afda2dce14b31899ecaab7e447f96dad168ade49c2",
+    "v061-v070.yaml": "95595026c0a42a4ec939fab7542d7779128527425344603dd982b2c93fdc8173"
+  },
+  "ok": true,
+  "python": "3.14.3",
+  "roundoff_rtol": 4.5e-16,
+  "rows": [
+    {
+      "baseline": 0.4378563270139584,
+      "baseline_abs_error": 0.0008936729860415937,
+      "baseline_error_estimate": 0.0,
+      "candidate": 0.43875000000000003,
+      "candidate_abs_error": 5.551115123125783e-17,
+      "candidate_error_estimate": 0.0,
+      "case": "brownian-gl",
+      "classification": "moved",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 0.65,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": 0,
+      "measured_classification": "moved",
+      "reference": {
+        "case": "brownian-gl",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.43875,
+        "where": {
+          "t_y": 0.65
+        }
+      },
+      "reference_verdict": "toward reference"
+    },
+    {
+      "baseline": 0.7200000000000002,
+      "baseline_abs_error": 2.220446049250313e-16,
+      "baseline_error_estimate": 0.0,
+      "candidate": 0.7200000000000002,
+      "candidate_abs_error": 2.220446049250313e-16,
+      "candidate_error_estimate": 0.0,
+      "case": "brownian-gl",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 1.4,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "brownian-gl",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.72,
+        "where": {
+          "t_y": 1.4
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 0.43875001072883607,
+      "baseline_abs_error": 1.0728836097317895e-08,
+      "baseline_error_estimate": 3.168060691870531e-11,
+      "candidate": 0.43875001072883607,
+      "candidate_abs_error": 1.0728836097317895e-08,
+      "candidate_error_estimate": 3.168060691870531e-11,
+      "case": "brownian-qmc",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 0.65,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "brownian-qmc",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.43875,
+        "where": {
+          "t_y": 0.65
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 0.72,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 0.72,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "brownian-qmc",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 1.4,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "brownian-qmc",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.72,
+        "where": {
+          "t_y": 1.4
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 0.4387499999999999,
+      "baseline_abs_error": 5.551115123125783e-17,
+      "baseline_error_estimate": 4.872838244018851e-15,
+      "candidate": 0.4387499999999999,
+      "candidate_abs_error": 5.551115123125783e-17,
+      "candidate_error_estimate": 4.8711035205428735e-15,
+      "case": "brownian-nquad",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 0.65,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "brownian-nquad",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.43875,
+        "where": {
+          "t_y": 0.65
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 0.72,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 7.993605777301127e-15,
+      "candidate": 0.72,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 7.993605777301127e-15,
+      "case": "brownian-nquad",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.4,
+        "t_y": 1.4,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "brownian-nquad",
+        "source": "Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.",
+        "value": 0.72,
+        "where": {
+          "t_y": 1.4
+        }
+      },
+      "reference_verdict": "unchanged"
+    }
+  ],
+  "runtime_versions": {
+    "numpy": "2.4.2",
+    "pandas": "3.0.2",
+    "scipy": "1.17.1"
+  },
+  "schema": 1
+}

@@ -270,6 +270,8 @@ def _linear() -> _Tagged:
         "R_time_attr": _Key(_STRING, doc="Default 'R_time'."),
         "iso_R": _Key(_BOOLEAN, default=_default_of(expl, "iso_R")),
         "R_time_vectorized": _Key(_BOOLEAN, default=_default_of(expl, "vectorized")),
+        "path": _Key(_STRING, required=True, doc="NPZ path relative to the YAML file."),
+        "method": _Key(_enum(("log_cubic",)), default="log_cubic"),
     }
     return _Tagged(
         {
@@ -278,6 +280,9 @@ def _linear() -> _Tagged:
             ),
             "explicit": _table_block(
                 cf._LINEAR_EXPLICIT_KEYS, keys, "explicit", "diagonal"
+            ),
+            "tabulated": _table_block(
+                cf._LINEAR_TABULATED_KEYS, keys, "tabulated", "diagonal"
             ),
         },
         default="diagonal",
@@ -492,7 +497,15 @@ def _propagators() -> _Block:
         "table_rtol": _null(_NUMBER),
         "interp_method": _enum(cf._INTERP_METHODS),
     }
-    return _Block(_dataclass_keys(cf.PropagatorsConfig, nodes))
+    keys = _dataclass_keys(cf.PropagatorsConfig, nodes, skip=("c_table",))
+    keys["c_table"] = _Key(
+        _Block({
+            "path": _Key(_STRING, required=True, doc="NPZ path relative to the YAML file."),
+            "method": _Key(_enum(("linear",)), default="linear"),
+        }),
+        default=None, nullable=True,
+    )
+    return _Block(keys)
 
 
 def _sweep() -> _Block:
@@ -505,9 +518,11 @@ def _sweep() -> _Block:
         "vertex_types": _null({"anyOf": [_STRING, _STRINGS]}),
         "integrate_over": _null({"anyOf": [_STRING, _STRINGS]}),
         "method": _enum(cf.INTEGRATION_METHODS),
+        "executor": _enum(cf.SWEEP_EXECUTORS),
         "propagator_cache_contract": _null(_enum(("fixed_model",))),
         "contraction_backend": _enum(CONTRACTION_BACKENDS),
         "gl_chunk_size": _null(_STRICT_INTEGER),
+        "n_gauss": {"anyOf": [_INTEGER, {"const": "auto"}]},
         "gl_error": {"anyOf": [_BOOLEAN, {"const": "enhanced"}]},
         "qmc_coupling_chunk_size": _null(_STRICT_INTEGER),
         "qmc_replicas": _null({"type": "integer", "minimum": 2}),
@@ -536,8 +551,12 @@ def _output() -> _Block:
         "x": _null(_STRING),
         "hue": _null(_STRING),
         "facet_col": _null(_STRING),
+        "epsilon": _null(_NUMBER),
     }
-    return _Block(_dataclass_keys(cf.OutputConfig, nodes))
+    keys = _dataclass_keys(cf.OutputConfig, nodes, skip=("ray",))
+    positive_powers = {"anyOf": [{"type": "integer", "minimum": 1}, _INTEGER["anyOf"][1]]}
+    keys["ray"] = _Key(_MapOf(positive_powers), default=None, nullable=True)
+    return _Block(keys)
 
 
 @functools.lru_cache(maxsize=1)
@@ -799,10 +818,14 @@ def resolved_config(cfg) -> dict:
     tree = _tree().keys
     system_keys = tree["system"].node.keys
     s = cfg.system
+    linear = dict(s.linear)
+    if linear.get("type") == "tabulated":
+        table = linear.pop("table")
+        linear.update(path=str(table.path), method=table.spec.method)
     system = {
         "field": {"name": s.field_name, "n_components": s.n_components},
         "t_min": s.t_min,
-        "linear": _with_defaults(system_keys["linear"].node, dict(s.linear)),
+        "linear": _with_defaults(system_keys["linear"].node, linear),
         "noise": _with_defaults(system_keys["noise"].node, s.noise),
         "vertices": _with_defaults(system_keys["vertices"].node, list(s.vertices)),
         "nonlocal_vertices": _with_defaults(
@@ -826,10 +849,14 @@ def resolved_config(cfg) -> dict:
         sweep["component_tuples" if name == "component_pairs" else name] = value
     expand = _field_values(cfg.expand)
     expand["diag_C"] = cf.effective_expand_diag_C(cfg)
+    propagators = _field_values(cfg.propagators)
+    if cfg.propagators.c_table is not None:
+        table = cfg.propagators.c_table
+        propagators["c_table"] = {"path": str(table.path), "method": table.spec.method}
     doc = {
         "system": system,
         "expand": expand,
-        "propagators": _field_values(cfg.propagators),
+        "propagators": propagators,
         "sweep": sweep,
         "output": [_field_values(o) for o in cfg.output],
     }

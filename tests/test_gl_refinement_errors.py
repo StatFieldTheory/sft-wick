@@ -1,5 +1,6 @@
 """GL convergence deltas retain coarse values and use signed group sums."""
 
+from math import fsum
 from pathlib import Path
 
 import numpy as np
@@ -98,6 +99,32 @@ def test_gl_delta_sums_signed_values_before_taking_absolute_difference():
         (dict(value=-1.0, error_kind="gl_delta"), -2.0),
     )
     assert _refinement_group_error(rows) == (0.0, "gl_delta")
+
+
+def test_auto_error_plot_adds_diagram_errors_at_each_plotted_coordinate(model):
+    import matplotlib.pyplot as plt
+
+    expansion, props = model
+    sweep = expansion.sweep(
+        props, method="gauss_legendre", n_gauss="auto",
+        positions_grid={"x": [0.0], "y": [0.0, 0.5]}, t_final_grid=[1.0, 2.0],
+        component_tuples=[(0, 0)],
+    )
+    fig = sweep.plot(x="t_final", y="error", hue="order")
+    try:
+        lines = fig.axes[0].lines
+        assert {line.get_label() for line in lines} == {"order=0", "order=2"}
+        for line in lines:
+            order = int(line.get_label().split("=")[1])
+            np.testing.assert_array_equal(line.get_xdata(), [1.0, 2.0])
+            expected = [
+                fsum(row["error"] for row in sweep.rows
+                     if row["order"] == order and row["t_final"] == time)
+                for time in line.get_xdata()
+            ]
+            np.testing.assert_allclose(line.get_ydata(), expected, rtol=1e-15, atol=0)
+    finally:
+        plt.close(fig)
 
 
 def test_gl_enhanced_keeps_raw_delta_and_adds_separate_residual(model):

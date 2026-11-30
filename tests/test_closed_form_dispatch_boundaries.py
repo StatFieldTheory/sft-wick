@@ -397,6 +397,68 @@ def test_stationary_kernels_keep_finite_extreme_limits():
     np.testing.assert_allclose(observed, expected, rtol=1e-13, atol=0.0)
 
 
+def test_white_ou_covariance_when_depth_or_rate_sum_overflows():
+    from sft_wick.workflow.closed_forms import ou_white_psi
+
+    rates = np.array([2e155, 1e308, 1e308, 0.0])
+    times = np.array([5e155, 3.0, 1e-308, 1.0])
+    # With t=1e-308 the rate sum overflows, but its product with t is 2.
+    expected = [0.5, 0.5, -0.5 * np.expm1(-2.0), 1.0]
+    intensity = np.where(rates > 0, rates, 1.0)
+    with np.errstate(over="raise", invalid="raise"):
+        observed = intensity * ou_white_psi(rates, rates, times, times)
+    np.testing.assert_allclose(observed, expected, rtol=2e-15, atol=0.0)
+    scalar = ou_white_psi(1.0, 1.0, 1.0, 2.0)
+    assert isinstance(scalar, np.ndarray) and scalar.shape == ()
+
+
+def _white_decimal(ga, gb, t1, t2, intensity):
+    from decimal import Decimal, localcontext
+
+    with localcontext() as context:
+        context.prec = 110
+        ga, gb, a, b, strength = map(Decimal.from_float, map(float, (ga, gb, t1, t2, intensity)))
+        early = min(a, b)
+        lag = ga * (a - early) + gb * (b - early)
+        rate = ga + gb
+        depth = rate * early
+        overlap = early if depth < Decimal('1e-90') else (1 - (-depth).exp()) / rate
+        return float(strength * (-lag).exp() * overlap)
+
+
+def test_white_ou_covariance_reaches_the_public_propagator_after_extreme_decay():
+    system = sw.System(
+        field=sw.FieldSpec("phi", 1), linear=sw.DiagonalA(gamma=[1.0]),
+        noise=sw.GaussianNoise(
+            sw.SeparableTranslation(sw.ExponentialTemporal(0.0, 1.0), sw.GaussianSpatial(1.0)),
+            sw.ConstantImpulse(1e308),
+        ),
+    )
+    propagators = system.propagators(t_max=751.0, c_closed_form_only=True)
+    expected = _white_decimal(1.0, 1.0, 1.0, 751.0, 1e308)
+    assert propagators.cache.C_value(0.0, 1.0, 0.0, 751.0)[0, 0] == pytest.approx(
+        expected, rel=5e-14, abs=0.0,
+    )
+    overflow = ClosedFormC((0.0,), 0.0, 1.0, lambda _: 1.0, ((1e308,),))
+    with np.errstate(over="raise"), pytest.raises(FloatingPointError, match="overflow"):
+        overflow.white(2.0, 2.0)
+
+
+def test_white_ou_covariance_keeps_signed_broadcast_values_at_extreme_scales():
+    gamma = (1.0, 1e308)
+    intensity = ((1e308, -4e307), (-4e307, 8e307))
+    form = ClosedFormC(gamma, 0.0, 1.0, lambda _: 1.0, intensity)
+    t1 = np.array([[1e-300], [1e-308], [1.0]])
+    t2 = np.array([[7e-306, 500.0, 751.0]])
+    expected = np.array([
+        [[[_white_decimal(ga, gb, a, b, intensity[i][j]) for j, gb in enumerate(gamma)]
+          for i, ga in enumerate(gamma)] for b in t2[0]] for a in t1[:, 0]
+    ])
+    observed = form.white(t1, t2)
+    np.testing.assert_allclose(observed, expected, rtol=2e-13, atol=0.0)
+    np.testing.assert_array_equal(observed, form.white(t2, t1).swapaxes(-1, -2))
+
+
 @pytest.mark.parametrize("earlier,later", [(0.01, 1e4), (1e-7, 1e6), (1e-7, 1e18)])
 def test_gaussian_strip_resolves_decay_at_large_lag(earlier, later):
     from scipy.integrate import quad

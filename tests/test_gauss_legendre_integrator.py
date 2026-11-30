@@ -1,20 +1,10 @@
 """Tests for the Gauss-Legendre tensor-product integrator
 (``method='gauss_legendre'``).
 
-The motivating use-case is demo2's FK channel: a 4D smooth
-integrand on a causal simplex.  At large external time t_f, the
-integrand peak is ``σ_t / γ ≈ 0.3`` sq units in a simplex of area
-``t_f^2 / 2``; Sobol QMC severely under-resolves the peak unless
-``n_samples`` is enormous, while a tensor-product Gauss-Legendre
-rule with even modest ``n_gauss`` (4-8 nodes per dimension) gives
-exponential convergence on the smooth integrand.
-
-These tests lock the contract by comparing the L2 sweep result to
-the notebook's hand-derived ``_fk_spatial_integral`` (verbatim from
-``examples/demo2/analysis.ipynb``) at matched ``n_gauss``.  The two
-should agree to floating-point because they evaluate the same
-4D integral with the same nodes -- only the orchestration
-differs (the L2 path enumerates diagrams symbolically).
+Demo 2's raw FK integrand contains exponential |time difference| kernels.
+The same-node check reproduces the original notebook's unsplit 4-D rule.
+The default integrator detects the three leg-time crossings and splits the
+domain. A separate check compares this result with the Itô moment hierarchy.
 
 Up to 0.5.0 this file also locked ``method='nquad'`` refusing a callable
 coupling.  nquad evaluates one now; that contract lives in
@@ -23,6 +13,8 @@ dimensions (adaptive quadrature of this file's 4D FK integrand would take
 minutes).
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -99,8 +91,7 @@ def xi_FK_01_reference(r, t_f, n_gauss):
 
 
 def _build_demo2_FK_system():
-    """Build the demo2 FK system (1 F vertex + 1 K vertex, alpha=0.6,
-    lam=0.05) at the L1 layer.  Mirrors ``config_FK.yaml``."""
+    """Build the notebook's raw FK kernel at L1, retaining its linear term in alpha."""
     import sft_wick.workflow.specs as sp
     from sft_wick.workflow import System
 
@@ -174,17 +165,7 @@ def _C_fn_bare(n1, t1, n2, t2):
     return diag[:, None, None] * np.eye(2)[None, :, :]
 
 
-@pytest.mark.parametrize("t_f", [1.0, 5.0, 15.0, 50.0])
-@pytest.mark.parametrize("n_gauss", [6, 8])
-def test_FK_gauss_legendre_matches_notebook(t_f, n_gauss):
-    """L2 sweep with method='gauss_legendre' at fixed n_gauss must
-    match the notebook's hand-derived 4D GL quadrature at the same
-    n_gauss to floating-point precision (rtol=1e-9 is conservative;
-    a properly-implemented GL on the same nodes evaluating the same
-    integrand should agree to ~1e-13).
-    """
-    system = _build_demo2_FK_system()
-
+def _raw_fk_value(system, t_f, n_gauss):
     expansion = system.expand(
         observable=("phi_a(x)", "phi_b(y)"),
         orders=(2,),
@@ -209,14 +190,39 @@ def test_FK_gauss_legendre_matches_notebook(t_f, n_gauss):
         n_gauss=n_gauss,
     )
 
+    return result.total
+
+
+@pytest.mark.parametrize("t_f", [1.0, 5.0, 15.0, 50.0])
+@pytest.mark.parametrize("n_gauss", [6, 8])
+def test_FK_gauss_legendre_matches_notebook(t_f, n_gauss):
+    """Compare the same raw kernel, time partition and quadrature nodes."""
+    system = _build_demo2_FK_system()
+    # This fresh, test-local callable reproduces the notebook's unsplit rule.
+    system.nonlocal_vertices[0].coupling.has_coincident_time_kinks = False
+    actual = _raw_fk_value(system, t_f, n_gauss)
     reference = xi_FK_01_reference(r=0.0, t_f=t_f, n_gauss=n_gauss)
-    actual = result.total
 
     np.testing.assert_allclose(
         actual, reference, rtol=1e-9, atol=1e-15,
         err_msg=f"L2 GL vs notebook GL mismatch at t_f={t_f}, "
                 f"n_gauss={n_gauss}: actual={actual!r}, ref={reference!r}",
     )
+
+
+def test_FK_auto_cuts_match_moment_hierarchy(monkeypatch):
+    """The notebook kernel retains only the term linear in alpha."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples/reference"))
+    from demo2_moments import moments
+
+    def fk(alpha):
+        return moments([1.0], alpha=alpha, channels=("fk",))["fk"][0, 1]
+
+    # FK is linear plus cubic in alpha. These two runs cancel the cubic term.
+    reference = (8 * fk(_ALPHA / 2) - fk(_ALPHA)) / 3
+    with pytest.warns(UserWarning, match="Undeclared coupling kink"):
+        actual = _raw_fk_value(_build_demo2_FK_system(), 1.0, 8)
+    assert actual == pytest.approx(reference, rel=1e-10, abs=0.0)
 
 
 def test_gauss_legendre_n_gauss_convergence():

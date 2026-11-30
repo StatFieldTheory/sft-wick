@@ -23,6 +23,7 @@ nothing is printed.
 from __future__ import annotations
 
 import contextlib
+from contextvars import ContextVar
 import os
 import sys
 import time
@@ -31,8 +32,8 @@ from typing import Any, Callable, Sequence
 _FALSY = {"0", "false", "off", "no"}
 _TRUTHY = {"1", "true", "on", "yes"}
 
-#: Stack of explicit settings pushed by :func:`progress`.
-_SETTINGS: list[Any] = []
+#: The active setting belongs to the caller's execution context.
+_SETTING: ContextVar[Any] = ContextVar("sft_wick_progress", default=None)
 
 
 def env_flag(name: str, default: bool | None = None) -> bool | None:
@@ -47,10 +48,9 @@ def env_flag(name: str, default: bool | None = None) -> bool | None:
 
 def current_setting() -> Any:
     """Resolve the active setting: ``True``, ``False`` or a callable."""
-    if _SETTINGS:
-        setting = _SETTINGS[-1]
-        if setting is not None:
-            return setting
+    setting = _SETTING.get()
+    if setting is not None:
+        return setting
     env = env_flag("SFT_WICK_PROGRESS")
     if env is not None:
         return env
@@ -73,11 +73,12 @@ def progress(setting: Any):
     TTY check); this is what makes ``progress=None`` the transparent
     default of every L1 entry point.
     """
-    _SETTINGS.append(setting)
+    token = _SETTING.set(setting) if setting is not None else None
     try:
         yield
     finally:
-        _SETTINGS.pop()
+        if token is not None:
+            _SETTING.reset(token)
 
 
 def _tqdm_class():

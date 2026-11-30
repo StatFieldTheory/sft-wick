@@ -569,10 +569,9 @@ def test_small_rates_are_told_apart_with_no_absolute_floor(gamma):
     )
 
 
-@pytest.mark.parametrize("gap, equal", [(1e-10, True), (1e-8, False)])
-def test_rates_equal_to_the_tolerance_lower_to_one_rate(gap, equal):
-    """Each side of the relative tolerance of an index-free C, at a size the
-    old absolute floor could not see and at a size it could."""
+@pytest.mark.parametrize("gap, equal", [(0., True), (1e-10, False), (1e-8, False)])
+def test_identical_damping_rates_lower_to_one_rate(gap, equal):
+    """A scalar response must preserve every supplied component rate."""
     for scale in (1e-12, 1.0, 1e8):
         lin = sw.DiagonalA(gamma=[scale, scale * (1 + gap)])
         assert lin.is_iso_R is equal

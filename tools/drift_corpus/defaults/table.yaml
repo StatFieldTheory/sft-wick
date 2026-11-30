@@ -1,0 +1,29 @@
+# Brownian equal-time covariance is t. Query the diagonal between table knots.
+system:
+  t_min: 0.0
+  field: {name: phi, n_components: 1}
+  linear: {type: diagonal, gamma: [0.0]}
+  vertices: []
+  noise:
+    kappa2:
+      type: separable_translation
+      temporal: {type: exponential, lam: 0.0, sigma_t: 1.0}
+      spatial: {type: gaussian, sigma_x: 1.0}
+    sigma2: {type: constant, amplitude: 1.0}
+expand: {observable: [phi(x), phi(y)], orders: [0]}
+propagators:
+  t_max: 2.0
+  r_max: 2.0
+  n_grid_t: 5
+  n_grid_r: 5
+  c_closed_form: auto
+  c_closed_form_only: false
+  c_closed_form_vectorized: false
+  table_rtol: null
+sweep:
+  method: gauss_legendre
+  t_final_grid: [1.125]
+  positions_grid: {x: [0.0], y: [0.0]}
+  component_pairs: [[0, 0]]
+  orders: [0]
+output: []

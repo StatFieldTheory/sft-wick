@@ -1,8 +1,8 @@
 {
  "rule": "not exercised: the changed lines never run, or the entry's condition, read by a probe at the changed line, never holds; exercised, blind: the condition holds on some call and every value moves by at most rel*|value| + floor*scale; sees: some value moves by more, or the mutant raises where the unmutated tree returns",
- "corpus_sha256": "7060148e5cc1a61753f1a726da31af8302f304c9a4870c1a9841935b72622bdf",
- "watched_sha256": "d2e4d7fecc8998d4c21df929333483092b54ceac6dfe06e6aef347d3da9f9f05",
- "head_src_sha256": "2213228ac1bec796eefcc8a1d19914b1d50d321b22575e19b78cae95df5ee7d5",
+ "corpus_sha256": "0bf26349bea37fd544449eeb6f4885f13e14c92ba399a4a0ecb52c443ddbdfc6",
+ "watched_sha256": "02c4d514769d2617c814ecdba550ba9f60a189c9d428517c8364ac2e9abafacc",
+ "head_src_sha256": "80483fbc0963f9ebeb6eb6428c8b8233f4013d4d873b2069ec3959fe4f03dd71",
  "configs": [
   {
    "id": "demo1_config.yaml",
@@ -27,8 +27,7 @@
    "demo": "demo1",
    "heavy": false,
    "source": "examples/demo1/L2/INTEGRATION_ERROR.md: at t = 1 QMC is exact to 5 digits and GL is converged; floor on each order's largest value",
-   "inputs_sha256": "2a11d0fac5b0fcc898262806757b230f19257bfa3c58efe7b3110aa6b53c3a5b",
-   "replayed_head_src_sha256": "23997dec5276efd5236b6bb2251ab36003947b5f5a8d0c2626e873e96226a6af"
+   "inputs_sha256": "2a11d0fac5b0fcc898262806757b230f19257bfa3c58efe7b3110aa6b53c3a5b"
   },
   {
    "id": "demo1/L2/config.yaml",
@@ -53,8 +52,7 @@
    "demo": "demo1",
    "heavy": false,
    "source": "examples/demo1/L2/INTEGRATION_ERROR.md: at t = 1 QMC is exact to 5 digits and GL is converged; floor on each order's largest value",
-   "inputs_sha256": "f2a41b8f040d667f1129075a0771cd5dd3658cec89b254212e694a62ac46f421",
-   "replayed_head_src_sha256": "23997dec5276efd5236b6bb2251ab36003947b5f5a8d0c2626e873e96226a6af"
+   "inputs_sha256": "f2a41b8f040d667f1129075a0771cd5dd3658cec89b254212e694a62ac46f421"
   },
   {
    "id": "demo2_config.yaml",
@@ -76,8 +74,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "6a39b4562f15091cbb9edc5a57e0e642b1eeb7726ddab4b1c88b8b04382678f4",
-   "replayed_head_src_sha256": "a500cdb5586130272cf4716a3b5f4e3962cac44187defdd9bf661d5fe3673ad3"
+   "inputs_sha256": "4b54902f072e9111789c3f002eaf1b89cc77d8820fa138c30d75008fa3c68ce9"
   },
   {
    "id": "demo2/L2/config_FF.yaml",
@@ -102,8 +99,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "ca8a24cecd15a5dc26814793876faf14d26e668c100ba841b457ab23bcf53594",
-   "replayed_head_src_sha256": "a500cdb5586130272cf4716a3b5f4e3962cac44187defdd9bf661d5fe3673ad3"
+   "inputs_sha256": "b320c8097412f833257f3c37699ecb793bed5ee7342064ea7a221d626a7e0c5d"
   },
   {
    "id": "demo2/L2/config_FK.yaml",
@@ -128,8 +124,7 @@
    "demo": "demo2",
    "heavy": false,
    "source": "examples/demo2/INTERPRETATION.md: relative acceptance target 1e-4 of the refined channels, the tightest figure the notes give, applied to these order-0 and order-2 channels; floor on each order's largest value",
-   "inputs_sha256": "ca8a24cecd15a5dc26814793876faf14d26e668c100ba841b457ab23bcf53594",
-   "replayed_head_src_sha256": "a500cdb5586130272cf4716a3b5f4e3962cac44187defdd9bf661d5fe3673ad3"
+   "inputs_sha256": "b320c8097412f833257f3c37699ecb793bed5ee7342064ea7a221d626a7e0c5d"
   },
   {
    "id": "demo3/config_FK.yaml",
@@ -186,8 +181,7 @@
    "demo": "demo4",
    "heavy": false,
    "source": "validation/compare.py: Gauss-Legendre with an exact C, rel 1e-10 and floor 1e-12 of the largest value; tests/test_demo4_asymmetric_noise.py asserts 1e-12",
-   "inputs_sha256": "9a2b008acf3c55c6c0ca120192408220c392577b27dbcf0e81a6982589d34506",
-   "replayed_head_src_sha256": "23997dec5276efd5236b6bb2251ab36003947b5f5a8d0c2626e873e96226a6af"
+   "inputs_sha256": "9a2b008acf3c55c6c0ca120192408220c392577b27dbcf0e81a6982589d34506"
   },
   {
    "id": "demo4/config_level_a_4pt.yaml",
@@ -200,8 +194,7 @@
    "demo": "demo4",
    "heavy": false,
    "source": "validation/compare.py: Gauss-Legendre with an exact C, rel 1e-10 and floor 1e-12 of the largest value; tests/test_demo4_asymmetric_noise.py asserts 1e-12",
-   "inputs_sha256": "9a2b008acf3c55c6c0ca120192408220c392577b27dbcf0e81a6982589d34506",
-   "replayed_head_src_sha256": "23997dec5276efd5236b6bb2251ab36003947b5f5a8d0c2626e873e96226a6af"
+   "inputs_sha256": "9a2b008acf3c55c6c0ca120192408220c392577b27dbcf0e81a6982589d34506"
   },
   {
    "id": "validation/demo_package_cases.py:demo4",
@@ -214,8 +207,7 @@
    "demo": "demo4",
    "heavy": false,
    "source": "validation/compare.py: Gauss-Legendre with an exact C, rel 1e-10 and floor 1e-12 of the largest value; tests/test_demo4_asymmetric_noise.py asserts 1e-12",
-   "inputs_sha256": "3cbe8144053d3925601944a6c030ef8a63f7f734f17652c14830b49d155c32d3",
-   "replayed_head_src_sha256": "37caded7b25442156594e269baccb904c0741bc5756beb2011082a238868741c"
+   "inputs_sha256": "3cbe8144053d3925601944a6c030ef8a63f7f734f17652c14830b49d155c32d3"
   },
   {
    "id": "validation/demo_package_cases.py:demo4 order 4",
@@ -228,14 +220,13 @@
    "demo": "demo4",
    "heavy": true,
    "source": "validation/compare.py: Gauss-Legendre with an exact C, rel 1e-10 and floor 1e-12 of the largest value; tests/test_demo4_asymmetric_noise.py asserts 1e-12",
-   "inputs_sha256": "3cbe8144053d3925601944a6c030ef8a63f7f734f17652c14830b49d155c32d3",
-   "replayed_head_src_sha256": "37caded7b25442156594e269baccb904c0741bc5756beb2011082a238868741c"
+   "inputs_sha256": "3cbe8144053d3925601944a6c030ef8a63f7f734f17652c14830b49d155c32d3"
   }
  ],
  "mutants": [
   {
    "label": "historical-shared-external-label-accepted",
-   "path": "perturbation.py",
+   "path": "_core/observable.py",
    "function": "check_distinct_external_labels",
    "condition": "two or more external operators share a spatial label",
    "probe": [
@@ -259,7 +250,7 @@
   },
   {
    "label": "historical-iso-c-trace",
-   "path": "evaluate.py",
+   "path": "_core/reality.py",
    "function": "_isotropic_C",
    "condition": "an index-free C propagator of two or more components, whose trace is not c",
    "probe": [
@@ -271,7 +262,7 @@
   },
   {
    "label": "historical-t-min-not-reaching-integrators",
-   "path": "evaluate.py",
+   "path": "_core/integrand.py",
    "function": "_integration_t_min",
    "condition": "an explicit t_min other than 0",
    "probe": [
@@ -295,7 +286,7 @@
   },
   {
    "label": "historical-r-group-takes-any-position",
-   "path": "evaluate.py",
+   "path": "_core/spatial.py",
    "function": "_require_one_position_per_group",
    "condition": "two points of one R-connected direction group are at different positions",
    "probe": [
@@ -307,7 +298,7 @@
   },
   {
    "label": "historical-r-cache-mismatch-accepted",
-   "path": "evaluate.py",
+   "path": "_core/spatial.py",
    "function": "_r_index_mismatch",
    "condition": "the R indices of a diagram do not fit the kind of R of the cache it is evaluated against",
    "probe": [
@@ -319,7 +310,7 @@
   },
   {
    "label": "historical-no-cut-at-a-pinned-external-time",
-   "path": "evaluate.py",
+   "path": "_core/kink_geometry.py",
    "function": "_kink_constant_cuts",
    "condition": "a kink against an external pinned at a fixed time lies strictly inside an integration variable's range",
    "probe": [

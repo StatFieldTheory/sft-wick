@@ -20,6 +20,9 @@ The remaining helpers are imported from their own module:
    :caption: L1 + L2 user-facing workflow API
 
    workflow
+   path_fisher
+   moment_derivatives
+   certified
    closed_forms
    estimate
 

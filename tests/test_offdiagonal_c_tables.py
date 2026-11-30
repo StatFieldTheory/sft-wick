@@ -891,6 +891,39 @@ def test_closed_form_only_still_bypasses_the_tables():
         assert _rel(got, ref) < 1e-12, (u1, u2)
 
 
+@pytest.mark.parametrize("vectorized", [False, True])
+def test_closed_form_lookup_rejects_boxed_complex_covariance(vectorized):
+    system = mixing_system()
+    times = np.array([T_MIN + .5, T_MIN + .9])
+
+    def cache(value):
+        def covariance(_x1, t1, _x2, t2):
+            batch_shape = np.broadcast_shapes(np.shape(t1), np.shape(t2))
+            output = np.empty(batch_shape + (N, N), dtype=object)
+            output.fill(value)
+            return output
+
+        return system.propagators(
+            t_max=T_MIN + SPAN, c_closed_form=covariance,
+            c_closed_form_only=True, c_closed_form_vectorized=vectorized,
+            diag_C=False, progress=False,
+        ).cache
+
+    real = cache(np.float64(.75))
+    np.testing.assert_array_equal(real.C_value(0., times[0], Y, times[1]), .75)
+    np.testing.assert_array_equal(real.C_at_batch(times, times[::-1], 0., Y), .75)
+
+    complex_scalar = np.complex128(.75 + 2j)
+    boxed = np.empty((), dtype=object)
+    boxed[()] = complex_scalar
+    for value in (complex_scalar, boxed):
+        invalid = cache(value)
+        with pytest.raises(ValueError, match="closed-form C must be real"):
+            invalid.C_value(0., times[0], Y, times[1])
+        with pytest.raises(ValueError, match="closed-form C must be real"):
+            invalid.C_at_batch(times, times[::-1], 0., Y)
+
+
 @pytest.mark.heavy
 def test_a_time_only_table_hands_the_kernel_the_positions_as_given():
     """``integrate_two_point_qmc`` rescales a time-only table by κ² at the two

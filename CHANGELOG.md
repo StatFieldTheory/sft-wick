@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+### Added: moment derivatives, moment polynomials and path information
+
+`System.sensitivity` returns the derivative of a finite-order moment along
+named directions: built-in coordinates `("gamma", a)`, `("S", a, b)`,
+`("lambda",)`, `("sigma_t",)`, entries of a static vertex, and explicit
+`Insertion` vertices. `MomentPolynomial` stores a moment as a polynomial in
+selected couplings and covariance channels, with gradient and Hessian.
+`path_fisher` gives the continuous-observation Fisher information of drift
+parameters for fully observed white-noise models. See
+`docs/api/moment_derivatives.rst` and `docs/api/path_fisher.rst`.
+
+For constant diagonal damping with the built-in closed-form covariance,
+derivatives evaluate response and covariance modes with extended precision
+when two rates are nearly equal, and when a sum over components cancels at a
+quadrature node or in a polynomial coefficient. The second case covers three
+or more clustered rates combined with couplings of alternating sign.
+`method="exact"` returns 0.0 for a derivative that vanishes by symmetry.
+`method="nquad"` rescales a unit-cube integrand that leaves the binary64
+range around a representable integral. `gauss_legendre`, `exact`, `nquad`
+and `qmc_vectorized` raise `ValueError` for a derivative above the largest
+binary64 number; the scalar `qmc` method can return a non-finite estimate.
+A cancelling sum that cannot be read with extended precision keeps its
+binary64 samples and issues a `RuntimeWarning`.
+
+### Changed: static damping rates of `DiagonalA`
+
+- **Breaking.** Static rates must be exactly representable in binary64.
+  `Fraction(1, 3)`, `Decimal("0.1")` and integers above `2**53` that binary64
+  cannot hold raise `ValueError`; they used to be rounded. A scalar of
+  another numeric library (`sympy.Float`, `mpmath.mpf`) is read through
+  `float` and must compare equal to that float. Otherwise it raises
+  `TypeError`, as do SymPy rationals, strings and complex numbers; a numeric
+  string used to be parsed.
+- **Breaking.** Only identical rates lower to one scalar response. Rates
+  within `1e-9` relative used to share component 0's response and now give a
+  matrix response, with each component's own rate.
+- **Breaking.** The built-in closed-form covariance applies to `DiagonalA`,
+  `SeparableTranslation`, `ConstantImpulse` and `MultiplicativeImpulse`
+  themselves. A subclass may redefine the physics, so it needs its own
+  `c_closed_form`, or `c_closed_form_only=False`.
+- A scalar or zero-dimensional `gamma` is accepted as one rate.
+- The QMC standard error of an empty set of replicas raises `ValueError`
+  instead of `ZeroDivisionError`, and stays finite for replica values near
+  the ends of the binary64 range.
+
+### Adaptive diagram quadrature and lazy covariance tables
+
+Gauss–Legendre evaluation accepts `n_gauss="auto"` and a relative
+`gl_tol`. Each diagram reports its estimated absolute integration error,
+the node count used, and the finer comparison order. Refinement checks
+interior resolution and reserves each batch before evaluation. In auto
+mode, sweep error plots sum absolute diagram errors
+at each plotted coordinate.
+
+Deterministic quadrature probes undeclared coincident-time kinks in
+callable couplings. A detected kink emits a warning and splits the
+integration domain. The probe accounts for fixed and delayed legs. A user
+covariance with one clock pinned is checked at that clock's actual value.
+
+Lazy covariance lookup now builds each rounded spatial key from its first
+input row. Batch and sequential lookups therefore choose the same
+representative when distinct coordinates round to one key. Native covariance
+tables handle extreme spatial units and retain only the requested matrix
+entries from each batch.
+
 ### Added: grouped vertex times, fixed delays and coloured multiplicative noise
 
 `GroupedVertex` groups ordered field legs at shared spacetime points or

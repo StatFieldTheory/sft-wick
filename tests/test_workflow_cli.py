@@ -745,9 +745,27 @@ def test_env_switches_read_one_word_list(monkeypatch, word, on):
     for name in ("SFT_WICK_QUIET_CACHE", "SFT_WICK_PROGRESS", "SFT_WICK_STRICT"):
         monkeypatch.setenv(name, word)
     assert cache._reminder_quiet() is (on is True)
-    assert progress._SETTINGS == [] and progress.env_flag("SFT_WICK_PROGRESS") is on
+    assert progress.env_flag("SFT_WICK_PROGRESS") is on
     assert _progress_setting(type("Args", (), {"quiet": False})) is (on is not False)
     assert cf._strict_keys() is (on is not False)
+
+
+def test_progress_none_inherits_and_nested_settings_unwind(monkeypatch):
+    from sft_wick import progress
+
+    monkeypatch.setenv("SFT_WICK_PROGRESS", "0")
+
+    def callback(*_):
+        pass
+
+    with progress.progress(callback):
+        with progress.progress(None):
+            assert progress.current_setting() is callback
+        with pytest.raises(RuntimeError, match="unwind"), progress.progress(False):
+            assert progress.current_setting() is False
+            raise RuntimeError("unwind")
+        assert progress.current_setting() is callback
+    assert progress.current_setting() is False
 
 
 def test_any_thread_cap_silences_the_blas_tip(monkeypatch, capsys):

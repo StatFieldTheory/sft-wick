@@ -1,14 +1,14 @@
 {
  "rule": "value: the unmutated tree passes against the oracle and the mutant fails; refusal: the unmutated tree refuses with the text of the refusal the entry removes and the mutant returns a value the oracle rejects; a forced case counts only when its admissible control passes under both trees",
- "oracle_sha256": "649619116ceea5fe1e0b81e573570f1fe6d74a71b56e4291a4d3022922d022a1",
- "corpus_sha256": "26e372bab7d8a1b853ba811d0bc758bd9e691c3ddb85d78e0be2dd926983e232",
+ "oracle_sha256": "79048e4f7f24b498703ccd932947883d94ab3916ae03ac75afad84da5bdd2659",
+ "corpus_sha256": "f8e0fbdcc82271badba4eda9a9df18b2fa0b8054d01ef0b0a5c63adbe2db619b",
  "entries": [
   {
    "label": "historical-shared-external-label-accepted",
    "kind": "historical",
-   "path": "perturbation.py",
-   "sha256": "e38d19dc49ba8964d551bb7ea91d0e28dd55264db50a812966babe774c4a324a",
-   "mutated_sha256": "99c805f10c86e0983aa4609ea5a60117deffc261e9450fe8084aacee8632ba09",
+   "path": "_core/observable.py",
+   "sha256": "f8e85f7f1a559fa466ac100fb82022cba7270af2ddcd6ba6852c7e64c3231d0d",
+   "mutated_sha256": "a06b5d460c71253afc7625cc4f71e48c815b0ff589763c3820339b19a75c93ec",
    "target": {
     "mode": "shared-label",
     "route": "l1",
@@ -96,7 +96,7 @@
    "kind": "historical",
    "path": "perturbation.py",
    "sha256": "3ff7a792951c30d736377ae1ea1aedafc3ed53a8b2d5aae610b3f54194f2c52f",
-   "mutated_sha256": "a0d535ecf4a9b813c435554e8d26cd32a80969f72ff0953083b96141343ca75b",
+   "mutated_sha256": "065be583ec1759316801efd7fc8161de15781886214fc4fc4e5385d5b1d5781a",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -183,9 +183,9 @@
   {
    "label": "historical-iso-c-trace",
    "kind": "historical",
-   "path": "evaluate.py",
-   "sha256": "dc32ee62ed7b2a010ebd86f042ac3ed320cf40543ef4f18ab40df2e7efdbd022",
-   "mutated_sha256": "3719adac73d6630b37f12dd1bd01cf5661079901845cbfe1a270216f62682066",
+   "path": "_core/reality.py",
+   "sha256": "5db38fd5746d213e88e055f1a704f1bf4394cb72007795cdfa67d3eef2b75b2b",
+   "mutated_sha256": "85db723000b910528e7710b4ba14105c841346a4e40b417f5a6ba262fc35a06c",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -274,9 +274,9 @@
   {
    "label": "historical-t-min-not-reaching-integrators",
    "kind": "historical",
-   "path": "evaluate.py",
-   "sha256": "2b7b9716c9256ec3d77727652e1d814531199174aff9fcc43aec5eca88e297eb",
-   "mutated_sha256": "04fe7ed1335f0bd42533502e940b7f763f84dcaa2d019df6a5c45f052f84a239",
+   "path": "_core/integrand.py",
+   "sha256": "57581fa2ec83ea9e26ce4b3322a56b6fc287a8a169fc4dea4ca2cafeb758b879",
+   "mutated_sha256": "e9454ed08690e080c03c3e42f0e715382c80e760259e0087dc910017c2ed6267",
    "target": {
     "mode": "default",
     "route": "l1",
@@ -372,7 +372,7 @@
    "kind": "historical",
    "path": "workflow/system.py",
    "sha256": "9e58cb39a12f411461d1ed9b09f0c345cdea7fe20fe6b96bb1c13821f4aac031",
-   "mutated_sha256": "8c8573ee0c46da81d4b71982202e85c4a7e314bca44967e6fe53c564d1c48c68",
+   "mutated_sha256": "495a0f988bddc8b110ae2d231433debdc34f9fa2b88f0c65b138a949bcf40f82",
    "target": {
     "mode": "diag-c",
     "route": "l0",
@@ -402,7 +402,7 @@
     "ratio": 216519751.76897317,
     "head": null,
     "head_allowed": null,
-    "head_error": "ValueError: C of this system has off-diagonal component entries (from a dense R, a component-mixing \u03ba\u00b2 such as GeneralKappa2, or a matrix \u03c3\u00b2), and diag_C=True keeps only C_aa, which would give a wrong result without an error.  Pass diag_C=False to System.expand and to System.propagators: the propaga ...",
+    "head_error": "ValueError: C of this system has off-diagonal component entries (from a dense R, a component-mixing \u03ba\u00b2 such as GeneralKappa2, a matrix \u03c3\u00b2, or an initial covariance), and diag_C=True keeps only C_aa, which would give a wrong result without an error.  Pass diag_C=False to System.expand and to System.p ...",
     "control": [
      "pass",
      "pass"
@@ -486,9 +486,9 @@
   {
    "label": "historical-r-group-takes-any-position",
    "kind": "historical",
-   "path": "evaluate.py",
-   "sha256": "a152c8877dcfcd92d6f03771924dffc27c345890d8847902f038acf9733f19b6",
-   "mutated_sha256": "6cdc394b272fd8b64e57a081d8c4865e6ab15c85f06e61fff84787f506f7c73b",
+   "path": "_core/spatial.py",
+   "sha256": "6f5c4c329e04952ccc47cd9c6b88b87be216a41f0ad9e732e32d98efc76ef0c5",
+   "mutated_sha256": "207ec8477fa3c8d8a3d0c1875c31c727c73736a12067859df813926241d9ea6b",
    "target": {
     "mode": "multiplicative-apart",
     "route": "l0",
@@ -602,9 +602,9 @@
   {
    "label": "historical-r-cache-mismatch-accepted",
    "kind": "historical",
-   "path": "evaluate.py",
-   "sha256": "c1c3c1aa3f506c327ab31b0fca0bbb16ee74ad871f3ca936dd64d9913ea9fc1d",
-   "mutated_sha256": "ebcced4e1ed945d97a84e596098caa46afb1059aa46930fe7c086c1c42ed7e0e",
+   "path": "_core/spatial.py",
+   "sha256": "01e49ef7261d1442fd8da1abde5315df44a7510b2f40bb5bce18bb8bafd5c80e",
+   "mutated_sha256": "cf51127a7550c8e0156c0886a88ec10d5e2079fca33d7bc01a18b839bfb4c05e",
    "target": {
     "mode": "iso-r-on",
     "route": "l1",
@@ -726,9 +726,9 @@
   {
    "label": "historical-no-cut-at-a-pinned-external-time",
    "kind": "historical",
-   "path": "evaluate.py",
-   "sha256": "a0a7ab929239300278250ce0fac7d5a04218b854dfef657cdcf07ebc1848d70c",
-   "mutated_sha256": "37e323437708f7150f0d7e9891f01a9585085eb01a2287ee440b7e5b3498d1c7",
+   "path": "_core/kink_geometry.py",
+   "sha256": "f9cf629023affd4c9f8ceb5ffa7459693e711ec885c4c3ba9b32a4afe1527ffb",
+   "mutated_sha256": "dc6d44d64ff1780fa5d8d6660ae51dfd7519afbcc6d0d100566348b0bd6ed28e",
    "target": {
     "mode": "default",
     "route": "l1",

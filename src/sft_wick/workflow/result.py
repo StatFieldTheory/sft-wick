@@ -12,10 +12,10 @@ Accessors cover three common analyses:
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from itertools import chain
 from math import fsum, isfinite, nan, nextafter
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -133,6 +133,25 @@ def _enhanced_gl_error(rows, signed_sums=None) -> _GLEstimate:
     return _GLEstimate(error, delta, residual, roundoff)
 
 
+class _TruncationSummary(Protocol):
+    @property
+    def sd(self) -> float | None: ...
+    @property
+    def breakdown(self) -> str | None: ...
+    def half_width(self, probability: float) -> float | None: ...
+
+
+@dataclass(frozen=True)
+class ErrorBudget:
+    """Separate integration, C-table and model-dependent truncation errors."""
+
+    numerical: float | None
+    numerical_kind: str | None
+    c_table_delta: float | None
+    truncation: _TruncationSummary
+    truncation_target: str
+
+
 @dataclass(frozen=True)
 class Result:
     """Single-point evaluation result.
@@ -153,6 +172,7 @@ class Result:
         n_samples, seed: integrator settings (for reproducibility).
         qmc_diagnostics: Sample concentration metrics indexed by
             ``(order, diagram_idx)`` when ``qmc_heavy_tail`` was requested.
+        error_budget: Optional attached numerical and truncation estimates.
     """
 
     total: float
@@ -167,10 +187,11 @@ class Result:
     qmc_replicas: int | None = None
     qmc_diagnostics: dict = field(default_factory=dict, repr=False)
     _replica_rows: tuple[tuple[dict, tuple[float, ...]], ...] = field(default=(), repr=False)
-    gl_error: bool | Literal["enhanced"] = False
+    gl_error: bool | Literal["enhanced", "auto"] = False
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
+    error_budget: ErrorBudget | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -214,6 +235,8 @@ class Result:
                 result["gl_delta_by_vertex_type"] = self._errors_by(
                     "vertex_type", self.by_vertex_type, raw_gl=True,
                 )
+        if self.error_budget is not None:
+            result["error_budget"] = asdict(self.error_budget)
         return result
 
     @property
@@ -221,6 +244,9 @@ class Result:
         return self._refinement_rows if self.gl_error else self._replica_rows
 
     def _group_error(self, rows):
+        if self.gl_error == "auto":
+            rows = tuple(rows)
+            return fsum(row["error"] for row, _ in rows), "gl_auto" if rows else "exact_zero"
         if self.gl_error == "enhanced":
             rows = tuple(rows)
             return _enhanced_gl_error(rows).error, "gl_estimate" if rows else "exact_zero"
@@ -295,10 +321,20 @@ class SweepResult:
     qmc_replicas: int | None = None
     seed: int | None = None
     _replica_rows: tuple[tuple[dict, tuple[float, ...]], ...] = field(default=(), repr=False)
-    gl_error: bool | Literal["enhanced"] = False
+    gl_error: bool | Literal["enhanced", "auto"] = False
     _refinement_rows: tuple[tuple[dict, float | _GLRefinement], ...] = field(
         default=(), repr=False,
     )
+    _method: str | None = field(default=None, repr=False, compare=False)
+    # Kept off the public table so existing sweep outputs have the same
+    # columns. IDs are unique within a perturbative order, not across them.
+    _vertex_degrees: dict | None = field(default=None, repr=False, compare=False)
+    _error_budgets: tuple[tuple[tuple, ErrorBudget], ...] = field(default=(), repr=False)
+
+    @property
+    def error_budgets(self) -> dict[tuple, ErrorBudget]:
+        """Budgets keyed in totals() point-column order, followed by perturbation order."""
+        return dict(self._error_budgets)
 
     def to_dataframe(self):
         """Convert to a :class:`pandas.DataFrame`.  Requires pandas.
@@ -324,12 +360,23 @@ class SweepResult:
         ``value`` column; the components are ``a, b`` for a 2-point
         observable and ``a, b, c, ...`` for longer ones.
         """
-        group_cols = (
+        group_cols = self._point_columns() + ["order"]
+        totals = self._totals(group_cols)
+        if self._error_budgets:
+            lookup = dict(self._error_budgets)
+            budgets = [lookup.get(key) for key in totals[group_cols].itertuples(index=False, name=None)]
+            totals["trunc_sd"] = [b.truncation.sd if b is not None else None for b in budgets]
+            totals["num_err"] = [b.numerical if b is not None else None for b in budgets]
+            totals["breakdown"] = [
+                b.truncation.breakdown is not None if b is not None else None for b in budgets
+            ]
+        return totals
+
+    def _point_columns(self):
+        return (
             list(self.position_keys) + ["t_final"]
             + list(self.external_time_keys) + list(self.component_keys)
-            + ["order"]
         )
-        return self._totals(group_cols)
 
     def by_vertex_type_totals(self) -> "pd.DataFrame":  # noqa: F821
         """Sum across diagrams grouped by (positions, t_final,
@@ -346,11 +393,18 @@ class SweepResult:
         frame = self.to_dataframe()
         groups = frame.groupby(group_cols, as_index=False)
         totals = groups["value"].sum()
+        self._add_group_errors(frame, group_cols, groups, totals)
+        return totals
+
+    def _add_group_errors(self, frame, group_cols, groups, totals):
         if self.qmc_replicas is not None:
             self._add_replica_errors(groups, totals)
+        elif self.gl_error == "auto":
+            totals["error"] = groups["error"].sum()["error"]
+            active = frame["error_kind"].eq("gl_auto").groupby([frame[c] for c in group_cols]).any()
+            totals["error_kind"] = np.where(active, "gl_auto", "exact_zero")
         elif self.gl_error:
             self._add_refinement_errors(frame, group_cols, totals)
-        return totals
 
     def _add_replica_errors(self, groups, totals):
         # Keep the matching observations if callers reorder or filter
@@ -443,13 +497,12 @@ class SweepResult:
             # repeated grouping key.
             group_cols = list(dict.fromkeys(group_cols))
             groups = df.groupby(group_cols, as_index=False)
-            if y == "error" and self.qmc_replicas is not None:
-                df = groups.first()[group_cols].copy()
-                self._add_replica_errors(groups, df)
-            elif (y == "error" and self.gl_error
-                  or y == "gl_delta" and self.gl_error == "enhanced"):
+            if (
+                y == "error" and (self.gl_error or self.qmc_replicas is not None)
+                or y == "gl_delta" and self.gl_error == "enhanced"
+            ):
                 totals = groups.first()[group_cols].copy()
-                self._add_refinement_errors(df, group_cols, totals)
+                self._add_group_errors(df, group_cols, groups, totals)
                 df = totals
             else:
                 df = groups[y].sum()

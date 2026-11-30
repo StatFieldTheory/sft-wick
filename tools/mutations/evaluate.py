@@ -14,7 +14,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     # ---- historical ----
     (
         "historical-iso-c-trace",
-        "evaluate.py",
+        "_core/reality.py",
         "    return c if batched else c[0]\n",
         "    return diag.sum(axis=1) if batched else diag.sum(axis=1)[0]\n",
         "tests/test_iso_c_value.py",
@@ -25,7 +25,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-t-min-not-reaching-integrators",
-        "evaluate.py",
+        "_core/integrand.py",
         "            f\"t_min={model_t_min}, from which C was built.\"\n"
         "        )\n"
         "    return t_min\n",
@@ -41,7 +41,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-r-group-takes-any-position",
-        "evaluate.py",
+        "_core/spatial.py",
         "    pair = _conflicting_group_positions(spatial, positions)\n"
         "    if pair is None:\n"
         "        return\n",
@@ -56,7 +56,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-r-cache-mismatch-accepted",
-        "evaluate.py",
+        "_core/spatial.py",
         "        if kind:\n"
         "            return _R_MISMATCH[kind].format(\n",
         "        if False:\n"
@@ -71,7 +71,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-no-cut-at-a-pinned-external-time",
-        "evaluate.py",
+        "_core/kink_geometry.py",
         "            cut_times.append((var, float(fixed_times[other])))\n",
         "            continue\n",
         "tests/test_kink_split_external_time.py",
@@ -83,7 +83,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-matrix-r-reads-another-propagators-indices",
-        "evaluate.py",
+        "_core/integrand.py",
         "        absorbed = set(self.spatial.r_absorbed_pairs)\n"
         "        return tuple(\n"
         "            p\n"
@@ -104,10 +104,10 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-diag-c-fast-path-ignores-pinned-labels",
-        "evaluate.py",
-        "        return None, DiagramIntegrand._resolve_component("
+        "_core/contraction.py",
+        "        return None, self._resolve_component("
         "idx_name, self.fixed_indices)\n",
-        "        return None, DiagramIntegrand._resolve_component(idx_name, {})\n",
+        "        return None, self._resolve_component(idx_name, {})\n",
         "tests/test_diag_fast_component_labels.py",
         'The diag_C scalar fast path resolves a C leg against an empty map, so '
         'a pinned observable label falls back to the trace.  Fixed in '
@@ -117,7 +117,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-no-split-at-a-declared-coupling-kink",
-        "evaluate.py",
+        "_core/kink_geometry.py",
         "        if not _declares(fn, \"has_coincident_time_kinks\"):\n"
         "            continue\n",
         "        if True:\n"
@@ -132,15 +132,11 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "historical-gauss-legendre-not-split-at-c-kinks",
-        "evaluate.py",
+        "_core/gauss_legendre.py",
         "        c_kink = _shifted_panel is None and self._c_kink_at(\n"
-        "            cache, t_min, t_ceiling, positions, direction\n"
-        "        )\n"
-        "        split = None if _shifted_panel is not None else self._sum_kink_pieces(\n"
-        "            lambda orderings, cuts, **panel: self.integrate_moment_gauss_legendre(\n",
-        "        c_kink = False\n"
-        "        split = None if _shifted_panel is not None else self._sum_kink_pieces(\n"
-        "            lambda orderings, cuts, **panel: self.integrate_moment_gauss_legendre(\n",
+        "            cache, t_min, t_ceiling, positions, direction, (lambda_f, fixed_times, ext_integrated)\n"
+        "        )\n",
+        "        c_kink = False\n",
         "tests/test_gl_white_noise_kinks.py",
         'Gauss-Legendre takes no C propagator between two unordered times as '
         'a kink pair, so a white-noise C is integrated across its time '
@@ -158,7 +154,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     # ---- operator ----
     (
         "operator-iso-c-accepts-an-uneven-diagonal",
-        "evaluate.py",
+        "_core/reality.py",
         "    if np.any(_departs_relative(diag, c[:, None])) or (\n",
         "    if False or (\n",
         "tests/test_iso_c_value.py",
@@ -168,7 +164,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-iso-c-accepts-off-diagonal-entries",
-        "evaluate.py",
+        "_core/reality.py",
         "        off is not None and np.any(off > _ISO_C_RTOL * np.abs(c)[:, None, None])\n",
         "        False and np.any(off > _ISO_C_RTOL * np.abs(c)[:, None, None])\n",
         "tests/test_iso_c_value.py",
@@ -178,7 +174,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-absorbed-r-factors-kept",
-        "evaluate.py",
+        "_core/spatial.py",
         "    if not spatial.r_absorbed_pairs:\n"
         "        return spatial.r_propagators\n",
         "    if True:\n"
@@ -191,7 +187,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-first-kept-r-factor-dropped",
-        "evaluate.py",
+        "_core/spatial.py",
         "    return tuple(p for p in spatial.r_propagators if p not in absorbed)\n",
         "    return tuple(p for p in spatial.r_propagators if p not in absorbed)"
         "[1:]\n",
@@ -202,7 +198,7 @@ ENTRIES: list[tuple[str, str, str, str, str, str, str]] = [
     ),
     (
         "operator-retarded-at-equal-times",
-        "evaluate.py",
+        "_core/spatial.py",
         "    return t_left > t_right\n",
         "    return t_left >= t_right\n",
         "tests/test_msr_numerics_regressions.py",

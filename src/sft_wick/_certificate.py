@@ -39,7 +39,7 @@ from fractions import Fraction
 from math import factorial, prod
 from typing import TYPE_CHECKING, Any
 
-from ._certify import UnsupportedLayout, count_valid_pairings
+from ._certify import UnsupportedLayout, _groups, count_valid_pairings as _count_pairings
 from .expressions import KroneckerDelta, Product, Rational, Sum, Symbol
 
 if TYPE_CHECKING:
@@ -201,6 +201,15 @@ class _VertexPoint:
 
     vertex: int
     leg: int
+
+
+def count_valid_pairings(*, target, **inputs):
+    """Select the independent counter for the target of a certificate row."""
+    if target in ("self_energy", "skeleton"):
+        from .ext.kernel_count import count_kernels
+
+        return count_kernels(_groups(**inputs), skeleton=target == "skeleton")
+    return _count_pairings(**inputs, target=target)
 
 
 def counter_inputs(observable: Sequence[Any], vertices: Sequence[Any]) -> dict:

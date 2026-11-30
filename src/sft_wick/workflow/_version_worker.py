@@ -6,11 +6,14 @@ from the requested installation, including releases predating this file.
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 import re
 import runpy
 import sys
+import threading
+from importlib.machinery import PathFinder, SourceFileLoader
 from numbers import Integral, Real
 from pathlib import Path
 
@@ -168,10 +171,151 @@ def _run(request):
     return dict(ok=True, source=source, method=method, rows=_normalize_rows(returned))
 
 
+def _vary_value(value, route):
+    """Add a finite deterministic shift to a scalar or a batch of real outputs."""
+    import numpy as np
+
+    scalar = isinstance(value, Real) and not isinstance(value, (bool, np.bool_))
+    if not scalar and not (isinstance(value, np.ndarray) and value.dtype.kind in "fiu"):
+        raise ValueError(f"route {route} needs a real scalar or array as its numerical output")
+    values = np.asarray(value, dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError(f"route {route} returned a non-finite value")
+    shift = np.maximum(1.0, np.abs(values)) / 8
+    with np.errstate(over="ignore"):
+        raised = values + shift
+        varied = np.where(np.isfinite(raised), raised, values - shift)
+    return float(varied) if scalar else varied
+
+
+def _operation_site(definition, expression):
+    """Find the single audited expression and its enclosing Python function."""
+    pattern = ast.dump(ast.parse(expression, mode="eval").body)
+    matches = []
+
+    def visit(node, owner):
+        if isinstance(node, ast.FunctionDef):
+            owner = node
+        if isinstance(node, ast.expr) and ast.dump(node) == pattern:
+            matches.append((node, owner))
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, owner)
+
+    visit(definition, definition)
+    if len(matches) != 1:
+        raise ValueError(f"reviewed operation {expression!r} must occur once in {definition.name}")
+    return matches[0]
+
+
+class _VaryOperation(ast.NodeTransformer):
+    def __init__(self, operation, marker):
+        self.operation = operation
+        self.marker = marker
+
+    def visit(self, node):
+        if node is self.operation:
+            return ast.copy_location(ast.Call(ast.Name(self.marker, ast.Load()), [node], []), node)
+        return super().visit(node)
+
+
+class _RouteLoader(SourceFileLoader):
+    def __init__(self, fullname, path, probe):
+        super().__init__(fullname, path)
+        self.probe = probe
+
+    def exec_module(self, module):
+        probe = self.probe
+        source, operation, tree = probe.definitions[probe.change]
+        _VaryOperation(operation, probe.marker).visit(tree)
+        module.__dict__[probe.marker] = probe.vary
+        exec(compile(ast.fix_missing_locations(tree), str(source), "exec", dont_inherit=True),
+             module.__dict__)
+
+
+class _RouteProbe:
+    """Observe the same reviewed calculation in main and Python worker threads."""
+
+    def __init__(self, root, request):
+        self.definitions = {}
+        self.sites = {}
+        self.counts = dict.fromkeys(request["operations"], 0)
+        self.count_lock = threading.Lock()
+        self.change = request.get("change")
+        self.marker = f"_release_probe_{id(self):x}"
+        for route in self.counts:
+            module, name = route.split(":")
+            source = Path(root).joinpath(*module.split("."))
+            source = source / "__init__.py" if source.is_dir() else source.with_suffix(".py")
+            if not source.is_file():
+                continue  # The other installation may predate this producer.
+            tree = ast.parse(source.read_bytes(), filename=str(source))
+            body = tree.body
+            for part in name.split("."):
+                node = next((n for n in body if isinstance(n, (ast.ClassDef, ast.FunctionDef))
+                             and n.name == part), None)
+                if node is None:
+                    break
+                body = node.body
+            if isinstance(node, ast.FunctionDef):
+                operation, owner = _operation_site(node, request["operations"][route])
+                line = min([owner.lineno] + [d.lineno for d in owner.decorator_list])
+                self.definitions[route] = source, operation, tree
+                key = str(source), line, owner.name, module
+                self.sites[key] = (route, operation.lineno)
+
+    def trace(self, frame, event, arg):
+        if event == "call":
+            code = frame.f_code
+            site = self.sites.get((code.co_filename, code.co_firstlineno,
+                                   code.co_name, frame.f_globals.get("__name__")))
+            if site:
+                route, line = site
+
+                def observe(frame, event, arg):
+                    if event == "line" and frame.f_lineno == line:
+                        with self.count_lock:
+                            self.counts[route] += 1
+                    return observe
+
+                return observe
+        return None
+
+    def find_spec(self, fullname, path, target=None):
+        if self.change not in self.definitions or fullname != self.change.partition(":")[0]:
+            return None
+        spec = PathFinder.find_spec(fullname, path)
+        source, _, _ = self.definitions[self.change]
+        if spec is None or not isinstance(spec.loader, SourceFileLoader) or spec.origin != str(source):
+            raise ValueError(f"cannot instrument declared source file {source}")
+        spec.loader = _RouteLoader(fullname, spec.origin, self)
+        return spec
+
+    def vary(self, result):
+        # Diagram integrators return (value, error). Keep the error unmodified.
+        if isinstance(result, tuple) and len(result) == 2:
+            return _vary_value(result[0], self.change), result[1]
+        return _vary_value(result, self.change)
+
+
 def main():
     destination = Path(sys.argv[2])
     try:
-        result = _run(json.loads(Path(sys.argv[1]).read_text()))
+        request = json.loads(Path(sys.argv[1]).read_text())
+        probe = _RouteProbe(request["root"], request["route_probe"]) if "route_probe" in request else None
+        if probe:
+            if probe.change:
+                sys.meta_path.insert(0, probe)
+            threading.settrace(probe.trace)
+            sys.settrace(probe.trace)
+        try:
+            result = _run(request)
+        finally:
+            if probe:
+                sys.settrace(None)
+                threading.settrace(None)
+        if probe:
+            result["operation_hits"] = probe.counts
     except Exception as exc:
         result = dict(ok=False, failure=f"{type(exc).__name__}: {exc}")
     destination.write_text(json.dumps(result, allow_nan=False))

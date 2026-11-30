@@ -12,15 +12,20 @@ import itertools
 import math
 import numbers
 import string
+import sys
 import warnings
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from functools import partial
 from statistics import mean
 from typing import Any, Iterable, Iterator, Literal, Mapping
 
 import numpy as np
 
 
+from sft_wick._adaptive_gl import _AutoGL, resolve_gl_order
+from sft_wick._rate_gl import RateGradedGL
+from sft_wick._plotting_api import ExpansionDrawing
 from sft_wick._dense_contraction import DEFAULT_CONTRACTION_MAX_BYTES
 from sft_wick._qmc_diagnostics import _validate_qmc_heavy_tail
 from sft_wick.evaluate import DEFAULT_GL_CHUNK_SIZE
@@ -32,9 +37,13 @@ from sft_wick.evaluate import (
     _outside_table,
     _separation,
 )
+from sft_wick.expressions import IntegralOver, Product, Sum, SumOverIndex, Symbol
 from sft_wick.perturbation import _collect_symbol_names
 
 from ._messages import shown
+
+
+SWEEP_EXECUTORS = ("loky", "threads")
 
 
 def _check_sweep_columns(
@@ -50,6 +59,8 @@ def _check_sweep_columns(
     fixed = {"t_final", *comp_cols, *_DIAGRAM_COLUMNS}
     if qmc_replicas is not None or gl_error:
         fixed.add("error_kind")
+    if gl_error == "auto":
+        fixed.update(("n_gauss_used", "n_gauss_checked"))
     if gl_error == "enhanced":
         fixed.add("gl_delta")
     clash = {f"t_{k}" for k in et_keys} & (set(pos_keys) | fixed)
@@ -482,8 +493,17 @@ def _guard_diagonal_c(expansion, propagators, axes, t_hi, label) -> None:
     there, as in the probes of :class:`System`, and is not refused.
     """
     from .system import _diag_c_refusal_at
+    from ._tabulated_covariance import TabulatedC
 
-    model = getattr(getattr(propagators, "cache", None), "model", None)
+    cache = getattr(propagators, "cache", None)
+    model = getattr(cache, "model", None)
+    c_fn = getattr(cache, "c_value_fn", None)
+    if type(c_fn) is TabulatedC:
+        c_fn._check_components(
+            expansion.diag_C or getattr(model, "diag_C", False),
+            bool(expansion._line_diagonals and expansion._line_diagonals[3]),
+        )
+        return
     flagged = [
         name
         for name, on in (
@@ -518,7 +538,7 @@ class _PreparedSweepPoint:
 
 
 @dataclass(frozen=True)
-class Expansion:
+class Expansion(ExpansionDrawing):
     """Result of :meth:`System.expand`.  Opaque to construct; use the
     accessors below.
 
@@ -529,7 +549,7 @@ class Expansion:
         observable_repr: hashable description of the observable.
         raw_result: the underlying :class:`PerturbativeResult`
             (advanced users).
-        target: ``'moment'`` or ``'connected'`` (see :meth:`System.expand`).
+        target: The diagram selection (see :meth:`System.expand`).
         diag_C: the ``diag_C`` flag :meth:`System.expand` built the diagrams
             with, or ``None`` when it is not recorded (an expansion pickled
             before the field existed).  :meth:`evaluate` and :meth:`sweep`
@@ -547,6 +567,13 @@ class Expansion:
     # Likewise for expansions pickled before the flag was recorded.
     diag_C: bool | None = None
     _vertex_aliases: dict[str, str | None] | None = None
+    _line_diagonals: tuple[bool, bool, bool, bool] | None = None
+
+    def covariance(self, left, right, propagators, **kwargs):
+        """Sampling covariance of two windowed physical moment estimators."""
+        from sft_wick.uq.estimators import estimator_covariance
+
+        return estimator_covariance(self, left, right, propagators, **kwargs)
 
     @property
     def certificate(self) -> Any:
@@ -555,7 +582,8 @@ class Expansion:
         ``None``.  An expansion read from a cache entry carries the
         certificate of the run that wrote the entry.  After
         :func:`dataclasses.replace` of ``dts_by_order`` it still describes
-        ``raw_result``."""
+        ``raw_result``. A ``max_noise_power`` selection preserves the
+        certificate of the expansion before selection."""
         return getattr(self.raw_result, "certificate", None)
 
     # --------------------------------------------------------------- #
@@ -565,6 +593,21 @@ class Expansion:
     def diagrams(self, order: int) -> list:
         """All :class:`DiagramTerm` objects at this order."""
         return list(self.dts_by_order[order])
+
+    def amputated_terms(self, order: int):
+        """Open both external response lines of this order's self-energy diagrams."""
+        from ..ext.amputation import amputate
+
+        if self.target not in ("self_energy", "skeleton"):
+            raise ValueError("amputated_terms requires a self_energy or skeleton expansion")
+        return tuple(amputate(term, self.observable_repr) for term in self.diagrams(order))
+
+    def self_energy(self, grid, *, order=None, response=None, covariance=None, n_gauss=8,
+                    propagators=None, backend="ordered"):
+        """Evaluate one order's amputated kernels and local delta coefficients on a time grid."""
+        from ..ext.self_energy import expansion_grid
+        return expansion_grid(self, grid, order=order, response=response, covariance=covariance,
+                              n_gauss=n_gauss, propagators=propagators, backend=backend)
 
     def summary(self) -> dict[int, dict[str, int]]:
         """Per-order count, plus a ``vertex_type`` histogram."""
@@ -610,38 +653,6 @@ class Expansion:
             parts.append(dt.to_latex())
         return r"\; + \;".join(parts) if parts else "0"
 
-    def plot(self, order: int, i: int = 0, **kwargs):
-        """Render the ``i``-th diagram at ``order`` via the package's
-        :class:`DiagramRenderer`.
-
-        Args:
-            order: Perturbative order to look up in :attr:`raw_result`.
-            i:     Index of the diagram within that order.
-            **kwargs: Renderer-level kwargs (``figsize``, ``style``,
-                ``external_label_fn``, ``vertex_label_fn``,
-                ``label_format``) plus per-call ``draw`` kwargs
-                (``ax``, ``title``, ``external_labels``,
-                ``vertex_labels``, ``positions``, ``show_legend``).
-
-        Returns:
-            The matplotlib :class:`~matplotlib.figure.Figure`
-            containing the rendered diagram.
-        """
-        from sft_wick import DiagramRenderer
-
-        renderer_keys = {
-            "figsize",
-            "style",
-            "external_label_fn",
-            "vertex_label_fn",
-            "label_format",
-        }
-        renderer_kwargs = {k: kwargs.pop(k) for k in list(kwargs) if k in renderer_keys}
-        fd = self.raw_result.diagrams_by_order[order][i].to_feynman_diagram()
-        renderer = DiagramRenderer(**renderer_kwargs)
-        ax = renderer.draw(fd, **kwargs)
-        return ax.figure
-
     # --------------------------------------------------------------- #
     # Numerical evaluation
     # --------------------------------------------------------------- #
@@ -660,7 +671,7 @@ class Expansion:
         n_samples: int = 2**13,
         seed: int | None = 42,
         n_jobs: int = 1,
-        n_gauss: int = 8,
+        n_gauss: int | Literal["auto"] | RateGradedGL = 8,
         external_times: dict[str, float] | None = None,
         _progress_tick: Any = None,
         _prepared: _PreparedSweepPoint | None = None,
@@ -669,6 +680,7 @@ class Expansion:
         qmc_replicas: int | None = None,
         qmc_heavy_tail: bool = False,
         gl_error: bool | Literal["enhanced"] = False,
+        gl_tol: float | None = None,
         propagator_cache_bytes: int | None = None,
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
@@ -748,36 +760,11 @@ class Expansion:
                   ``{"x"}`` for a source integrated along the line
                   of sight × a detector field at ``t_final``.
 
-            method: time-integrator selector. Recommended choice depends on
-                the diagram's number of internal time-integration variables
-                ``d = len(time_integration_vars)`` and integrand smoothness:
-
-                .. list-table::
-                   :header-rows: 1
-                   :widths: 28 38 34
-
-                   * - Method
-                     - Best for
-                     - Trade-off
-                   * - ``'qmc_vectorized'`` (default)
-                     - ``d >= 6`` / kinks inside coupling callables
-                     - ``~ 1/sqrt(n_samples)`` bias
-                   * - ``'gauss_legendre'``
-                     - ``d <= 5`` smooth (the typical sft-wick case), or
-                       kinked by white noise or a vertex with several ψ
-                       legs (split out)
-                     - exponential convergence in ``n_gauss``; cost
-                       ``n_gauss^d`` per consistent order of kinked pairs
-                   * - ``'nquad'``
-                     - Adaptive 1-3D fallback
-                     - slow; a callable coupling costs one call per point
-                   * - ``'qmc'`` / ``'qmc_scalar'``
-                     - Compatibility / debugging
-                     - slow Python loop
-
-                See :doc:`/user_guide/workflow` "Choosing an integrator"
-                for the full decision matrix and worked examples.
-
+            method: Time integrator. Vectorized QMC is the default for high
+                dimensions. Gauss-Legendre integrates smooth, low-dimensional
+                pieces between time-coincidence planes. Adaptive nquad is
+                available for small dimensions and scalar QMC for comparison.
+                See :ref:`integrator-choice` for costs and worked examples.
             n_samples, seed: forwarded to the integrator (QMC only).
             qmc_replicas: Use independent scrambled Sobol runs to estimate
                 standard error. The total budget stays ``n_samples``, and
@@ -786,11 +773,13 @@ class Expansion:
             qmc_heavy_tail: Diagnose sample concentration with independent
                 scrambles. A flagged diagram keeps its estimate and reports
                 an unavailable standard error.
-            n_gauss: nodes per dimension for ``method='gauss_legendre'``
-                (default 8, exact for polynomials up to degree 15).
-                Cost scales as ``n_gauss^d`` per consistent order of
-                kinked time pairs; bump to 12-20 for stiff integrands
-                at large ``t_final``.
+            n_gauss: Nodes per dimension for fixed Gauss-Legendre quadrature.
+                A RateGradedGL value requests the optional rate-graded fixed
+                rule for native static diagonal responses.
+                With ``"auto"``, each diagram selects and checks its own order.
+            gl_tol: Relative integration tolerance in auto mode (default
+                ``1e-4``). The result reports each diagram's estimated absolute
+                error and the node counts used and checked.
             gl_error: Report the absolute difference to the same integral
                 with four more nodes per dimension. The estimate retains
                 the requested ``n_gauss`` resolution. With ``"enhanced"``,
@@ -820,6 +809,7 @@ class Expansion:
         qmc_replicas = _validate_qmc_replicas(qmc_replicas, n_samples, method)
         qmc_heavy_tail = _validate_qmc_heavy_tail(qmc_heavy_tail, qmc_replicas)
         gl_error = _validate_gl_error(gl_error, method, n_gauss)
+        n_gauss = resolve_gl_order(n_gauss, method, gl_tol, report_orders=True)
         replica_options = {}
         if qmc_replicas is not None:
             if seed is not None and (
@@ -930,6 +920,8 @@ class Expansion:
                 "Expansion.evaluate",
             )
 
+        if isinstance(n_gauss, _AutoGL):
+            gl_error = "auto"
         _total, details = integrate_diagrams(
             diagram_terms,
             coupling_values=coupling_values,
@@ -975,7 +967,9 @@ class Expansion:
             )
             if qmc_replicas is None:
                 val, detail = integrated
-                if gl_error == "enhanced":
+                if gl_error == "auto":
+                    err = detail.error
+                elif gl_error == "enhanced":
                     estimate = _enhanced_gl_error((({"value": val}, detail),))
                     err = estimate.error
                 else:
@@ -990,6 +984,9 @@ class Expansion:
             row = _diagram_row(order, i, vtype, n_cross_C, val, err)
             if qmc_replicas is not None:
                 row["error_kind"] = "heavy_tail" if integrated.heavy_tail else "rqmc"
+            elif gl_error == "auto":
+                row.update(error_kind="gl_auto", n_gauss_used=detail.used,
+                           n_gauss_checked=detail.checked)
             elif gl_error == "enhanced":
                 row["error_kind"] = "gl_estimate"
                 row["gl_delta"] = estimate.delta
@@ -1040,7 +1037,7 @@ class Expansion:
         seed: int | None = 42,
         n_jobs: int = 1,
         evaluate_n_jobs: int = 1,
-        n_gauss: int = 8,
+        n_gauss: int | Literal["auto"] | RateGradedGL = 8,
         progress: Any = None,
         reuse_integrands: bool = False,
         gl_chunk_size: int | None = DEFAULT_GL_CHUNK_SIZE,
@@ -1048,10 +1045,12 @@ class Expansion:
         qmc_replicas: int | None = None,
         qmc_heavy_tail: bool = False,
         gl_error: bool | Literal["enhanced"] = False,
+        gl_tol: float | None = None,
         propagator_cache_bytes: int | None = None,
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
         contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
+        executor: Literal["loky", "threads"] = "loky",
     ):
         """Cartesian-product sweep over positions, t_final, external
         times and component tuples.
@@ -1108,7 +1107,11 @@ class Expansion:
                 tuples``).
                 ``1`` (default) preserves the original sequential
                 behaviour, bit-identical when seed is fixed.
-                ``-1`` uses all CPU cores via joblib loky.
+                ``-1`` uses all available CPU cores.
+            executor: ``'loky'`` uses the process executor. ``'threads'``
+                requires a free-threaded Python with the GIL disabled and
+                native, non-lazy translational propagators with static couplings. A
+                shared propagator lookup cache is not supported in this mode.
             evaluate_n_jobs: parallelise over diagrams **inside** each
                 grid point's :meth:`evaluate` call.  Mutually
                 exclusive with ``n_jobs > 1`` (nested loky pools are
@@ -1159,6 +1162,7 @@ class Expansion:
         self.system._check_initial_mean_method(method)
         qmc_heavy_tail = _validate_qmc_heavy_tail(qmc_heavy_tail, qmc_replicas)
         gl_error = _validate_gl_error(gl_error, method, n_gauss)
+        n_gauss = resolve_gl_order(n_gauss, method, gl_tol, report_orders=True)
         execution = _execution_options(
             propagator_cache_bytes,
             propagator_cache_contract,
@@ -1185,6 +1189,7 @@ class Expansion:
                 seed=seed,
                 n_jobs=n_jobs,
                 evaluate_n_jobs=evaluate_n_jobs,
+                **({"executor": executor} if executor != "loky" else {}),
                 n_gauss=n_gauss,
                 reuse_integrands=reuse_integrands,
                 gl_chunk_size=gl_chunk_size,
@@ -1222,8 +1227,14 @@ class Expansion:
         propagator_cache_contract: str | None = None,
         contraction_backend: str = "ordered",
         contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
+        executor: str = "loky",
     ):
         from sft_wick.evaluate import _execution_options, _propagator_scope
+
+        if executor not in SWEEP_EXECUTORS:
+            raise ValueError(f"sweep executor must be 'loky' or 'threads'; got {shown(executor)}")
+        if executor == "threads":
+            _check_threaded_sweep(self.system, propagators, propagator_cache_bytes)
 
         execution = _execution_options(
             propagator_cache_bytes,
@@ -1251,6 +1262,7 @@ class Expansion:
                 seed=seed,
                 n_jobs=n_jobs,
                 evaluate_n_jobs=evaluate_n_jobs,
+                **({"executor": executor} if executor != "loky" else {}),
                 n_gauss=n_gauss,
                 reuse_integrands=reuse_integrands,
                 gl_chunk_size=gl_chunk_size,
@@ -1286,6 +1298,7 @@ class Expansion:
         gl_error=False,
         _lookup_cache=None,
         _execution=None,
+        executor="loky",
     ):
         from .result import SweepResult
         from sft_wick.evaluate import (
@@ -1356,7 +1369,8 @@ class Expansion:
             _check_axis(f"external_times_grid[{shown(k)}]", v)
 
         _check_sweep_columns(
-            pos_keys, et_keys, comp_cols, qmc_replicas=qmc_replicas, gl_error=gl_error,
+            pos_keys, et_keys, comp_cols, qmc_replicas=qmc_replicas,
+            gl_error="auto" if isinstance(n_gauss, _AutoGL) else gl_error,
         )
 
         # Flatten the Cartesian product to a list of grid-point tasks.
@@ -1440,6 +1454,8 @@ class Expansion:
 
         # Diagrams per grid point, for the progress bar's total.
         n_diag = len(tasks)
+        parallel = not sweep_runs_serially(n_jobs, len(grid_tasks))
+        threaded = parallel and executor == "threads"
         prepared = (
             self._prepare_sweep(
                 tasks,
@@ -1455,7 +1471,7 @@ class Expansion:
                     }
                 ),
             )
-            if reuse_integrands
+            if reuse_integrands or threaded
             else {}
         )
 
@@ -1491,26 +1507,44 @@ class Expansion:
                     else {"qmc_coupling_chunk_size": qmc_coupling_chunk_size}
                 ),
             )
+            if executor == "threads":
+                _require_gil_disabled()
             return positions, t_f, ext_times, comp, res
+
+        evaluate_point = _eval_grid_point
+        if threaded and method == "gauss_legendre":
+            from sft_wick._core.closed_forms import ClosedFormC
+            from ._sweep_temporal import _SweepTimeFactors
+
+            model = propagators.cache.c_value_fn
+            if (
+                type(model) is ClosedFormC
+                and model.temporal_kind == "exponential"
+                and model.sigma2 is None
+            ):
+                evaluate_point = partial(_SweepTimeFactors(model).run, _eval_grid_point)
 
         from sft_wick.progress import progress_bar
 
         desc = f"sweep ({len(grid_tasks)} grid points x {n_diag} diagrams)"
         with progress_bar(len(grid_tasks) * n_diag, desc, unit="diagram") as tick:
-            if sweep_runs_serially(n_jobs, len(grid_tasks)):
+            if not parallel:
                 # Sequential: bit-identical to the pre-refactor nested loops.
                 results = [_eval_grid_point(t, tick) for t in grid_tasks]
             else:
                 from joblib import Parallel, delayed
 
-                gen = Parallel(n_jobs=n_jobs, backend="loky", return_as="generator")(
-                    delayed(_eval_grid_point)(t) for t in grid_tasks
+                backend = "threading" if threaded else "loky"
+                gen = Parallel(n_jobs=n_jobs, backend=backend, return_as="generator")(
+                    delayed(evaluate_point)(t) for t in grid_tasks
                 )
                 results = []
                 for r in gen:
                     results.append(r)
                     tick(n_diag)
 
+        if isinstance(n_gauss, _AutoGL):
+            gl_error = "auto"
         rows = []
         replica_values = []
         fine_values = []
@@ -1551,6 +1585,8 @@ class Expansion:
                 fine_values.extend(value for _, value in res._refinement_rows)
                 for row in point_rows[len(res.per_diagram):]:
                     row["error_kind"] = "exact_zero"
+                    if gl_error == "auto":
+                        row.update(n_gauss_used=0, n_gauss_checked=0)
                     if gl_error == "enhanced":
                         row["gl_delta"] = 0.0
                     fine_values.append(empty_refinement)
@@ -1576,6 +1612,11 @@ class Expansion:
             seed=seed if qmc_replicas is not None else None,
             _replica_rows=tuple(zip(rows, replica_values)),
             _refinement_rows=tuple(zip(rows, fine_values)),
+            _method=method,
+            _vertex_degrees={
+                (order, diagram_index): _vertex_degree(diagram.coupling_sum, self._vertex_aliases)
+                for order, diagram_index, _, diagram in tasks
+            },
         )
 
     # --------------------------------------------------------------- #
@@ -1603,7 +1644,7 @@ class Expansion:
         :meth:`SweepResult.totals` then raised ``KeyError`` after the
         propagators and the sweep had run.
         """
-        if self.target == "connected":
+        if self.target != "moment":
             return list(orders_list)
         return [order for order in orders_list if not self.dts_by_order[order]]
 
@@ -1641,7 +1682,7 @@ class Expansion:
                     tasks.append((order, i, vtype, dt))
         absent = sorted(set(vtype_filter or ()) - present)
         possible = None
-        if absent and self.target == "connected":
+        if absent and self.target != "moment":
             possible = self._possible_labels(orders)
             absent = [lbl for lbl in absent if lbl not in possible]
         if absent:
@@ -1737,6 +1778,35 @@ class Expansion:
 # =========================================================================
 
 
+def _vertex_degree(expr, aliases) -> tuple[tuple[str, int], ...] | None:
+    """The common named-vertex multidegree of the coupling monomials."""
+
+    def degree(node):
+        if isinstance(node, Symbol):
+            name = node.name if aliases is None else aliases.get(node.name, node.name)
+            return Counter() if name is None else Counter({name: 1})
+        if isinstance(node, Product):
+            result = Counter()
+            for factor in node.factors:
+                next_degree = degree(factor)
+                if next_degree is None:
+                    return None
+                result.update(next_degree)
+            return result
+        if isinstance(node, Sum):
+            terms = iter(node.terms)
+            common = degree(next(terms, None))
+            if common is None or any(degree(term) != common for term in terms):
+                return None
+            return common
+        if isinstance(node, (SumOverIndex, IntegralOver)):
+            return degree(node.body)
+        return Counter()
+
+    result = degree(expr)
+    return None if result is None else tuple(sorted(result.items()))
+
+
 def count_cross_group_c(dt) -> int:
     """Number of C propagators whose endpoints land in distinct
     direction groups (same helper as
@@ -1792,6 +1862,60 @@ def nested_jobs(expand_jobs, sweep_jobs) -> bool:
     """Whether two parallel layers would nest: joblib's loky backend has no
     nested process pools."""
     return int(expand_jobs) != 1 and int(sweep_jobs) != 1
+
+
+class _ThreadedSweepUnavailable(ValueError):
+    """The selected workflow cannot run as a threaded sweep."""
+
+
+def _require_gil_disabled() -> None:
+    if getattr(sys, "_is_gil_enabled", lambda: True)():
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires free-threaded Python with the GIL "
+            "disabled. Use executor='loky' if an extension such as pynauty "
+            "has enabled the GIL."
+        )
+
+
+def _check_threaded_sweep(system, propagators, cache_bytes) -> None:
+    from sft_wick.evaluate import PropagatorCache, PropagatorModel
+    from ._propagator_identity import (
+        _native_translation_model, native_closed_form_identity, native_propagator_identity,
+    )
+    from .propagators import Propagators
+
+    _require_gil_disabled()
+    if cache_bytes:
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' cannot share propagator_cache_bytes across workers"
+        )
+    cache = propagators.cache if type(propagators) is Propagators else None
+    if (
+        type(cache) is not PropagatorCache
+        or type(cache.model) is not PropagatorModel
+        or not _native_translation_model(cache.model)
+        or native_propagator_identity(system) is None
+        or native_closed_form_identity(cache.c_value_fn) is None
+        or any(callable(value) for value in system.build_coupling_values().values())
+        or any(
+            name in vars(cache)
+            for name, method in vars(PropagatorCache).items()
+            if callable(method)
+        )
+    ):
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires native translational propagators and static couplings"
+        )
+    if propagators.is_lazy or any(
+        value is not None for value in (
+            cache._lazy_translation, cache._lazy_rotation, cache._lazy_general,
+        )
+    ):
+        raise _ThreadedSweepUnavailable(
+            "executor='threads' requires non-lazy propagators because rounded "
+            "spatial keys use the first requested coordinates. Use a full C "
+            "table, closed-form C, or executor='loky'."
+        )
 
 
 def sweep_runs_serially(n_jobs, n_points: int) -> bool:

@@ -26,8 +26,8 @@ system:
   # over the narrow kernel are done inside the callable, so the FK
   # diagrams' outer integral is one-dimensional and converges to 1e-4
   # with 32 Gauss-Legendre nodes at every t.  The raw kernel
-  # (``k3_coupling.py``) with the 4-D tensor rule this config used to
-  # specify (n_gauss = 8) is 44 % high at t = 15 and 46 % low at t = 50.
+  # (``k3_coupling.py``) with the former unsplit 4-D rule at 8 nodes
+  # was 44 % high at t = 15 and 46 % low at t = 50.
   nonlocal_vertices:
     - name: K
       order: 3

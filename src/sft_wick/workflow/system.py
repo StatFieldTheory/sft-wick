@@ -10,7 +10,8 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Any, Callable, Iterable
+from pathlib import Path
+from typing import Any, Callable, Generator, Iterable
 
 import numpy as np
 
@@ -24,7 +25,7 @@ from sft_wick.evaluate import (
 from sft_wick._c_table_certificate import DEFAULT_TABLE_RTOL
 from sft_wick.fields import Field, FieldOperator
 from sft_wick.indices import literal_component
-from sft_wick.perturbation import check_distinct_external_labels
+from sft_wick.perturbation import DiagramTerm, check_distinct_external_labels
 from sft_wick.vertices import Vertex
 
 from ._messages import shown
@@ -66,6 +67,38 @@ _OFFDIAG_RTOL = 1e-12
 
 # Bump when the meaning of the symbolic expansion cache payload changes.
 _EXPANSION_KEY_SCHEMA = "sft-wick-expansion/1"
+
+def _limit_noise_power(result, maximum):
+    """Select one view of the full symbolic and numeric expansion."""
+    from sft_wick.perturbation import (
+        PerturbativeResult,
+        _diagram_expression,
+        _expression_sum,
+    )
+
+    terms_by_order, infos_by_order, expressions = {}, {}, {}
+    for order, expression in result.order_terms.items():
+        terms = result.diagram_terms(order)
+        selected = [term for term in terms if term.noise_power <= maximum]
+        terms_by_order[order] = selected
+        infos_by_order[order] = [
+            info for info in result.diagrams_by_order[order]
+            if len(info.pairing) - len(info.vertex_instances)
+            - sum(op.is_response for op in info.observable_ops) <= maximum
+        ]
+        expressions[order] = (
+            expression if len(selected) == len(terms)
+            else _expression_sum(_diagram_expression(term) for term in selected)
+        )
+    total = (
+        result.total if expressions == result.order_terms
+        else _expression_sum(expressions.values())
+    )
+    return PerturbativeResult(
+        expressions, total, infos_by_order, terms_by_order,
+        target=result.target, certificate=result.certificate,
+    )
+
 
 _DIAG_R_REFUSAL = (
     "R(t, t') of this system has off-diagonal component entries (a dense "
@@ -152,6 +185,38 @@ def _first_offdiagonal(fn: Callable, arg_sets: Iterable[tuple]) -> tuple | None:
         except Exception:  # noqa: BLE001 (a user callable)
             continue
     return None
+
+
+def _variational_rates(value, n_components: int, name: str) -> np.ndarray:
+    values = np.asarray(value)
+    if values.ndim > 1 or values.size not in (1, n_components):
+        raise ValueError(f"{name} must be a scalar or have one rate per component")
+    if values.dtype.kind not in "iuf":
+        raise ValueError(f"{name} must contain finite real rates")
+    values = np.broadcast_to(values, (n_components,)).astype(float)
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"{name} must contain finite real rates")
+    return values
+
+
+@dataclass(frozen=True)
+class _ShiftedRates:
+    gamma: np.ndarray | Callable
+    omega: np.ndarray | Callable
+    n_components: int
+
+    def _shift(self, t):
+        if callable(self.omega):
+            return _variational_rates(self.omega(t), self.n_components, "omega")
+        return self.omega
+
+    def __call__(self, t):
+        bare = self.gamma(t) if callable(self.gamma) else self.gamma
+        return _variational_rates(bare, self.n_components, "gamma") + self._shift(t)
+
+    def counterterm(self, _positions, times):
+        shifts = np.stack([self._shift(t) for t in times[0]])
+        return shifts[:, :, None] * np.eye(self.n_components)
 
 
 _REAL_SCALARS = (bool, int, float)
@@ -460,7 +525,9 @@ class System:
 
     @property
     def homogeneity(self) -> str:
-        """Inferred from the noise κ² spec (``'translation'`` / …)."""
+        """Spatial symmetry of the noise used to choose a covariance table."""
+        if getattr(self.noise.sigma2, "homogeneity", None) == "general":
+            return "general"
         return self.noise.kappa2.homogeneity
 
     @property
@@ -867,6 +934,50 @@ class System:
     # Public operations
     # --------------------------------------------------------------- #
 
+    def sensitivity(self, observable, params, *, orders, propagators, positions, t_final, **options):
+        """Integrate a single MSR insertion per named direction. See :mod:`sft_wick.sensitivity`."""
+        from sft_wick.sensitivity import sensitivity
+
+        return sensitivity(self, observable, params, orders=orders, propagators=propagators,
+                           positions=positions, t_final=t_final, **options)
+
+    def with_variational_shift(self, omega, *, vertex_name: str = "W_opt") -> System:
+        r"""Reorganise a diagonal drift without changing the physical SDE.
+
+        For a drift `-\gamma(t)\phi + F(\phi,t)`, the new bare rate is
+        `\gamma(t)+\Omega(t)` and the added rank-two local vertex is
+        `+\operatorname{diag}(\Omega(t))\phi`. They cancel at full strength.
+        Each original interaction and the compensating vertex counts as one
+        perturbation order in the shifted expansion.
+
+        ``omega`` accepts a real scalar, one rate per component, or a callable
+        that returns either at a time. Callable rates use the parent
+        :class:`DiagonalA` spline resolution and upper time bound, with the grid
+        starting at this system's ``t_min``.
+        """
+        linear = self._effective_linear
+        if not isinstance(linear, DiagonalA) or self.explicit_R is not None:
+            raise ValueError("a variational shift requires a DiagonalA response")
+        if any(vertex.already_R_contracted for vertex in self.nonlocal_vertices):
+            raise ValueError("use bare nonlocal cumulants when shifting the response")
+        n_components = self.n_components
+        bare = linear.gamma if callable(linear.gamma) else linear._float_rates()
+        if not callable(bare) and linear.is_iso_R:
+            bare = bare[:1]
+        shift = omega if callable(omega) else _variational_rates(omega, n_components, "omega")
+        shifted_rates = _ShiftedRates(bare, shift, n_components)
+        if callable(shift):
+            counterterm = LocalVertex(
+                vertex_name, shifted_rates.counterterm, rank=2, coupling_vectorized=True,
+            )
+        else:
+            counterterm = LocalVertex(vertex_name, np.diag(shift))
+        if callable(shift) or callable(bare):
+            linear = replace(linear, gamma=shifted_rates, t_min_cache=self.t_min)
+        else:
+            linear = replace(linear, gamma=bare + shift)
+        return replace(self, linear=linear, vertices=(*self.vertices, counterterm))
+
     def expand(
         self,
         observable: Iterable,
@@ -883,6 +994,7 @@ class System:
         target: str = "moment",
         certify: bool = False,
         routing: str = "enumerate",
+        max_noise_power: int | None = None,
     ) -> "Expansion":
         """Run the perturbative expansion and return an
         :class:`Expansion` object.
@@ -913,11 +1025,19 @@ class System:
             progress: progress-bar setting for the per-order expansion
                 (``True`` / ``False`` / callable / ``None`` = inherit);
                 see :mod:`sft_wick.progress`.
-            target: ``'moment'`` (default) or ``'connected'``. Each observable
+            target: ``'moment'`` (default), ``'connected'``, ``'self_energy'``, or
+                ``'skeleton'``. The latter two select two-point insertions with
+                both external R legs attached. Each observable
                 occurrence is one source insertion. Connected diagrams give
                 formal joint cumulants for the normalized causal Itô MSR
                 system; see :func:`~sft_wick.perturbation.compute_moment` for
                 normalization and source-correlator boundaries.
+            max_noise_power: With ``target='connected'``, keep terms whose
+                :attr:`~sft_wick.perturbation.DiagramTerm.noise_power` is at most
+                this non-negative integer. ``None`` selects the full result.
+                The cap acts on the completed symbolic expansion, including
+                cached expansions. A certificate describes the full expansion
+                before selection.
             routing: ``'enumerate'`` (default) or ``'multiplicity'``.
                 The latter averages interchangeable local legs, takes one
                 weighted term per typed topology class, and uses a separate
@@ -965,17 +1085,24 @@ class System:
         from sft_wick.progress import progress as _progress_scope
 
         from .cache import load_or_compute
-        from .expansion import Expansion, _order_selection
+        from .expansion import Expansion, _is_integer, _order_selection
 
         flag = "System.expand"
         response_phase = _flag(response_phase, "response_phase", flag)
         collect_topology = _flag(collect_topology, "collect_topology", flag)
-        diag_R = _flag(diag_R, "diag_R", flag)
-        diag_C = _flag(diag_C, "diag_C", flag)
-        iso_C = _flag(iso_C, "iso_C", flag)
-        iso_R = None if iso_R is None else _flag(iso_R, "iso_R", flag)
+        diagonals = self._expansion_diagonals(
+            diag_R, diag_C, iso_R, iso_C, flag
+        )
         certify = _flag(certify, "certify", flag)
         validate_routing(routing)
+
+        if max_noise_power is not None:
+            if not _is_integer(max_noise_power):
+                raise TypeError("max_noise_power must be a non-negative integer")
+            if max_noise_power < 0:
+                raise ValueError("max_noise_power must be a non-negative integer")
+            if target != "connected":
+                raise ValueError("max_noise_power requires target='connected'")
 
         # The rules of Expansion.evaluate: one integer is one order, and a
         # string, a float or a boolean raises ("02" used to give (0, 2)).
@@ -986,28 +1113,12 @@ class System:
                 "list of them, e.g. 2 or [0, 2]."
             )
         orders_list = list(selected)
-        iso_R_val = self.iso_R if iso_R is None else iso_R
-
-        # The operator path builds no DiagramTerm past order 0, and an order
-        # without diagrams evaluates to 0.
-        if not collect_topology and max(orders_list) > 0:
-            raise ValueError(_COLLECT_TOPOLOGY_REFUSAL)
-
-        # diag_R / diag_C collapse R and C onto their diagonals; a dense R
-        # or a component-mixing noise has entries off it.
-        if diag_R and not iso_R_val and self._r_offdiagonal():
-            raise ValueError(_DIAG_R_REFUSAL)
-        if diag_C and self._c_offdiagonal():
-            raise ValueError(_DIAG_C_REFUSAL)
-
-        obs_ops, obs_repr = _parse_observable(
-            observable,
-            self,
-            max(orders_list),
+        if cache_path is not None:
+            cache_path = Path(cache_path)
+        obs_ops, obs_repr, diagonals = self._prepare_expansion(
+            observable, max(orders_list), target, collect_topology, diagonals
         )
-        from sft_wick._connected import validate_target
-
-        validate_target(target, obs_ops)
+        diag_R, diag_C, iso_R_val, iso_C = diagonals
 
         action = self.build_action()
         aliases = self._mean_vertex_aliases()
@@ -1081,16 +1192,103 @@ class System:
                 refresh=certify,
             )
 
+        dts_by_order = payload["dts_by_order"]
+        raw_result = payload["raw_result"]
+        if max_noise_power is not None:
+            raw_result = _limit_noise_power(raw_result, max_noise_power)
+            dts_by_order = {o: raw_result.diagram_terms(o) for o in orders_list}
+
         return Expansion(
             system=self,
-            dts_by_order=payload["dts_by_order"],
+            dts_by_order=dts_by_order,
             orders=tuple(orders_list),
             observable_repr=obs_repr,
-            raw_result=payload["raw_result"],
+            raw_result=raw_result,
             target=target,
             diag_C=diag_C,
             _vertex_aliases=aliases,
+            _line_diagonals=diagonals,
         )
+
+    @staticmethod
+    def _expansion_diagonals(diag_R, diag_C, iso_R, iso_C, where):
+        diag_R = _flag(diag_R, "diag_R", where)
+        diag_C = _flag(diag_C, "diag_C", where)
+        iso_C = _flag(iso_C, "iso_C", where)
+        iso_R = None if iso_R is None else _flag(iso_R, "iso_R", where)
+        return diag_R, diag_C, iso_R, iso_C
+
+    def _prepare_expansion(self, observable, max_order, target, collect_topology, diagonals):
+        from sft_wick._connected import validate_target
+
+        if not collect_topology and max_order > 0:
+            raise ValueError(_COLLECT_TOPOLOGY_REFUSAL)
+        operators, description = _parse_observable(observable, self, max_order)
+        validate_target(target, operators)
+        # Inferring isotropy can sample a user-provided decay rate.
+        diag_R, diag_C, iso_R, iso_C = diagonals
+        if iso_R is None:
+            iso_R = self.iso_R
+        if diag_R and not iso_R and self._r_offdiagonal():
+            raise ValueError(_DIAG_R_REFUSAL)
+        if diag_C and self._c_offdiagonal():
+            raise ValueError(_DIAG_C_REFUSAL)
+        return operators, description, (diag_R, diag_C, iso_R, iso_C)
+
+    def iter_diagrams(
+        self,
+        observable: Iterable,
+        *,
+        order: int,
+        indices: Iterable[int] | None = None,
+        response_phase: bool = True,
+        collect_topology: bool = True,
+        iso_R: bool | None = None,
+        diag_R: bool = True,
+        diag_C: bool = True,
+        iso_C: bool = False,
+        cache_path: Any = None,
+        progress: Any = None,
+        target: str = "moment",
+        certify: bool = False,
+        routing: str = "multiplicity",
+    ) -> Generator[DiagramTerm, None, None]:
+        """Read one order in the same order as ``expand(...).diagrams(order)``
+        with the same routing and flags. Start a new iterator to replay.
+
+        Optional ``indices`` selects zero-based positions in this order. A
+        finite selection is read once, deduplicated and emitted in diagram
+        order. Positions past the final diagram are skipped. The native
+        stream scans the intervening topologies and constructs selected terms.
+
+        By default each weighted term is constructed when requested. Closing
+        the iterator discards the remaining work. Certification, an explicit
+        cache path, enumerated routing, or an initial mean require the complete
+        expansion before the first term can be read. Those calls use the
+        cache, progress and certificate rules of :meth:`expand`. To access
+        the certificate record or the raw symbolic result, use :meth:`expand`.
+        """
+        from ..ext.diagram_iteration import iter_diagrams
+
+        return iter_diagrams(
+            self, observable, order=order, indices=indices, response_phase=response_phase,
+            collect_topology=collect_topology, iso_R=iso_R, diag_R=diag_R, diag_C=diag_C,
+            iso_C=iso_C, cache_path=cache_path, progress=progress, target=target,
+            certify=certify, routing=routing,
+        )
+
+    def iter_batches(
+        self, observable: Iterable, *, order: int, batch_size: int = 256, **options: Any
+    ) -> Generator[tuple[DiagramTerm, ...], None, None]:
+        """Read :meth:`iter_diagrams` in tuples of at most ``batch_size`` terms.
+
+        Options are those of :meth:`iter_diagrams`. The last tuple may be
+        shorter. An empty order produces no batches. Release each batch after
+        consuming it to bound the number of live diagram terms.
+        """
+        from ..ext.diagram_iteration import iter_batches
+
+        return iter_batches(self, observable, order=order, batch_size=batch_size, **options)
 
     def propagators(
         self,
@@ -1190,6 +1388,11 @@ class System:
                 - ``'dblquad'``: adaptive Gauss-Kronrod, 10-250 ms / cell,
                   with no convergence check: a kernel far narrower than
                   the interval can come back wrong by any factor.
+
+                - ``'panel_recursion'`` builds the time table as a whole for
+                native nonnegative diagonal damping, supported separable
+                temporal kernels and optional constant white noise. See
+                :meth:`Propagators.build` for its numerical scope.
 
                 Ignored when a closed form is in use.  See
                 :doc:`/user_guide/workflow` "Choosing an integrator"

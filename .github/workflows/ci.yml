@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   test:
-    name: Tests (Python ${{ matrix.python-version }})
+    name: Tests (Python ${{ matrix.python-version }}${{ matrix.suffix }})
     runs-on: ubuntu-latest
     # A test that hangs, such as a canonical-key search that blows up in
     # process, would otherwise hold the job until GitHub's 6 h limit.
@@ -24,9 +24,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        include:
+          # Separate runner budgets for the two disjoint parts of Python
+          # 3.10's non-slow suite, which can time out on a single runner.
+          - python-version: '3.10'
+            markers: 'not slow and not heavy'
+          - python-version: '3.10'
+            suffix: ', heavy'
+            markers: 'not slow and heavy'
+          - python-version: '3.11'
+            markers: 'not slow'
+          - python-version: '3.12'
+            markers: 'not slow'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -35,12 +48,15 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      # pynauty has a wheel for CPython 3.12 on Linux x86_64 only, so on 3.10
-      # and 3.11 pip builds it from source with the runner's compiler.
+      # pynauty source builds use -march=native. Runners can have different
+      # CPU features, so discard local pynauty wheels from the restored cache.
+      # This leaves PyPI downloads and other local wheels in the cache.
       - name: Install package with dev and nauty extras
         run: |
           python -m pip install --upgrade pip
+          python -m pip cache remove pynauty
           pip install -e ".[dev,nauty]"
+          python -c "import pynauty; pynauty.certificate(pynauty.Graph(1))"
 
       # The same tests have taken up to three times as long on one runner as
       # on another, so the log records which CPU ran them.
@@ -48,13 +64,15 @@ jobs:
         run: lscpu
 
       - name: Run test suite
-        # -m 'not slow' adds the heavy tests that the local default leaves
-        # out; worksteal keeps the long tests from piling up on one worker.
+        # Every Python version runs both regular and heavy correctness
+        # tests; worksteal spreads long tests across the workers in each job.
         # A test that needs pynauty fails here instead of being skipped when
         # pynauty does not import.
         env:
           SFT_WICK_REQUIRE_PYNAUTY: "1"
-        run: pytest tests/ -v -m "not slow" -n auto --dist worksteal --durations=25
+          SFT_WICK_EVALUATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TEST_MARKERS: ${{ matrix.markers }}
+        run: pytest tests/ -v -m "$TEST_MARKERS" -n auto --dist worksteal --durations=25
 
   # compute_moment_numerical without the nauty extra: canonical="auto" takes
   # the built-in canonicaliser.  The canonical-key tests, the canonical-form
@@ -192,8 +210,70 @@ jobs:
           print("compute_moment_numerical OK with", method.label, counts)
           EOF
 
+      - name: Export a response diagram from the installed wheel
+        run: |
+          cd "$RUNNER_TEMP"
+          /tmp/smoke/bin/python -I - <<'PYTHON'
+          import json
+          from pathlib import Path
+          from sft_wick import Action, Field, compute_moment
+          from sft_wick.ir import to_ir
+
+          phi, psi = Field("phi", "physical"), Field("psi", "response")
+          term, = compute_moment([phi("x"), psi("y")], Action([]), order=0).diagram_terms(0)
+          record = to_ir(term, t_min=0.2, t_final=1.0, external_times={"x": 2.0},
+                         integrate_over=["y"], n_components=1, iso_R=True, iso_C=False)
+          Path("response.json").write_text(json.dumps(record), encoding="utf-8")
+          PYTHON
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wickir-wheel-record
+          path: ${{ runner.temp }}/response.json
+          if-no-files-found: error
+
       - name: Upload distribution artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dist-ci
           path: dist/
+
+  wickir-eval-isolated:
+    needs: build
+    name: Isolated WickIR second evaluator (NumPy only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install NumPy and pytest only (no sft-wick, no scipy)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy>=1.24" "pytest>=7.0"
+
+      - name: Verify sft_wick and scipy are absent
+        run: |
+          python - <<'EOF'
+          import importlib.util
+
+          for mod in ("sft_wick", "scipy", "sympy"):
+              assert importlib.util.find_spec(mod) is None, f"{mod} must not be importable"
+          print("isolated environment verified: numpy + stdlib only")
+          EOF
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wickir-wheel-record
+          path: ${{ runner.temp }}/wickir
+
+      - name: Run standalone tests and replay the wheel's JSON in isolation
+        env:
+          WICKIR_WHEEL_RECORD: ${{ runner.temp }}/wickir/response.json
+        run: |
+          pytest -v -o pythonpath=. tests/test_wickir_eval_standalone.py tests/test_wickir_eval_records.py tests/test_wickir_eval_quadrature.py
+          pytest -v -o pythonpath=. tests/test_validation_imports.py -k "VI5 or VI6 or VI7"

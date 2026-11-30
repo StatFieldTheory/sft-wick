@@ -841,6 +841,7 @@ _SWEEP_VALUES = {
     "qmc_heavy_tail": True,
     "seed": 5,
     "n_jobs": 2,
+    "executor": "threads",
     "n_gauss": 6,
     "external_times_grid": {"x": [1.1], "y": [0.9]},
     "reuse_integrands": True,
@@ -889,27 +890,23 @@ def test_YC10_every_sweep_key_is_accepted_and_read(tmp_path):
     assert _SWEEP_KEYS == fields | {"component_tuples"}
     required = {"positions_grid", "t_final_grid", "component_tuples",
                 "component_pairs"}
-    assert set(_SWEEP_VALUES) | {"gl_error"} == _SWEEP_KEYS - required
+    fixed_gl = {"method": "gauss_legendre", "n_gauss": 6, "gl_error": True}
+    auto_gl = {"method": "gauss_legendre", "n_gauss": "auto", "gl_tol": 1e-5}
+    assert set(_SWEEP_VALUES) | fixed_gl.keys() | auto_gl.keys() == _SWEEP_KEYS - required
 
-    cfg = _base_config()
-    cfg["sweep"].update(_SWEEP_VALUES)
     path = tmp_path / "c.yaml"
-    path.write_text(yaml.safe_dump(cfg))
-    loaded = load_workflow_config(path).sweep
     default = SweepConfig(positions_grid={}, t_final_grid=[],
                           component_pairs=[])
-    for key, value in _SWEEP_VALUES.items():
-        assert getattr(default, key) != value, key
-        assert getattr(loaded, key) == value, key
-
-    cfg = _base_config()
-    cfg["sweep"]["component_pairs"] = cfg["sweep"].pop("component_tuples")
-    cfg["sweep"].update(method="gauss_legendre", n_gauss=6, gl_error=True)
-    path.write_text(yaml.safe_dump(cfg))
-    loaded = load_workflow_config(path).sweep
-    assert loaded.component_tuples == [(0, 0), (0, 1), (1, 1)]
-    assert default.gl_error is False
-    assert loaded.gl_error is True
+    for values in (_SWEEP_VALUES, fixed_gl, auto_gl):
+        cfg = _base_config()
+        cfg["sweep"]["component_pairs"] = cfg["sweep"].pop("component_tuples")
+        cfg["sweep"].update(values)
+        path.write_text(yaml.safe_dump(cfg))
+        loaded = load_workflow_config(path).sweep
+        assert loaded.component_tuples == [(0, 0), (0, 1), (1, 1)]
+        for key, value in values.items():
+            assert getattr(default, key) != value, key
+            assert getattr(loaded, key) == value, key
 
 
 # ---------------------------------------------------------------------------

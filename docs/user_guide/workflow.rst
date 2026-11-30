@@ -402,6 +402,66 @@ simplifications when R or C has off-diagonal entries), and
 ``propagators.diag_C: false``, so the tables hold every ``C_ab``.  Every
 ``sweep.method`` evaluates a matrix R.
 
+Tabulated scalar response
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use :class:`~sft_wick.workflow.specs.TabulatedR` as ``System.linear`` when a
+positive, one-dimensional amplitude determines the retarded response. For
+example, ``sw.TabulatedR(time_nodes, amplitudes)`` interpolates the log of
+the amplitude against log time. It evaluates the squared ratio of the
+earlier to the later amplitude and returns zero at equal or reversed times.
+The callable accepts scalar times and broadcastable arrays.
+
+The spec copies the input table and exposes its SHA-256 ``digest``. To
+change the data, construct a new spec such as
+``sw.TabulatedR(linear.t_grid, updated_amplitudes)``. A ``cache_path`` can
+reuse the R and C tables when the noise is also a native separable spec
+and C uses the built-in calculation.
+
+Tabulated covariance
+~~~~~~~~~~~~~~~~~~~~
+
+Pass ``c_closed_form=sw.TabulatedC(time_nodes, covariance)`` to
+``System.propagators`` to look up a complete, time-only C directly.
+Supply ``(n, n)`` samples for a scalar field or ``(n, n, N, N)`` for
+components, with symmetry under simultaneous time and component exchange. The grid must
+cover the integration interval. Set ``diag_C=False`` in both expansion
+and propagator construction when the covariance mixes components.
+
+:class:`~sft_wick.workflow._tabulated_covariance.TabulatedC` stores the
+equal-time blocks separately. It interpolates them linearly and uses
+triangular interpolation in time-diagonal cells. The table includes any
+initial covariance. For a native response and noise, ``cache_path``
+reuses the lookup by the content digest of the table.
+
+YAML input files
+^^^^^^^^^^^^^^^^
+
+In a workflow YAML file, select the response and covariance with these
+settings::
+
+   system:
+     linear:
+       type: tabulated
+       path: tables/response.npz
+       method: log_cubic
+   propagators:
+     t_max: 2.0
+     c_table:
+       path: tables/covariance.npz
+       method: linear
+
+Both input paths are relative to the YAML file. In each NPZ archive,
+``t_grid`` holds the time nodes and ``values`` holds the response's
+one-dimensional amplitude or the sampled covariance blocks. For example,
+``np.savez(path, t_grid=times, values=samples)`` writes either table.
+Each config load reads a single snapshot of the two arrays.
+
+The covariance table selects direct lookup. Use it with the default
+``c_closed_form: auto`` and no C module. Set ``propagators.diag_C: false``
+for cross-component covariance. The CLI reports the resolved input paths
+under ``validate --print-resolved``.
+
 Dynamic coupling (spacetime-dependent κ^(m))
 --------------------------------------------
 
@@ -767,9 +827,11 @@ the pieces are added.  Three kinds of pair are split:
   the diagram, for a jump in its first, second or third derivative across
   ``t1 = t2`` and for a smooth C too narrow across the diagonal for a
   32-node rule, at any width of a ridge on the diagonal.  The probe costs
-  about 780 calls (two for a batched callable) per pair of points and per
-  ``t_final``, and per grid point of a sweep with ``n_jobs > 1``, and
-  ``has_diagonal_kink`` skips it.  A callable that raises on it is split.  It
+  up to 780 samples for two free clocks. For a fixed clock, it samples the
+  actual fixed ordinate over the interval accessible to the other leg.
+  Results are cached by interval, fixed ordinate, moving axis and spatial
+  positions. Parallel diagram workers receive the parent cache's decisions.
+  Setting ``has_diagonal_kink`` skips the probe.  A callable that raises on it is split.  It
   does not see a cusp below about 1e-6 of the size of C on a C of order-one
   curvature over the range, a pulse of noise narrower than about 1e-3 of the
   range that lies between its five times, or a feature that vanishes on the
@@ -777,7 +839,23 @@ the pieces are added.  Three kinds of pair are split:
 * two time arguments of a coupling callable that declares
   ``has_coincident_time_kinks = True``, meaning that it is kinked wherever
   two of its time arguments coincide, for example through a ``min`` over
-  them.
+  them. Without a declaration the deterministic integrators probe each
+  accessible pair at the actual leg positions and warn when they add a cut.
+  They compare finite differences on both sides of the crossing at a sequence
+  of smaller steps. Other pinned times, aliases and fixed delays are preserved.
+  The probe samples each feasible ordering of all leg clocks on the
+  coincidence plane until it detects a jump. Its interior samples span every
+  free clock direction, including those of companions on the same side of
+  the tie. For a free tied clock, 16 evenly spaced interior times cover its
+  accessible interval in each ordering. A window wider than one eighth of
+  this interval contains at least two of those times. The samples also
+  include its midpoint and are paired under time reversal. It reads up to five tensor rows
+  per stencil in batches bounded by ``gl_chunk_size``. Above 256 feasible
+  orderings per pair it requests a declaration. A failing callback or a time
+  origin too large to resolve three consecutive steps raises an error naming
+  the pair. A closed-form C with an unresolved clock stencil uses a diagonal cut.
+  Set the attribute to ``False`` for a known smooth coupling. Finite sampling
+  can miss a weak jump or one active only in a small part of the plane.
 
 Each of the three can also put the kink between an integration time and an
 external point pinned at its own time (``external_times``, or ``t_final``
@@ -794,9 +872,8 @@ Splitting one kink can expose another: a piece bounds a variable by
 parent takes the same cut.  The split therefore repeats until no pair and
 no cut is left.
 
-The package cannot see inside a callable, so the last two are declared on
-the callable object, for example as a class attribute of a frozen
-dataclass::
+Declare a known kink on the callable to skip numerical probing, for example
+as a class attribute of a frozen dataclass::
 
    @dataclass(frozen=True)
    class RawKappa3:
@@ -990,7 +1067,7 @@ Every config has five top-level blocks (``output`` is optional):
    expand: {...}        # diagram enumeration: observable, orders, flags
    propagators: {...}   # C-cache build: t_max, grid, c_method, hooks
    sweep: {...}         # numerical evaluation: grid, integrator, parallel
-   output: [...]        # optional: emit table / npz / plot artefacts
+   output: [...]        # optional: emit table / npz / plot / resummed outputs
 
 Annotated full example
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1089,7 +1166,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
    # ============================================================
    expand:
      observable: ["phi_a(x)", "phi_b(y)"]   # required: a list of operators
-     orders:     [0, 2]                     # required: a list, or one integer
+     orders:     [0, 1, 2]                  # required: consecutive from zero for resummed output
      target:            moment   # 'moment' | 'connected' (connected_targets.rst)
      routing:           enumerate  # 'enumerate' | 'multiplicity'
      response_phase:    true     # show (-i)^n_response in symbolic output (MSR)
@@ -1123,11 +1200,12 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      c_closed_form:           auto
      c_closed_form_module:    null   # ./c_closed_form.py
      c_closed_form_attr:      C_fn   # callable name in the module
+     c_table:                 null   # or {path: covariance.npz, method: linear}
      c_closed_form_only:      null   # automatic selection (true = direct, false = table)
      c_closed_form_vectorized: false # batched c_fn returns (n, N, N)
 
      # quadrature for the inner ∫ R κ² R when no closed form is given
-     c_method:           auto         # 'auto' | 'dblquad' | 'gauss_legendre'
+     c_method:           auto         # 'auto' | 'dblquad' | 'gauss_legendre' | 'panel_recursion'
      c_n_gauss:          20           # GL nodes/dim under 'gauss_legendre'; start under 'auto'
      table_rtol:         1.0e-6       # sampled C-table tolerance; null allows unchecked interpolation
 
@@ -1183,8 +1261,9 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      qmc_replicas:     null            # optional independent scrambles
      qmc_heavy_tail:   false           # optional weight-concentration check
      seed:             42              # Sobol seed (QMC paths only)
-     n_gauss:          8               # GL nodes/dim (gauss_legendre only)
-     gl_error:         false           # optional convergence difference at n_gauss + 4
+     n_gauss:          8               # GL nodes per dimension or 'auto'
+     gl_tol:           null            # positive relative tolerance with n_gauss: auto
+     gl_error:         false           # convergence difference at n_gauss + 4 for fixed order
      gl_chunk_size:    4096            # GL nodes per batch; null = eager grid
      qmc_coupling_chunk_size: null     # opt-in dynamic coupling batches only
      reuse_integrands: false           # opt-in static preparation per component tuple
@@ -1199,6 +1278,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
 
      n_jobs:           1               # parallel over grid points
                                        # (mutually exclusive with expand.n_jobs > 1)
+     executor:         loky            # 'loky' | 'threads'
 
    # ============================================================
    # output: optional artefact emitters (list of plugins)
@@ -1207,6 +1287,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      - {type: table, format: markdown, path: results.md}
      - {type: npz,   path: results.npz}
      - {type: plot,  path: result.png, x: y, y: value, hue: order, facet_col: t_final}
+     - {type: resummed, epsilon: 0.1, ray: {F: 1}, path: result.json}
 
 Section reference: ``system``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1397,7 +1478,7 @@ Section reference: ``expand``
    * - ``target``
      - ``str``
      - ``"moment"``
-     - ``"moment"`` or ``"connected"``, which keeps the incidence-connected diagrams; see :doc:`connected_targets`
+     - ``"moment"``, ``"connected"``, ``"self_energy"``, or ``"skeleton"``. The latter two select two-point self-energy insertions. See :doc:`connected_targets`.
 
 .. _two-time-observables:
 
@@ -1543,7 +1624,7 @@ Section reference: ``propagators``
    * - ``c_method``
      - ``str``
      - ``"auto"``
-     - Quadrature for the inner :math:`\int R\kappa^2 R`, used only when no closed form applies. ``"auto"`` (default) is Gauss-Legendre with the node count refined from ``c_n_gauss`` until the rule is converged at 23 probe cells of the table, for user callables too; ``"gauss_legendre"`` forces fixed-``c_n_gauss`` GL (18-100× faster on piecewise-analytic κ²) and ``"dblquad"`` forces the adaptive rule, with no convergence check. See :ref:`integrator-choice` below
+     - Quadrature for the inner :math:`\int R\kappa^2 R`, used only when no closed form applies. ``"auto"`` (default) is Gauss-Legendre with the node count refined from ``c_n_gauss`` until the rule is converged at 23 probe cells of the table, for user callables too; ``"gauss_legendre"`` forces fixed-``c_n_gauss`` GL (18-100× faster on piecewise-analytic κ²) and ``"dblquad"`` forces the adaptive rule, with no convergence check. ``"panel_recursion"`` builds the time table as a whole for native separable kernels and nonnegative diagonal damping. See :ref:`integrator-choice` below
    * - ``c_n_gauss``
      - ``int``
      - ``20``
@@ -1710,17 +1791,25 @@ Section reference: ``sweep``
      - ``42``
      - Sobol seed (QMC paths only); ``null`` draws an unseeded sequence
    * - ``n_gauss``
-     - ``int``
+     - ``int`` or ``"auto"``
      - ``8``
      - GL nodes per dimension (``method: gauss_legendre`` only). Cost scales as ``n_gauss^d`` per consistent order of the kinked time pairs (2 for one pair, up to ``k!`` for ``k`` mutually unordered times; see :ref:`integrator-choice`)
    * - ``n_jobs``
      - ``int``
      - ``1``
      - Parallelise across grid points (``-1`` = all cores). Mutually exclusive with ``expand.n_jobs > 1``
+   * - ``executor``
+     - ``"loky"`` or ``"threads"``
+     - ``"loky"``
+     - Use processes or threads for grid points. Threads require a free-threaded Python with the GIL disabled, native non-lazy translational propagators, and static couplings. Use a closed-form C or a full C table, and leave ``propagator_cache_bytes`` disabled. Use an isolated environment if an optional extension enables the GIL on import
    * - ``gl_chunk_size``
      - positive ``int`` or ``null``
      - ``4096``
      - Maximum GL nodes per batch. A grid of at most this many nodes is the eager grid; a larger one is generated and evaluated in blocks, including every causal/kink piece. ``null`` keeps the eager grid at any size. Used only with ``method: gauss_legendre``; see :ref:`gl-batch-memory`
+   * - ``gl_tol``
+     - positive float or ``null``
+     - ``null`` (uses ``1e-4`` in auto mode)
+     - Relative integration tolerance for each diagram with ``n_gauss: auto``.
    * - ``gl_error``
      - ``bool`` or ``"enhanced"``
      - ``false``
@@ -1728,7 +1817,7 @@ Section reference: ``sweep``
    * - ``reuse_integrands``
      - ``bool``
      - ``false``
-     - Prepare static coupling tensors and spatial analysis once per component tuple within this sweep. Dynamic diagrams keep the ordinary preparation path. See below for the memory trade-off
+     - Prepare static coupling tensors and spatial analysis once per component tuple within this sweep. Dynamic diagrams keep the ordinary preparation path. The thread executor always prepares once and can reuse the temporal part of a native purely colored OU covariance within the sweep. See below for the memory trade-off
    * - ``qmc_coupling_chunk_size``
      - positive ``int`` or ``null``
      - ``null``
@@ -1936,6 +2025,46 @@ unchanged.
 Checking convergence with Gauss-Legendre refinement
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Set ``sweep.n_gauss: auto`` with ``method: gauss_legendre`` for per-diagram
+control. The optional ``gl_tol`` is a positive relative tolerance (default
+:math:`10^{-4}`). The rule concentrates nodes near both ends of each causal
+interval and includes the Jacobian in the weights. Three successive rules
+use the same integration domain and kink partitions. To return the middle
+value, the differences must contract and twice the last absolute change plus
+roundoff must meet the tolerance.
+
+The independent check covers the whole integral. With one or two independent
+times it uses a composite rule with 512 nodes per time axis. In three or
+more dimensions the evaluator can instead compare against analytic integration
+for eligible native models with static couplings, diagonal response and
+exponential noise, when the expansion fits its work limit. Other diagrams
+use two-point GL in 96 equal panels per axis. In three dimensions the
+observed decrease must exceed roundoff and account for the discrepancy
+between rules. At four or more independent
+times that numerical check alone exceeds the supported budget, so auto
+declines a nonzero result if it cannot obtain an analytic comparison.
+Both discrepancies and arithmetic roundoff enter the estimated absolute error.
+
+Each causal piece must have sufficient floating-point resolution on its
+physical clocks. A narrow piece at a large absolute time may have no
+representable interior time. Shift the model and observation times to a
+local origin in that case. The numerical error estimate is empirical. A
+sufficiently localized feature can fall between the nodes of both rules.
+Accuracy of the supplied propagators is a separate input.
+
+Each diagram reports ``error_kind="gl_auto"``, its absolute ``error``,
+``n_gauss_used`` for the returned value, and ``n_gauss_checked`` for its
+finer whole-diagram refinement order. The interior resolution check uses
+additional nodes. Sums and aggregated error plots add the absolute diagram
+errors in each group. A diagram with no
+integration variables reports zero for both node counts. A diagram that
+would exceed 24 million evaluation points across refinements, checks and
+kink pieces, or exhausts the rule sequence through order 108, raises a
+convergence error.
+The adaptive rule reserves each batch before evaluation and limits it to
+at most 4096 points. When all sampled
+values vanish, it requires evidence of an empty domain or a zero coupling.
+
 Set ``sweep.gl_error: true`` in YAML or pass ``gl_error=True`` to
 ``Expansion.evaluate`` or ``Expansion.sweep`` with
 ``method="gauss_legendre"``. The same domains and kink partitions are
@@ -2054,7 +2183,7 @@ samples than a large production run and do not certify its memory peak.
 Section reference: ``output`` (optional list of plugins)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Each list entry is a ``{type: <kind>, path: ..., ...}`` dict. Three kinds today:
+Each list entry is a mapping with a ``type`` and type-specific fields.
 
 .. code-block:: yaml
 
@@ -2063,9 +2192,52 @@ Each list entry is a ``{type: <kind>, path: ..., ...}`` dict. Three kinds today:
      - {type: npz,    path: results.npz}                       # raw arrays
      - {type: plot,   path: result.png,
         x: y, hue: order, facet_col: t_final}                  # matplotlib facet grid
+     - {type: resummed, epsilon: 1.0, ray: {F: 1}, path: result.json}
 
 ``npz`` and ``plot`` entries require ``path``, and ``plot`` requires
-``x``; both are checked when the file is loaded, before the sweep runs.
+``x``. A ``resummed`` entry requires ``epsilon``, the expansion
+parameter at which to evaluate the series. All three requirements are
+checked when the file is loaded.
+
+Series diagnostics and resummation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The resummed output writes one Borel–Padé estimate per sweep point. It
+includes the band, the contributing approximants, their pole diagnostics,
+and the reason for a refusal when the data do not support a value. The
+ordinary table and the return value of ``run_workflow`` still contain
+perturbative coefficients.
+
+Supply consecutive perturbative orders starting at zero. For
+Gauss–Legendre, enable ``sweep.gl_error`` or set
+``sweep.n_gauss: auto`` to get coefficient error estimates from
+quadrature refinement. By default the perturbative order is the power
+of ``epsilon``. A sweep with multiple named vertices requires a ray.
+For example, ``{F: 1, K: 2}`` multiplies the configured bare
+tensors by ``epsilon`` and ``epsilon**2`` respectively. Each occurrence
+counts. Terms beyond the largest power fully determined by the sweep
+are omitted.
+
+In Python the same post-processing is available explicitly:
+
+.. code-block:: python
+
+   from sft_wick.resum import SeriesData, borel_pade, domb_sykes, optimal_truncation
+
+   data = SeriesData.from_sweep(sweep, key={"t_final": 2.0}, ray={"F": 1})
+   result = borel_pade(data, 1.0)
+   growth = domb_sykes(data)
+   truncated = optimal_truncation(data, 1.0)
+
+``SeriesData(coeffs, errors)`` also accepts direct coefficient arrays.
+Coefficients start at order zero and use the same convention as a
+polynomial in ``epsilon``. The band encloses the accepted approximants
+with their quadrature and pole ambiguities and includes a parametric
+bootstrap of supplied numerical errors. Pole diagnostics include narrow
+peaks from complex conjugate pairs close to the integration contour.
+The bootstrap assumes
+independent errors between coefficients. The band measures agreement
+under these diagnostics and need not cover unknown truncation bias.
 
 .. _integrator-choice:
 
@@ -2091,9 +2263,63 @@ Two layers in the pipeline run numerical quadrature:
    one evaluation per ``(positions, t_final, component_pair)``
    grid point.
 
+For a selected local diagram with static couplings, the Python extension
+``sft_wick.ext.treewidth.integrate_treewidth`` accepts a prepared
+``DiagramIntegrand`` and a cache with tabulated or closed-form covariance.
+Use ``System.iter_diagrams`` to read one order without constructing a
+full expansion. The extension eliminates time variables by graph width,
+splits each conditional integral at the retained times, and interpolates
+the resulting messages separately for each ordering within a panel.
+Refine the number of nodes or panels to check interpolation error. The
+``contraction_max_bytes`` option limits an individual message or working
+block. ``return_stats=True`` also reports the count of input propagator
+sample rows. The default sweep integration method is unchanged.
+
 For the integrator the choice is a trade-off: ``nquad`` adapts,
 ``gauss_legendre`` is faster on a smooth integrand.  For C ``auto`` checks
 the rule it takes, which ``dblquad`` does not.
+
+Choose ``propagators.c_method: panel_recursion`` to build the time table
+from the covariance of successive time intervals. It supports native
+``DiagonalA`` with nonnegative constant or spline-interpolated rates,
+separable OU, Gaussian, Matérn-3/2 or damped-cosine temporal noise, and
+optional constant white noise. Both lazy and explicit spatial grids use
+the same time-table builder. Explicit responses and custom time kernels
+can select ``auto`` or supply a closed form. A closed form takes precedence
+over the table method.
+
+If the time mesh cannot resolve the model within the panel budget, the
+build raises with guidance to increase ``n_grid_t`` or use a known closed
+form. The usual ``table_rtol`` still controls sampled interpolation error.
+Lazy time splines are cubic. For a coarse grid the interpolation error
+can require more nodes even when its physical samples are accurate.
+
+Positive CARMA compression is available through ``sft_wick.ext.carma``.
+For a native kernel, ``compress_temporal(temporal, tol=1e-8, max_modes=12)``
+returns a callable temporal kernel and a real stationary state-space
+representation. A conjugate pair and a double real pole both count as
+two states. The Gaussian fit bounds the absolute temporal covariance
+error over all lags and raises if it cannot certify the requested error.
+The Matérn-3/2 and damped-cosine paths recover their exact rational
+representations. Higher odd-derivative jumps are available even when the
+first derivative is continuous.
+
+Use the returned kernel with ``SeparableTranslation`` and give
+``System.propagators`` the callable from
+``compressed.covariance(gamma, spatial, t_min=..., sigma2=...)`` as its
+``c_closed_form``. Enable ``c_closed_form_vectorized=True`` for batched
+queries. The covariance callable supports constant nonnegative diagonal
+damping and optional constant matrix or scalar white noise.
+
+For custom tabulated spectra, ``compress_spectrum`` takes nonnegative
+angular frequencies and two-sided power spectral densities, plus an
+explicit positive frequency scale. Its stable rational continuation
+has a nonnegative spectrum. The final fit is checked at the supplied
+frequencies. Its maximum absolute spectral error divided by the sample
+peak is reported as ``sample_rel_error``. The fit raises if it cannot
+meet ``sample_rtol`` (default ``0.01``) within the mode budget. The
+unknown spectrum between samples and outside the supplied band is
+unconstrained.
 
 Choose ``sweep.method: exact`` for static couplings with constant diagonal
 drift, native exponential-temporal covariance and optional constant white
@@ -2105,6 +2331,28 @@ quadrature error is zero because there is no quadrature rule. Arithmetic still r
 Python, ``t_final=float("inf")`` gives the equal-time stationary limit
 when all drift decay rates are positive and all external times are fixed
 at the final time.
+
+For long damped histories, Python also offers a fixed-node rate-graded GL
+rule. It concentrates nodes near the causal upper bound of each time
+variable and uses the usual smooth pieces and their Jacobians.
+
+.. code-block:: python
+
+   from sft_wick.ext.graded_gl import RateGradedGL
+
+   result = expansion.evaluate(
+       propagators, positions=positions, t_final=100.0,
+       external_times={"x": 100.0, "y": 99.3},
+       method="gauss_legendre", n_gauss=RateGradedGL(30),
+   )
+
+The graded map applies to moments with closely spaced fixed physical
+times, static positive diagonal damping, and direct built-in exponential
+or Matérn-3/2 covariance without an initial covariance term. Short windows
+and unsupported geometry retain the same number of fixed GL nodes.
+Increase the node count in a second call to check convergence for a new
+model. Use elapsed time coordinates if the absolute clock cannot resolve
+the graded nodes.
 
 
 .. tip::
@@ -2125,9 +2373,8 @@ at the final time.
    or shows the jump to the probe) or a vertex with several ψ legs at one time
    kinks the integrand, and keeps exponential convergence.  A kink
    inside a coupling callable, such as a ``min`` over partner times in
-   an R-contracted cumulant, is split once the callable declares
-   ``has_coincident_time_kinks`` and keeps the algebraic rate
-   otherwise (see :ref:`declaring-kinks`).
+   an R-contracted cumulant, is split when declared by
+   ``has_coincident_time_kinks`` or found by the numerical probe (see :ref:`declaring-kinks`).
 
    GL is **not** the right tool for: (a) discontinuous
    integrands, (b) high-frequency oscillations (need Filon or

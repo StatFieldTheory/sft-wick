@@ -33,6 +33,7 @@ import re
 import sys
 import warnings
 import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from dataclasses import fields as _dc_fields
@@ -53,6 +54,7 @@ from sft_wick.evaluate import (
     _validate_gl_error,
     _validate_qmc_replicas,
 )
+from sft_wick._adaptive_gl import resolve_gl_order
 from sft_wick._c_table_certificate import DEFAULT_TABLE_RTOL, validate_table_rtol
 from sft_wick.progress import _FALSY, _TRUTHY, env_flag
 
@@ -61,6 +63,7 @@ from ._initial_state import InitialState
 from ._kramers_moyal import KramersMoyalVertex
 from ._grouped import GroupedVertex
 from ._markov_embedding import EmbeddedProcess, ErlangDelay, PronyMemory, embed_system
+from .expansion import SWEEP_EXECUTORS, _ThreadedSweepUnavailable, _require_gil_disabled
 from .propagators import _BUILTIN_C_OPTIONS
 
 # =========================================================================
@@ -115,6 +118,12 @@ class ExpandConfig:
 
 
 @dataclass(frozen=True)
+class _TableInput:
+    path: Path
+    spec: Any
+
+
+@dataclass(frozen=True)
 class PropagatorsConfig:
     t_max: float
     n_grid_t: int = DEFAULT_N_GRID_T
@@ -151,6 +160,7 @@ class PropagatorsConfig:
     #                       order-0 cross pair (a != b) collapses to 0
     #                       via the KroneckerDelta(a, b) inserted by
     #                       DiagramTerm.apply_diagonal.
+    c_table: _TableInput | None = None
 
 
 @dataclass(frozen=True)
@@ -170,7 +180,7 @@ class SweepConfig:
     #: Sobol seed; ``None`` (YAML ``null``) draws an unseeded sequence.
     seed: int | None = 42
     n_jobs: int = 1
-    n_gauss: int = 8  # used only when method='gauss_legendre'
+    n_gauss: int | Literal["auto"] = 8
     #: ``{point: [times]}`` pinning externals at UNEQUAL times, swept as a
     #: further Cartesian axis (mirrors ``positions_grid``).  Omit to pin every
     #: external that ``integrate_over`` does not sweep at ``t_final``, which
@@ -189,6 +199,8 @@ class SweepConfig:
     qmc_replicas: int | None = None
     qmc_heavy_tail: bool = False
     gl_error: bool | Literal["enhanced"] = False
+    gl_tol: float | None = None
+    executor: Literal["loky", "threads"] = "loky"
 
     @property
     def component_tuples(self) -> list:
@@ -198,7 +210,7 @@ class SweepConfig:
 
 @dataclass(frozen=True)
 class OutputConfig:
-    type: str  # "table" | "npz" | "plot"
+    type: str  # "table" | "npz" | "plot" | "resummed"
     path: Any = None
     # Type-specific:
     format: str = "markdown"  # for table
@@ -206,6 +218,8 @@ class OutputConfig:
     y: str = "value"
     hue: Any = "order"
     facet_col: Any = None
+    epsilon: float | None = None  # for resummed
+    ray: dict[str, int] | None = None
 
 
 # =========================================================================
@@ -588,8 +602,7 @@ _CONSTRUCTOR_ERRORS = (
 
 
 def _load_yaml(stream):
-    """``yaml.safe_load(stream)``, refusing a key written twice in one
-    mapping.
+    """Read safe YAML with deterministic merges and duplicate-key checks.
 
     YAML keeps the last of two equal keys, so a second ``n_samples``, or a
     misspelling that gives a key the block already holds (``y`` for ``x``,
@@ -598,7 +611,7 @@ def _load_yaml(stream):
     in place.  A key that overrides one brought in by the merge, or the
     earlier of two merged mappings, is YAML's merge, not a duplicate.  A
     file whose merges would add more than ``_MAX_MERGED_PAIRS`` pairs is
-    refused before PyYAML lists them.
+    refused before constructing the merged mappings.
 
     What YAML cannot read is a ``yaml.YAMLError``, also where PyYAML raises
     something else, and comes before any repeat in the file.
@@ -629,6 +642,8 @@ def _load_checked(stream):
     count = _MergeCount(written)
 
     class Loader(yaml.SafeLoader):
+        flatten_mapping = _flatten_yaml_mapping
+
         def construct_mapping(self, node, deep=False):
             _keep_as_written(node, written)
             _refuse_merging_too_much(root, node, written, count)
@@ -647,12 +662,52 @@ def _load_checked(stream):
     return document
 
 
+def _flatten_yaml_mapping(loader, node) -> None:
+    """Expand bounded merges before SafeLoader constructs the keys.
+
+    Entries from the first source of a merge sequence take precedence,
+    and local entries override all merged ones. Keep every pair for key
+    construction and duplicate checking, independently of PyYAML's
+    optimisations for merges. Consume each merge key before descending
+    so an alias back to this mapping resumes the remaining keys.
+    """
+    import yaml
+
+    merged = []
+    index = 0
+    while index < len(node.value):
+        key, value = node.value[index]
+        if key.tag != _MERGE_TAG:
+            if key.tag == "tag:yaml.org,2002:value":
+                key.tag = "tag:yaml.org,2002:str"
+            index += 1
+            continue
+
+        del node.value[index]
+        is_sequence = isinstance(value, yaml.SequenceNode)
+        sources = value.value if is_sequence else (value,)
+        groups = []
+        for source in sources:
+            if not isinstance(source, yaml.MappingNode):
+                expected = "a mapping" if is_sequence else "a mapping or list of mappings"
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"expected {expected} for merging, but found {source.id}",
+                    source.start_mark,
+                )
+            loader.flatten_mapping(source)
+            groups.append(source.value)
+        for entries in reversed(groups):
+            merged.extend(entries)
+    if merged:
+        node.value = merged + node.value
+
+
 def _keep_as_written(node, written: dict) -> None:
     """Keep ``node`` and the mappings merged into it, before they are merged.
 
-    These are the mappings where a repeat loses a value.  ``flatten_mapping``
-    rewrites them, and it recurses: an override of it would add a frame per
-    link and halve the merge chain YAML can read.
+    These are the mappings where a repeat loses a value. The flattener
+    rewrites them in place, so this snapshot precedes construction.
     """
     import yaml
 
@@ -680,12 +735,11 @@ class _MergeCount:
 
     Each ``<<`` key is taken once, also by a walk that reaches a mapping
     still being merged, which resumes the keys left in it.  Counted at each
-    mapping PyYAML is about to merge, in its order, ``sizes`` is the length
-    of the list it will build, and the count costs one step per merge
-    source.  A source that is no mapping ends the walk, as PyYAML raises
-    there.  ``written`` holds the mappings as written.  One frame per link
-    and none besides, as in ``flatten_mapping``, so a chain PyYAML can read
-    can be counted.
+    mapping about to be flattened, in its traversal order, ``sizes`` is
+    the length of the expanded list. The count costs one step per merge
+    source and stops at a source that the flattener will refuse.
+    ``written`` holds the mappings as written. Both walks use one
+    recursive frame per merge link.
     """
 
     def __init__(self, written: dict) -> None:
@@ -880,6 +934,7 @@ _SWEEP_KEYS = frozenset(
     {
         "gl_chunk_size",
         "gl_error",
+        "gl_tol",
         "qmc_coupling_chunk_size",
         "qmc_replicas",
         "qmc_heavy_tail",
@@ -892,6 +947,7 @@ _SWEEP_KEYS = frozenset(
         "n_samples",
         "seed",
         "n_jobs",
+        "executor",
         "n_gauss",
         "orders",
         "vertex_types",
@@ -1135,6 +1191,7 @@ _PROPAGATORS_KEYS = frozenset(
         "c_closed_form",
         "c_closed_form_module",
         "c_closed_form_attr",
+        "c_table",
         "c_closed_form_only",
         "c_closed_form_vectorized",
         "cache_path",
@@ -1145,12 +1202,12 @@ _PROPAGATORS_KEYS = frozenset(
         "diag_C",
     }
 )
-_OUTPUT_KEYS = frozenset({"type", "path", "format", "x", "y", "hue", "facet_col"})
+_OUTPUT_KEYS = frozenset(f.name for f in _dc_fields(OutputConfig))
 #: Accepted values of ``output[].type`` and ``output[].format``;
 #: :mod:`.schema` lists the same.
 #: The methods of ``scipy.interpolate.RegularGridInterpolator``.
 _INTERP_METHODS = ("linear", "nearest", "slinear", "cubic", "quintic", "pchip")
-_OUTPUT_TYPES = ("table", "npz", "plot")
+_OUTPUT_TYPES = ("table", "npz", "plot", "resummed")
 _TABLE_FORMATS = ("markdown", "csv", "plain")
 #: Words that switch ``propagators.c_closed_form`` off, besides null and
 #: false.
@@ -1918,7 +1975,9 @@ _LINEAR_DIAGONAL_KEYS = (
     "t_max_cache",
     "t_min_cache",
 )
-_LINEAR_TYPES = ("diagonal", "explicit")
+_LINEAR_TYPES = ("diagonal", "explicit", "tabulated")
+_TABLE_INPUT_KEYS = ("path", "method")
+_LINEAR_TABULATED_KEYS = ("type", *_TABLE_INPUT_KEYS)
 _LINEAR_EXPLICIT_KEYS = (
     "type",
     "R_time_module",
@@ -1997,7 +2056,36 @@ def _resolve_linear(
         return _resolve_linear_diagonal(
             lin, base_dir, default_dt=default_dt, n_components=n_components
         )
+    if lt == "tabulated":
+        from .specs import TabulatedR
+
+        where = "system.linear"
+        _reject_unknown_keys(lin, _LINEAR_TABULATED_KEYS, where)
+        table = _load_table_input(lin, base_dir, where, TabulatedR, "log_cubic")
+        return {"type": lt, "table": table}
     raise _unsupported_linear(lt)
+
+
+def _load_table_input(block, base_dir, where, constructor, method) -> _TableInput:
+    if "path" not in block:
+        raise ConfigError("invalid_value", f"{where}.path", "is required")
+    selected = block.get("method", method)
+    if selected != method:
+        raise ConfigError("invalid_value", f"{where}.method", f"must be {shown(method)}")
+    try:
+        path = _named_file(base_dir, block["path"], f"{where}.path")
+    except (OSError, RuntimeError) as exc:
+        raise ConfigError("invalid_value", f"{where}.path", f"cannot resolve file: {exc}") from None
+    try:
+        data = np.load(path, allow_pickle=False)
+        if not isinstance(data, np.lib.npyio.NpzFile):
+            raise ValueError("expected an .npz archive")
+        with data as archive:
+            if sorted(archive.files) != ["t_grid", "values"]:
+                raise ValueError("archive must contain exactly t_grid and values")
+            return _TableInput(path, constructor(archive["t_grid"], archive["values"], method=method))
+    except (OSError, TypeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error, NotImplementedError) as exc:
+        raise ConfigError("invalid_value", f"{where}.path", f"cannot load {shown(str(path))}: {exc}") from None
 
 
 def _unsupported_linear(lt: Any) -> ConfigError:
@@ -2521,6 +2609,22 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
     if "t_max" not in d:
         raise ConfigError("invalid_value", "propagators.t_max", "is required")
     module_spec = d.get("c_closed_form_module")
+    setting = _closed_form_setting(d.get("c_closed_form", PropagatorsConfig.c_closed_form))
+    table = None
+    if d.get("c_table") is not None:
+        from .specs import TabulatedC
+
+        where = "propagators.c_table"
+        block = d["c_table"]
+        if not isinstance(block, dict):
+            raise ConfigError("invalid_value", where, "must be a mapping")
+        _reject_unknown_keys(block, _TABLE_INPUT_KEYS, where)
+        if (
+            module_spec is not None or setting != "auto"
+            or d.get("c_closed_form_attr", "C_fn") != PropagatorsConfig.c_closed_form_attr
+        ):
+            raise ConfigError("invalid_value", where, "choose one covariance source")
+        table = _load_table_input(block, base_dir, where, TabulatedC, "linear")
     if module_spec is not None:
         module_spec = str(
             _named_file(base_dir, module_spec, "propagators.c_closed_form_module")
@@ -2530,7 +2634,11 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
     only = d.get("c_closed_form_only", PropagatorsConfig.c_closed_form_only)
     if only is not None:
         only = _as_bool(only, "propagators.c_closed_form_only")
-    t_max = _number(d["t_max"], "propagators.t_max", finite=not only)
+    if table is not None:
+        if only is False:
+            raise ConfigError("invalid_value", "propagators.c_closed_form_only", "c_table requires direct lookup")
+        only = True
+    t_max = _number(d["t_max"], "propagators.t_max", finite=table is not None or not only)
     dt = d.get("dt")
     if dt is not None:
         dt = _number(dt, "propagators.dt")
@@ -2570,7 +2678,7 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         raise ConfigError(
             "invalid_value",
             "propagators.c_method",
-            f"must be 'auto', 'dblquad' or 'gauss_legendre'; got {shown(c_method)}",
+            f"must be 'auto', 'dblquad', 'gauss_legendre' or 'panel_recursion'; got {shown(c_method)}",
             _nearest(c_method, C_METHODS),
         )
     interp_method = text_of(d.get("interp_method", PropagatorsConfig.interp_method))
@@ -2597,13 +2705,12 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         x_max=_table_bound(d.get("x_max"), "propagators.x_max"),
         n_grid_x=_table_size(d.get("n_grid_x"), "propagators.n_grid_x"),
         n_jobs=_jobs(d.get("n_jobs", PropagatorsConfig.n_jobs), "propagators.n_jobs"),
-        c_closed_form=_closed_form_setting(
-            d.get("c_closed_form", PropagatorsConfig.c_closed_form)
-        ),
+        c_closed_form=setting,
         c_closed_form_module=module_spec,
         c_closed_form_attr=text_of(
             d.get("c_closed_form_attr", PropagatorsConfig.c_closed_form_attr)
         ),
+        c_table=table,
         c_closed_form_only=only,
         c_closed_form_vectorized=_flag(
             d,
@@ -2758,9 +2865,17 @@ def _parse_sweep(d: dict) -> SweepConfig:
             _nearest(method, INTEGRATION_METHODS),
         )
     qmc = method.startswith("qmc")
-    n_gauss = (_size if method == "gauss_legendre" else _integer)(
-        d.get("n_gauss", SweepConfig.n_gauss), "sweep.n_gauss"
-    )
+    n_gauss = d.get("n_gauss", SweepConfig.n_gauss)
+    if n_gauss == "auto":
+        with _refused_at("sweep.n_gauss"):
+            resolve_gl_order(n_gauss, method)
+    else:
+        n_gauss = (_size if method == "gauss_legendre" else _integer)(n_gauss, "sweep.n_gauss")
+    gl_tol = d.get("gl_tol")
+    if gl_tol is not None:
+        with _refused_at("sweep.gl_tol"):
+            gl_tol = _number(gl_tol, "sweep.gl_tol")
+            resolve_gl_order(n_gauss, method, gl_tol)
     with _refused_at("sweep.gl_error"):
         gl_mode = d.get("gl_error", SweepConfig.gl_error)
         if gl_mode != "enhanced":
@@ -2786,6 +2901,12 @@ def _parse_sweep(d: dict) -> SweepConfig:
         qmc_coupling_chunk_size = _validate_qmc_coupling_chunk_size(
             d.get("qmc_coupling_chunk_size")
         )
+    executor = d.get("executor", SweepConfig.executor)
+    if executor not in SWEEP_EXECUTORS:
+        raise ConfigError(
+            "invalid_value", "sweep.executor",
+            f"must be one of {_or_list(SWEEP_EXECUTORS)}; got {shown(executor)}",
+        )
     return SweepConfig(
         propagator_cache_bytes=d.get("propagator_cache_bytes"),
         propagator_cache_contract=d.get("propagator_cache_contract"),
@@ -2806,7 +2927,9 @@ def _parse_sweep(d: dict) -> SweepConfig:
         n_samples=n_samples,
         seed=None if seed is None else _seed(seed, qmc),
         n_jobs=_jobs(d.get("n_jobs", SweepConfig.n_jobs), "sweep.n_jobs"),
+        executor=executor,
         n_gauss=n_gauss,
+        gl_tol=gl_tol,
         reuse_integrands=_flag(
             d, "reuse_integrands", SweepConfig.reuse_integrands, "sweep"
         ),
@@ -2848,10 +2971,9 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             f"must be one of {_or_list(_OUTPUT_TYPES)}; got {shown(t)}",
             _nearest(t, _OUTPUT_TYPES),
         )
-    needs = {"npz": ("path",), "plot": ("path", "x")}.get(t, ())
+    needs = {"npz": ("path",), "plot": ("path", "x"), "resummed": ("epsilon",)}.get(t, ())
     for key in needs:
         if d.get(key) is None:
-            # Checked here: npz and plot outputs are written after the sweep.
             raise ConfigError(
                 "invalid_value",
                 f"output[{index}].{key}",
@@ -2867,6 +2989,17 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             _nearest(fmt, _TABLE_FORMATS),
         )
     path = d.get("path")
+    epsilon = d.get("epsilon")
+    if epsilon is not None:
+        epsilon = _number(epsilon, f"output[{index}].epsilon")
+    ray = d.get("ray")
+    if ray is not None:
+        location = f"output[{index}].ray"
+        if not isinstance(ray, dict) or not ray or any(
+            not isinstance(name, str) or not name for name in ray
+        ):
+            raise ConfigError("invalid_value", location, "must map vertex names to positive powers")
+        ray = {name: _size(power, f"{location}.{name}") for name, power in ray.items()}
     return OutputConfig(
         type=t,
         path=None if path is None else _path_value(path, f"output[{index}].path"),
@@ -2875,6 +3008,8 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
         y=text_of(d.get("y", OutputConfig.y)),
         hue=d.get("hue", OutputConfig.hue),
         facet_col=d.get("facet_col"),
+        epsilon=epsilon,
+        ray=ray,
     )
 
 
@@ -2911,6 +3046,8 @@ def build_system(cfg: SystemConfig):
                 lin_d.get("R_time_vectorized", False), "system.linear.R_time_vectorized"
             ),
         )
+    elif lt == "tabulated":
+        linear = lin_d["table"].spec
     else:
         raise _unsupported_linear(lt)
 
@@ -3391,8 +3528,19 @@ def check_before_run(cfg: WorkflowConfig, system=None):
         )
     with _refused_at("sweep.qmc_heavy_tail"):
         _validate_qmc_heavy_tail(cfg.sweep.qmc_heavy_tail, cfg.sweep.qmc_replicas)
+    with _refused_at("sweep.gl_tol"):
+        resolve_gl_order(cfg.sweep.n_gauss, cfg.sweep.method, cfg.sweep.gl_tol)
     with _refused_at("sweep.gl_error"):
         _validate_gl_error(cfg.sweep.gl_error, cfg.sweep.method, cfg.sweep.n_gauss)
+    if (
+        any(output.type == "resummed" for output in cfg.output)
+        and cfg.sweep.method == "gauss_legendre"
+        and not (cfg.sweep.gl_error or cfg.sweep.n_gauss == "auto")
+    ):
+        raise ConfigError(
+            "invalid_value", "sweep.gl_error",
+            "a resummed Gauss–Legendre sweep needs gl_error or n_gauss='auto'",
+        )
     with _refused_at("system"):
         system = build_system(cfg.system) if system is None else system
     with _refused_at("expand.observable"):
@@ -3408,16 +3556,17 @@ def check_before_run(cfg: WorkflowConfig, system=None):
             system._observable_components,
             "sweep.component_tuples",
         )
+    result_error = "auto" if cfg.sweep.n_gauss == "auto" else cfg.sweep.gl_error
     with _refused_at("sweep.positions_grid"):
         _check_sweep_columns(
             cfg.sweep.positions_grid, (), columns,
-            qmc_replicas=cfg.sweep.qmc_replicas, gl_error=cfg.sweep.gl_error,
+            qmc_replicas=cfg.sweep.qmc_replicas, gl_error=result_error,
         )
     with _refused_at("sweep.external_times_grid"):
         _check_sweep_columns(
             cfg.sweep.positions_grid, cfg.sweep.external_times_grid or (), columns,
             qmc_replicas=cfg.sweep.qmc_replicas,
-            gl_error=cfg.sweep.gl_error,
+            gl_error=result_error,
         )
     if cfg.sweep.orders is not None:
         with _refused_at("sweep.orders"):
@@ -3573,6 +3722,7 @@ def evaluate_kwargs(cfg: WorkflowConfig) -> dict:
         method=sw.method,
         seed=sw.seed,
         n_gauss=sw.n_gauss,
+        **({"gl_tol": sw.gl_tol} if sw.gl_tol is not None else {}),
         gl_chunk_size=sw.gl_chunk_size,
         **({} if sw.qmc_replicas is None else {"qmc_replicas": sw.qmc_replicas}),
         **({"qmc_heavy_tail": True} if sw.qmc_heavy_tail else {}),
@@ -3599,6 +3749,7 @@ def sweep_kwargs(cfg: WorkflowConfig) -> dict:
         vertex_types=sw.vertex_types,
         n_samples=sw.n_samples,
         n_jobs=sw.n_jobs,
+        **({"executor": sw.executor} if sw.executor != "loky" else {}),
         evaluate_n_jobs=cfg.expand.n_jobs,
         reuse_integrands=sw.reuse_integrands,
     )
@@ -3608,6 +3759,9 @@ def _run_workflow(cfg: WorkflowConfig, stage):
     from ._run_checks import check_after_expansion
 
     sweep_args = sweep_kwargs(cfg)
+    if cfg.sweep.executor == "threads":
+        with _refused_at("sweep.executor"):
+            _require_gil_disabled()
 
     # The component axis, the order selection and the parallel layers are
     # checked before the expensive stages run; Expansion.sweep checks them
@@ -3638,7 +3792,10 @@ def _run_workflow(cfg: WorkflowConfig, stage):
     )
 
     with stage("sweep", f"method={cfg.sweep.method}"):
-        sweep = expansion.sweep(props, **sweep_args)
+        try:
+            sweep = expansion.sweep(props, **sweep_args)
+        except _ThreadedSweepUnavailable as exc:
+            raise ConfigError("invalid_value", "sweep.executor", str(exc)) from exc
 
     totals = sweep.totals()
     for out in cfg.output:
@@ -3662,6 +3819,8 @@ def _load_c_closed_form(cfg: PropagatorsConfig):
     is imported and returned; otherwise the ``c_closed_form`` setting
     itself (``'auto'`` or ``None``) is passed through.
     """
+    if cfg.c_table is not None:
+        return cfg.c_table.spec
     if cfg.c_closed_form_module is None:
         return cfg.c_closed_form
     path = Path(cfg.c_closed_form_module).resolve()
@@ -3712,6 +3871,24 @@ def _emit_output(out: OutputConfig, sweep, totals) -> None:
         )
         Path(out.path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out.path, dpi=120, bbox_inches="tight")
+    elif out.type == "resummed":
+        import json
+        from dataclasses import asdict
+
+        from sft_wick.resum import SeriesData, borel_pade
+
+        if out.epsilon is None:
+            raise ValueError("output type 'resummed' requires 'epsilon'.")
+        payload = [
+            {
+                "key": dict(series.key),
+                "ray": dict(series.ray),
+                "epsilon": out.epsilon,
+                **asdict(borel_pade(series, out.epsilon)),
+            }
+            for series in SeriesData.from_sweep_all(sweep, ray=out.ray)
+        ]
+        _write_or_print(json.dumps(payload, indent=2, allow_nan=False), out.path)
 
 
 def _format_table(df, fmt: str) -> str:

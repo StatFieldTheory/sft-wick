@@ -122,6 +122,364 @@ def test_WF1_expand_produces_expected_diagram_counts(demo1_expansion):
     assert len(exp.diagrams(4)) == 64
 
 
+@pytest.mark.parametrize("observable,order,target,n_terms", [
+    (("phi_a(x)", "phi_b(y)", "phi_c(z)", "phi_d(w)"), 0, "moment", 3),
+    (("phi_a(x)", "phi_b(y)", "phi_c(z)", "phi_d(w)"), 0, "connected", 0),
+    (("phi_a(x)", "phi_b(y)"), 1, "moment", 0),
+    (("psi_a(x)", "phi_b(y)", "psi_c(z)", "phi_d(w)", "phi_e(x)", "phi_f(w)"),
+     0, "moment", 9),
+])
+def test_diagram_iteration_respects_gaussian_and_empty_orders(
+    demo1_system, observable, order, target, n_terms,
+):
+    expected = demo1_system.expand(
+        observable, orders=order, target=target, routing="multiplicity",
+    ).diagrams(order)
+    assert len(expected) == n_terms
+    assert list(demo1_system.iter_diagrams(
+        iter(observable), order=order, target=target,
+    )) == expected
+    assert list(demo1_system.iter_batches(observable, order=order, target=target)) == (
+        [tuple(expected)] if expected else []
+    )
+
+
+def test_batches_preserve_mixed_vertex_order_and_last_partial_batch(demo1_system):
+    system = replace(
+        demo1_system,
+        nonlocal_vertices=[sw.NonLocalVertex("K", order=3, coupling=np.ones((2,) * 3))],
+    )
+    observable = ("phi_a(x)", "phi_b(y)")
+    options = dict(target="connected", diag_R=False, diag_C=False, response_phase=False)
+    expected = system.expand(
+        observable, orders=2, routing="multiplicity", **options,
+    ).diagrams(2)
+    assert len(expected) > 3 and len(expected) % 3
+    batches = system.iter_batches(iter(observable), order=np.int64(2),
+                                  batch_size=np.int64(3), **options)
+    assert iter(batches) is batches
+    assert list(batches) == [tuple(expected[i:i + 3]) for i in range(0, len(expected), 3)]
+    assert list(system.iter_diagrams(observable, order=2, **options)) == expected
+
+
+@pytest.mark.parametrize("order,n_fields", [(0, 10), (0, 2020), (4, 2)])
+def test_closing_after_the_first_diagram_avoids_building_the_tail(
+    demo1_system, order, n_fields, monkeypatch,
+):
+    from sft_wick.perturbation import DiagramTerm
+
+    observable = tuple(f"phi_a(x{i})" for i in range(n_fields))
+    original = DiagramTerm.__init__
+    constructions = 0
+
+    def counted(self, *args, **kwargs):
+        nonlocal constructions
+        constructions += 1
+        # Allow the replacements used while reducing a single diagram.
+        assert constructions < 32, "constructed the tail before yielding the first term"
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(DiagramTerm, "__init__", counted)
+    terms = demo1_system.iter_diagrams(observable, order=order)
+    assert constructions == 0
+    assert iter(terms) is terms
+    assert isinstance(next(terms), DiagramTerm)
+    after_first = constructions
+    terms.close()
+    assert list(terms) == []
+    assert constructions == after_first
+
+
+def test_free_response_partners_leave_capacity_for_later_labels(demo1_system, monkeypatch):
+    from sft_wick import wick
+
+    # Once a physical b supplies a response a, the reverse edge is forbidden.
+    # All c slots are then needed for b. Trying permutations of the remaining
+    # slots cannot rescue a prefix in which a has taken even one of those c's.
+    k = 7
+    observable = (
+        ["phi_a(b)"] * (k - 1) + ["phi_a(c)"] * k + ["phi_a(b)"] + ["phi_a(a)"] * k
+        + ["psi_a(a)"] * k + ["psi_a(b)"] * k + ["psi_a(d)"] * k
+    )
+    original = wick.r_vanishes
+    checks = 0
+
+    def counted(edges):
+        nonlocal checks
+        checks += 1
+        assert checks < 2000, "enumerated operator permutations of an infeasible assignment"
+        return original(edges)
+
+    monkeypatch.setattr(wick, "r_vanishes", counted)
+    first = next(demo1_system.iter_diagrams(observable, order=0))
+    assert [(p.spatial_left, p.spatial_right) for p in first.propagators] == (
+        [("b", "a")] * k + [("c", "b")] * k + [("a", "d")] * k
+    )
+
+
+@pytest.mark.parametrize("options", [
+    {"order": True}, {"order": -1}, {"order": [2]}, {"order": 1, "batch_size": 0},
+    {"order": 1, "batch_size": True}, {"order": 1, "batch_size": 2.5},
+    {"order": 2, "collect_topology": False}, {"order": 1, "routing": "unknown"},
+    {"order": 1, "indices": [-1]}, {"order": 1, "indices": [True]},
+    {"order": 1, "indices": bytearray(b"\x00")}, {"order": 1, "indices": memoryview(b"\x00")},
+])
+def test_diagram_batches_validate_arguments_even_at_empty_orders(demo1_system, options):
+    with pytest.raises((TypeError, ValueError)):
+        list(demo1_system.iter_batches(("phi_a(x)", "phi_b(y)"), **options))
+
+
+@pytest.mark.parametrize("method", ["expand", "iter_diagrams", "iter_batches"])
+def test_invalid_expansion_request_precedes_rate_sampling(demo1_system, method):
+    def rate(t):
+        pytest.fail("invalid request sampled the model's decay rates")
+
+    model = replace(demo1_system, linear=sw.DiagonalA(rate))
+    call = getattr(model, method)
+    order = "orders" if method == "expand" else "order"
+    for invalid, error in [
+        ({order: True}, TypeError), ({"certify": "no"}, TypeError),
+        ({"routing": "other"}, ValueError), ({"iso_C": "no"}, TypeError),
+        ({"target": "other"}, ValueError), ({"collect_topology": False}, ValueError),
+        ({"cache_path": 123}, TypeError),
+    ]:
+        with pytest.raises(error):
+            call(("phi_a(x)", "phi_b(y)"), **{order: 1, **invalid})
+
+
+def test_max_noise_power_validation_and_zero_grade_response(demo1_system):
+    phi, psi = demo1_system.build_fields()
+    observable = (phi("a", "x"), psi("b", "y"))
+    opts = {"orders": 0, "target": "connected", "progress": False}
+    for invalid in (True, np.bool_(False), 1.0, "1"):
+        with pytest.raises(TypeError, match="max_noise_power"):
+            demo1_system.expand(observable, max_noise_power=invalid, **opts)
+    with pytest.raises(ValueError, match="non-negative"):
+        demo1_system.expand(observable, max_noise_power=-1, **opts)
+    with pytest.raises(ValueError, match="target='connected'"):
+        demo1_system.expand(observable, **{**opts, "target": "moment"}, max_noise_power=0)
+    response = demo1_system.expand(observable, max_noise_power=np.int64(0), **opts)
+    assert [term.noise_power for term in response.diagrams(0)] == [0]
+
+
+def test_unpairable_stream_preserves_custom_component_binding(demo1_system):
+    class ScopedIndex(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            if type(other) is str and str(self) == other:
+                raise ValueError("component label collides with generated name")
+            return super().__eq__(other)
+
+    phi, _ = demo1_system.build_fields()
+    observable = [phi(ScopedIndex("i_0"), "x")]
+    with pytest.raises(ValueError, match="component label collides"):
+        list(demo1_system.iter_diagrams(observable, order=2))
+
+
+def test_free_feasibility_avoids_factorial_label_reordering(demo1_system):
+    # Fixed-edge path with distinct non-twin loss labels (exercises bidirectional
+    # dominance reduction and subset memoization; both O(m!) and naive O(2^m) stall).
+    m = 16
+    obs_edges = (
+        ["phi_a(s)"]
+        + ["phi_a(x1)"] * 2
+        + [f"phi_a(x{i})" for i in range(2, m + 1) for _ in range(i)]
+        + ["phi_a(s)"] * (m + 18)
+        + ["phi_a(t)"] * (m + 16)
+        + ["psi_a(z)"]
+        + ["psi_a(t)"] * (m + 19)
+        + [f"psi_a(x{i})" for i in range(1, m + 1) for _ in range(i + 1)]
+    )
+    it = demo1_system.iter_diagrams(obs_edges, order=0)
+    first = next(it)
+    it.close()
+    assert len(first.propagators) == len(obs_edges) // 2
+
+    # Mandatory-slot path with loss labels (exercises backward dominance and twin chaining).
+    obs_mandatory = (
+        ["phi_a(z)"] * (2 * m + 1)
+        + ["phi_a(s)"] * (2 * m + 2)
+        + ["phi_a(t)"] * (2 * m + 5)
+        + [f"phi_a(x{i})" for i in range(1, m + 1)]
+        + ["psi_a(t)"] * (2 * m + 2)
+        + ["psi_a(z)"] * (2 * m + 2)
+        + [f"psi_a(x{i})" for i in range(1, m + 1) for _ in range(2)]
+    )
+    it = demo1_system.iter_diagrams(obs_mandatory, order=0)
+    first_m = next(it)
+    it.close()
+    assert len(first_m.propagators) == len(obs_mandatory) // 2
+
+
+def _first_free_response_sources(system, monkeypatch, physical, response, choice_limit):
+    from collections import Counter
+    from contextlib import closing
+    from graphlib import TopologicalSorter
+
+    from sft_wick import wick
+
+    observable = [f"phi_a({label})" for label in physical] + [
+        f"psi_a({label})" for label in response
+    ]
+
+    # Count every search choice until delivery, including later prefixes.
+    walk = wick._walk
+    choices = 0
+
+    def counted_walk(depth, steps):
+        def counted_steps(level):
+            nonlocal choices
+            for choice in steps(level):
+                choices += 1
+                assert choices < choice_limit, "explored too many choices before yielding the first term"
+                yield choice
+
+        return walk(depth, counted_steps)
+
+    monkeypatch.setattr(wick, "_walk", counted_walk)
+    with closing(system.iter_diagrams(observable, order=0)) as stream:
+        term = next(stream)
+    assert term.rational_prefactor == sw.Rational(1)
+    assert all(prop.kind == "R" for prop in term.propagators)
+    sources = [prop.spatial_left for prop in term.propagators]
+    targets = [prop.spatial_right for prop in term.propagators]
+    assert targets == response
+    assert Counter(sources) == Counter(physical)
+    causal_order = TopologicalSorter()
+    for source, target in zip(sources, targets):
+        causal_order.add(target, source)
+    causal_order.prepare()  # Raises CycleError on a closed response loop.
+    return sources
+
+
+def test_free_first_term_with_a_gain_behind_a_fixed_response(demo1_system, monkeypatch):
+    # Trying g -> h first leaves g needing one more slot than s provides.
+    # Only h can increase the stock, and every x costs one slot. A live
+    # alternative orders s, h, the x's in reverse, then g and q.
+    losses = 16
+    stock = 3 * losses + 10
+    physical = ["g"] + ["s"] * stock + ["h"] * (losses + 3) + ["g"] * (losses + 1)
+    response = ["h"] + ["g"] * (stock + 1)
+    for i in range(1, losses + 1):
+        slots = losses + i + 4
+        physical.extend([f"x{i}"] * slots)
+        response.extend([f"x{i}"] * (slots + 1))
+    response.extend(["q"] * (losses + 3))
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**losses)
+    assert sources[0] == "s"
+
+
+def test_free_first_term_with_required_predecessor_losses(demo1_system, monkeypatch):
+    # In the attempted prefix x -> y -> g -> h, every x spends a slot
+    # before g. Then g cannot afford its demand until h releases its gain.
+    losses = 12
+    stock = losses + 3
+    gain = losses + 2
+    xs = [f"x{i}" for i in range(losses)]
+    ys = [f"y{i}" for i in range(losses)]
+    physical = xs + ys + ["g"] + ["s"] * stock + ["h"] * gain + ["g"] * stock + ys
+    response = ys + ["g"] * losses + ["h"] + ["g"] * stock + ["q"] * (stock + gain - losses)
+    for x, y in zip(xs, ys):
+        response.extend([x, y])
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**16)
+    assert sources[:2 * losses + 1] == xs + ys + ["s"]
+
+
+def test_free_first_term_counts_only_gains_that_can_start(demo1_system, monkeypatch):
+    # With both edges from every x fixed, its y can only repay that x's loss.
+    # Neither g nor h can borrow the other gain to start above the initial stock.
+    pairs = 10
+    stock = pairs + 3
+    gain = pairs + 2
+    xs = [f"x{i}" for i in range(pairs)]
+    ys = [f"y{i}" for i in range(pairs)]
+    zs = [f"z{i}" for i in range(pairs)]
+    physical = xs + xs + ys + ["s"] * stock + ["g"] * (4 + gain) + ["h"] * (stock + 1 + gain) + ys
+    response = ys + zs + ["g"] * (pairs + 4) + ["h"] * (stock + 1) + ["q"] * (stock + 2 * gain - pairs)
+    for x, y in zip(xs, ys):
+        response.extend([x, y])
+    sources = _first_free_response_sources(demo1_system, monkeypatch, physical, response, 2**16)
+    assert sources[:2 * pairs] == xs + xs[:-1] + [ys[0]]
+
+
+def test_free_partner_selection_preserves_required_response_slots(demo1_system):
+    # Selecting c for the first response b requires both remaining responses
+    # at c to use separate a slots. The two b slots then form the covariance.
+    observable = [f"phi_a({point})" for point in "caabb"] + [
+        f"psi_a({point})" for point in "bcc"
+    ]
+    terms = list(demo1_system.iter_diagrams(observable, order=0))
+    expected = demo1_system.expand(observable, orders=0, routing="multiplicity").diagrams(0)
+    assert len(terms) == 14
+    assert terms == expected
+    first = [(p.kind, p.spatial_left, p.spatial_right) for p in terms[0].propagators]
+    assert first == [("R", "c", "b"), ("R", "a", "c"), ("R", "a", "c"), ("C", "b", "b")]
+
+
+@pytest.mark.parametrize("order,n_fields", [(0, 8), (4, 2)])
+def test_sparse_diagram_iteration_constructs_only_the_selected_terms(
+    demo1_system, order, n_fields, monkeypatch,
+):
+    from sft_wick.perturbation import DiagramTerm
+
+    obs = tuple(f"phi_a(x{i})" for i in range(n_fields))
+    eager = demo1_system.expand(obs, orders=order, routing="multiplicity").diagrams(order)
+    last = len(eager) - 1
+    indices = [np.int64(last), 1, last + 7, 0, 1]
+    expected = [eager[0], eager[1], eager[last]]
+    original = DiagramTerm.__init__
+    count = 0
+
+    def counted(self, *args, **kwargs):
+        nonlocal count
+        count += 1
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(DiagramTerm, "__init__", counted)
+    assert list(demo1_system.iter_diagrams(obs, order=order, indices=iter(indices))) == expected
+    # A traversal constructing skipped terms would allocate at least len(eager) terms.
+    assert 0 < count < len(eager)
+    count = 0
+    assert list(demo1_system.iter_batches(obs, order=order, indices=indices, batch_size=2)) == [
+        tuple(expected[:2]), (expected[-1],),
+    ]
+    assert 0 < count < len(eager)
+
+
+@pytest.mark.parametrize("routing,mean", [("enumerate", None), ("multiplicity", [0.4, -0.2])])
+def test_diagram_iteration_preserves_routing_and_external_means(demo1_system, routing, mean):
+    system = (demo1_system if mean is None else
+              replace(demo1_system, initial_state=sw.InitialState(mean=mean)))
+    observable = ("phi_a(x)", "phi_b(y)")
+    expected = system.expand(observable, orders=2, routing=routing).diagrams(2)
+    assert expected
+    assert list(system.iter_diagrams(iter(observable), order=2, routing=routing)) == expected
+
+
+def test_iteration_publishes_only_complete_certified_cache_entries(demo1_system, tmp_path, monkeypatch):
+    from sft_wick._value_certificate import ValueFixture
+
+    observable = ("phi_a(x)", "phi_b(y)")
+    options = dict(routing="multiplicity", cache_path=tmp_path)
+    eager = demo1_system.expand(observable, orders=2, **options)
+    assert eager.certificate is None
+    first, = next(demo1_system.iter_batches(
+        observable, order=2, batch_size=1, certify=True, **options,
+    ))
+    assert first == eager.diagrams(2)[0]
+    cached = demo1_system.expand(observable, orders=2, **options)
+    assert cached.diagrams(2) == eager.diagrams(2)
+    assert set(cached.raw_result.order_terms) == {0, 1, 2}
+    assert cached.certificate is not None
+    entry, = tmp_path.glob("*.joblib")
+    certified_bytes = entry.read_bytes()
+    monkeypatch.setattr(ValueFixture, "emitted", lambda *args: complex(float("nan")))
+    with pytest.raises(sw.CertificateError, match="value certificate"):
+        next(demo1_system.iter_diagrams(observable, order=2, indices=[], certify=True, **options))
+    assert entry.read_bytes() == certified_bytes
+
+
 def test_expansion_cache_reuses_action_across_parameter_values(
     demo1_system, tmp_path, monkeypatch,
 ):

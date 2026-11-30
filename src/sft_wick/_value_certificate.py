@@ -187,7 +187,7 @@ class ValueFixture:
 
     def reference(self, probe, prefactor, target):
         return reference_value(
-            self.slots, self.reference_factors, self.n_owners, target == "connected",
+            self.slots, self.reference_factors, self.n_owners, target,
             prefactor, lambda kind, a, b, absorbed: self.matrix(probe, kind, a, b, absorbed),
             self.diagonal,
         )

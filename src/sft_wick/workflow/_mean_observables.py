@@ -22,7 +22,7 @@ from ..vertices import Vertex, VertexInstance
 
 def _removed_slots(ops, target):
     yield ()
-    if target == "connected" and len(ops) > 1:
+    if target != "moment" and len(ops) > 1:
         return
     physical = tuple(i for i, op in enumerate(ops) if op.is_physical)
     for count in range(1, len(physical) + 1):

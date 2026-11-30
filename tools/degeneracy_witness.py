@@ -102,8 +102,9 @@ class Site:
     words.
 
     ``equivalent`` lists pairs of results the function's callers treat
-    alike; ``decision='r_cache'`` watches the edited function only at the
-    kind of R cache the evaluation reads; ``attribution`` tags each call
+    alike. The ``r_cache`` decision watches the edited function only at the
+    kind of R cache the evaluation reads. ``decision_module`` owns the
+    integrand method that selects this kind. ``attribution`` tags each call
     (``vertices``: the vertex multiset of its first argument, a coupling
     sum; or ``module:function``)."""
 
@@ -114,6 +115,7 @@ class Site:
     equivalent: tuple = ()
     decision: str | None = None
     attribution: str | None = None
+    decision_module: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -152,7 +154,7 @@ class Config:
 
 SITES = {
     "historical-shared-external-label-accepted": Site(
-        "sft_wick.perturbation", "check_distinct_external_labels",
+        "sft_wick._core.observable", "check_distinct_external_labels",
         ("test", "if not repeated:", True),
         "two or more external operators share a spatial label"),
     "historical-callable-coupling-at-one-leg-order": Site(
@@ -163,12 +165,12 @@ SITES = {
         "a callable coupling occurs at a leg order other than the first one "
         "seen for it", attribution="vertices"),
     "historical-iso-c-trace": Site(
-        "sft_wick.evaluate", "_isotropic_C",
+        "sft_wick._core.reality", "_isotropic_C",
         ("before", "return c if batched else c[0]", "diag.shape[-1] > 1"),
         "an index-free C propagator of two or more components, whose trace "
         "is not c"),
     "historical-t-min-not-reaching-integrators": Site(
-        "sft_wick.evaluate", "_integration_t_min",
+        "sft_wick._core.integrand", "_integration_t_min",
         ("before", "return t_min", "float(t_min) != 0.0"),
         "an explicit t_min other than 0"),
     "historical-diagonal-flags-on-a-non-diagonal-system": Site(
@@ -178,25 +180,26 @@ SITES = {
         # The guards read None ("cannot tell") as they read False.
         equivalent=((None, False),)),
     "historical-r-group-takes-any-position": Site(
-        "sft_wick.evaluate", "_require_one_position_per_group",
+        "sft_wick._core.spatial", "_require_one_position_per_group",
         ("test", "if pair is None:", True),
         "two points of one R-connected direction group are at different "
         "positions"),
     "historical-r-cache-mismatch-accepted": Site(
-        "sft_wick.evaluate", "_r_index_mismatch",
+        "sft_wick._core.spatial", "_r_index_mismatch",
         ("test", "if kind:", False),
         "the R indices of a diagram do not fit the kind of R of the cache "
-        "it is evaluated against", decision="r_cache"),
+        "it is evaluated against", decision="r_cache",
+        decision_module="sft_wick._core.integrand"),
     "historical-no-cut-at-a-pinned-external-time": Site(
-        "sft_wick.evaluate", "_kink_constant_cuts",
+        "sft_wick._core.kink_geometry", "_kink_constant_cuts",
         ("before", "cut_times.append((var, float(fixed_times[other])))",
          "lower[var] < float(fixed_times[other]) < upper[var]"),
         "a kink against an external pinned at a fixed time lies strictly "
         "inside an integration variable's range"),
 }
 #: The functions read besides the edited one, per decision.
-DECISION_FUNCTIONS = {"r_cache": ("DiagramIntegrand._require_r_indices_match",
-                                  "_cache_r_type")}
+DECISION_FUNCTIONS = {"r_cache": (("decision_module", "DiagramIntegrand._require_r_indices_match"),
+                                  ("module", "_cache_r_type"))}
 DECISION_TEXT = {"r_cache": (
     "watched at the kind of R cache the evaluation reads: in "
     "DiagramIntegrand._require_r_indices_match and in the check of "
@@ -319,10 +322,11 @@ def watched_digest(src: pathlib.Path = ROOT / "src") -> str:
     """sha256 of the unmutated text of every watched function."""
     h = hashlib.sha256()
     for label, site in SITES.items():
-        path = pathlib.Path(src, *site.module.split(".")).with_suffix(".py")
-        for name in (site.function, *DECISION_FUNCTIONS.get(site.decision,
-                                                             ())):
-            h.update(f"{label}:{name}".encode())
+        functions = (("module", site.function), *DECISION_FUNCTIONS.get(site.decision, ()))
+        for owner, name in functions:
+            module = getattr(site, owner) or site.module
+            path = pathlib.Path(src, *module.split(".")).with_suffix(".py")
+            h.update(f"{label}:{module}.{name}".encode())
             h.update(_function_source(path, name).encode())
     return h.hexdigest()
 
@@ -616,9 +620,12 @@ def build_trees(mutations: list, scratch: pathlib.Path) -> list:
         if dest.exists():
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        site = SITES[mut.label]
+        expected = (ROOT / "src").joinpath(*site.module.split(".")).with_suffix(".py")
+        if mut.target(ROOT) != expected:
+            raise ValueError(f"{mut.label}: the watched module does not own the mutation")
         mc.mutated_copy(mut, dest)
-        out.append(MutantTree(mut.label, dest / "src", SITES[mut.label],
-                              mut.target(ROOT)))
+        out.append(MutantTree(mut.label, dest / "src", site, expected))
     return out
 
 

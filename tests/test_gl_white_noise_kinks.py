@@ -52,6 +52,37 @@ def test_three_unordered_times_give_the_six_orders():
     assert len(_kink_orientations(sp, pairs)) == 6
 
 
+def test_first_kink_sector_reaches_integrator_before_enumerating_the_rest(monkeypatch):
+    from itertools import combinations
+    from sft_wick._core import kink_geometry
+    from sft_wick._core.gauss_legendre import GaussLegendreIntegral
+
+    clocks = tuple("abcdefgh")
+    pairs = list(combinations(clocks, 2))
+    integrand = GaussLegendreIntegral()
+    integrand.spatial = SimpleNamespace(time_integration_vars=clocks)
+    integrand._kink_pairs_under = lambda *args, **kwargs: pairs
+    calls = 0
+    closure = kink_geometry._later_sets
+
+    def bounded_closure(*args):
+        nonlocal calls
+        calls += 1
+        assert calls <= 2 * len(pairs), "materialized later sectors before the first quadrature"
+        return closure(*args)
+
+    class BudgetReached(Exception):
+        pass
+
+    def integrate_piece(orders, cuts):
+        assert orders == tuple(pairs)
+        raise BudgetReached
+
+    monkeypatch.setattr(kink_geometry, "_later_sets", bounded_closure)
+    with pytest.raises(BudgetReached):
+        integrand._sum_kink_pieces(integrate_piece, True, [], {}, 0., 1., 1., [], (), (), ())
+
+
 def test_an_existing_order_is_respected():
     """With a < b already imposed, the consistent total orders of three
     times are the 3 linear extensions; pairs already ordered through the

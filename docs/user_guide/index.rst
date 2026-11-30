@@ -18,6 +18,8 @@ Detailed coverage of every feature in **sft-wick**, organised by topic.
    resources
    version_comparison
    wickir
+   moment_inference
+   truncation
 
 .. toctree::
    :maxdepth: 2

@@ -180,6 +180,7 @@ pairings, canonical forms, custom simplification), see
    verification/diagram_hierarchy
    verification/mutation
    verification/parent_gate
+   verification/release_drift
    verification/catalog
    api/index
    citing

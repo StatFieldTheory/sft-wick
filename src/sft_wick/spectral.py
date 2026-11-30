@@ -47,12 +47,11 @@ factorisation this module's own construction says fails,
 vertex instead of at the propagator.  It is the annealed / one-loop-with-
 dressed-lines step.
 
-At order 0 there is nothing to average over and the result is exact.  Above
-it, the gap against the exact quenched answer has been measured at **35%**
-on a Marchenko-Pastur spectrum.  A controlled treatment needs replicas or an
-explicit fluctuation expansion around the saddle, neither of which this
-module provides.  Use it for order 0, for structure, and for cost
-estimates; do not read an interacting order as a quenched result.
+The free two-point function from :class:`SpectralPropagatorCache` is exact.
+Above order zero, a Marchenko-Pastur example measured a 35% gap for the
+linewise substitution. :class:`QuenchedSpectral` averages products of lines
+over their common eigenbasis. It computes the site-averaged variance for
+a site-local cubic drift through second order.
 
 Cost
 ----
@@ -67,19 +66,15 @@ rather than carrying every sampled eigenvalue into every propagator call.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Integral
 from typing import Any, Callable
 
 import numpy as np
 
+from ._cache_accessors import register_accessors as _register_accessors
 from .evaluate import PropagatorCache, PropagatorModel, _overrides, _own_copy
 
-#: Below this rate the ``D/h`` prefactor is replaced by its finite ``h -> 0``
-#: limit.  A zero mode is physical (free diffusion, ``C = 2 D (m - t_min)``);
-#: what is not physical is a NEGATIVE rate, which :class:`SpectralDensity`
-#: rejects.
-_H_FLOOR = 1e-12
-
-__all__ = ["SpectralDensity", "SpectralPropagatorCache", "spectral_cache"]
+__all__ = ["QuenchedSpectral", "SpectralDensity", "SpectralPropagatorCache", "spectral_cache"]
 
 
 class _UniformKappa:
@@ -406,11 +401,16 @@ def _c_star(density: SpectralDensity, t1, t2, noise_D: float,
     * the two exponentials nearly cancel for small ``h``, so the difference
       goes through ``expm1``;
     * ``D/h`` diverges as ``h -> 0``, but ``C`` does not: the limit is
-      ``2 D (m - t_min)``, free diffusion.  Nodes below ``_H_FLOOR`` take it.
+      ``2 D (m - t_min)``, free diffusion.  A zero-rate mode takes this limit.
     """
+    kernel = _mode_covariance(density.nodes, t1, t2, noise_D, t_min)
+    return np.tensordot(kernel, density.weights, axes=([-1], [0]))
+
+
+def _mode_covariance(h, t1, t2, noise_D, t_min):
+    """OU covariance per spectral node; the last axis indexes rates."""
     a = np.asarray(t1, dtype=float)
     b = np.asarray(t2, dtype=float)
-    h = density.nodes
 
     # delta = 2 (min(t1,t2) - t_min), clamped: before t_min no noise has been
     # integrated, so C is 0 there rather than negative.
@@ -418,13 +418,12 @@ def _c_star(density: SpectralDensity, t1, t2, noise_D: float,
     x = np.abs(a - b)[..., None] * h                     # h |t1 - t2|
     z = delta[..., None] * h                             # h * delta
 
-    small = np.abs(h) < _H_FLOOR
-    h_safe = np.where(small, 1.0, h)
-    # (D/h) (e^{-x} - e^{-(x+z)}) = D e^{-x} (-expm1(-z)) / h
-    kernel = noise_D * np.exp(-x) * np.where(
-        small, delta[..., None], -np.expm1(-z) / h_safe,
-    )
-    return np.tensordot(kernel, density.weights, axes=([-1], [0]))
+    # For z below machine epsilon the diffusion limit is within roundoff.
+    # Branch on h * delta: dividing by a subnormal h can lose this limit,
+    # while a very small h can still have h * delta of order unity.
+    integral = np.broadcast_to(delta[..., None], z.shape).copy()
+    np.divide(-np.expm1(-z), h, out=integral, where=z > np.finfo(float).eps)
+    return noise_D * np.exp(-x) * integral
 
 
 class SpectralPropagatorCache(PropagatorCache):
@@ -550,6 +549,16 @@ class SpectralPropagatorCache(PropagatorCache):
         return np.repeat(vals[..., None], self._n, axis=-1)
 
 
+_register_accessors(
+    __name__,
+    batch={SpectralPropagatorCache.C_diagonal_batch: ()},
+    lookups={
+        SpectralPropagatorCache.C_value: (SpectralPropagatorCache._c_matrix,),
+        SpectralPropagatorCache.C_diagonal: (),
+    },
+)
+
+
 def spectral_cache(
     density: SpectralDensity | Any, noise_D: float, *,
     shift: float = 0.0, n_components: int = 1, t_min: float = 0.0,
@@ -572,3 +581,64 @@ def spectral_cache(
     return SpectralPropagatorCache(
         density, noise_D, n_components=n_components, t_min=t_min,
     )
+
+
+@dataclass(frozen=True)
+class QuenchedSpectral:
+    """Site-averaged variance for a site-local cubic drift and Haar eigenvectors.
+
+    The SDE is dx = (−A x − g x³) dt + √(2D) dW with independent white
+    noise, componentwise x³, and x(t_min)=0. The symmetric rate matrix has
+    a Haar orthogonal eigenbasis independent of its eigenvalues. The
+    supplied density is the spectral measure of A, including any shift.
+    """
+
+    density: SpectralDensity
+    ensemble: str = "orthogonal"
+    noise_D: float = 0.5
+    t_min: float = 0.0
+
+    def __post_init__(self):
+        if not isinstance(self.density, SpectralDensity):
+            raise TypeError("density must be a SpectralDensity")
+        if self.ensemble != "orthogonal":
+            raise ValueError("only the orthogonal Haar ensemble is supported")
+        if not np.isfinite(self.noise_D) or self.noise_D < 0:
+            raise ValueError("noise_D must be finite and nonnegative")
+        if not np.isfinite(self.t_min):
+            raise ValueError("t_min must be finite")
+
+    def variance_coefficient(self, t: float, order: int, *, n_gauss: int = 24,
+                             size: int | None = None, correction: bool = False) -> float:
+        """Coefficient of g**order in E[tr C(t,t)] / N through order two.
+
+        By default evaluate the leading large-N coefficient. With a positive
+        integer ``size=N`` and that matrix's empirical measure, return the
+        exact finite-N orthogonal eigenvector average, conditional on the
+        spectrum. With ``correction=True`` return the coefficient of 1/N at
+        fixed spectral moments. A finite-N bias in a random spectrum (e.g.,
+        real Wishart) contributes separately. Time integrals use n_gauss
+        Legendre points per variable on the causally ordered simplex.
+        """
+        from ._quenched import variance_coefficient
+
+        if not np.isfinite(t) or t < self.t_min:
+            raise ValueError("t must be finite and at or above t_min")
+        if isinstance(order, bool) or not isinstance(order, Integral) or order not in (0, 1, 2):
+            raise ValueError("order must be 0, 1, or 2")
+        if isinstance(n_gauss, bool) or not isinstance(n_gauss, Integral) or n_gauss < 1:
+            raise ValueError("n_gauss must be a positive integer")
+        if not isinstance(correction, (bool, np.bool_)):
+            raise ValueError("correction must be a boolean")
+        if size is not None:
+            if isinstance(size, bool) or not isinstance(size, Integral) or size < 1:
+                raise ValueError("size must be a positive integer")
+            if correction:
+                raise ValueError("choose size or correction, not both")
+            _, labels = np.unique(self.density.nodes, return_inverse=True)
+            counts = size * np.bincount(labels, weights=self.density.weights)
+            atol = 8 * np.finfo(float).eps * size
+            if not np.allclose(counts, np.rint(counts), rtol=0, atol=atol):
+                raise ValueError("finite size requires integer eigenvalue multiplicities")
+        return variance_coefficient(self.density, self.noise_D, self.t_min, t,
+                                    order, n_gauss, size, correction, _mode_covariance)

@@ -61,10 +61,51 @@ SUBJECTS = [
     "Spectral propagators",
     "Self-consistency",
     "Finite Gaussian observables",
+    "Inference",
 ]
 
 # file -> (subject, what is checked, reference, tolerance)
 FILE_META: dict[str, tuple[str, str, str, str]] = {
+    "tests/test_truncation_uq.py": (
+        "Inference",
+        "finite remainder, correlated scales, least term, Padé intervals and error budget",
+        "analytic conditional scale model, Q-mixture, rational approximation and unit checks",
+        "1e-13 analytical agreement, 1e-14 rational agreement and exact budget admission",
+    ),
+    "tests/test_estimator_covariance.py": (
+        "Inference",
+        "covariances of lagged, weighted and pinned field products; separated Gaussian Fisher terms",
+        "exact Brownian and matrix normal likelihood calculations",
+        "2e-15 absolute Brownian covariance and 1e-14 relative Fisher terms",
+    ),
+    "tests/test_moment_emulator.py": (
+        "Inference",
+        "native amplitude moment polynomials, shape box, and calibrated simultaneous error estimates",
+        "analytic polynomial and independent calibration witnesses",
+        "exact amplitude dependence and test-specific numerical tolerances",
+    ),
+    "tests/test_jax_wickir.py": (
+        "Integrators",
+        "optional binary64 JAX lowering, causal and diagonal domains, autodiff, "
+        "dense covariance component routing, fixed-time sweeps, unsupported WickIR, "
+        "traceable native response tables",
+        "exact Brownian moments and derivatives; closed-form NumPy GL and SciPy response splines",
+        "1e-13 absolute for Brownian checks, 1e-12 relative for table values",
+    ),
+    "tests/test_wickir_gl_jax.py": (
+        "Integrators",
+        "point-bound WickIR clock regions and component routing, numerical admission, "
+        "and ordered NumPy and XLA diagram estimates through fourth order",
+        "native ordered GL and the signed Brownian mean",
+        "exact NumPy bytes and 1e-13 relative XLA differences",
+    ),
+    "tests/test_sweep_threads.py": (
+        "Workflow and YAML",
+        "thread executor selection, GIL and shared-cache admission, ordered rows, "
+        "scoped temporal reuse",
+        "serial sweep with the same Gauss-Legendre nodes",
+        "exact row equality and explicit rejection of unsupported inputs",
+    ),
     "tests/test_factorized_coupling.py": (
         "Integrators",
         "original static monomial snapshots, lazy true ndarray materialization, "
@@ -161,6 +202,14 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "peak <= budget + 16 KiB + 512 bytes per einsum operand for Python objects (measured "
         "excess at most 21040 bytes, 32 operands); exact equality of ranges",
     ),
+    "tests/test_resum.py": (
+        "Workflow and YAML",
+        "Borel–Padé bands for quartic OU, exact ray projection, ensemble and bootstrap "
+        "refusals, and resummed YAML output",
+        "finite-volume Fokker–Planck, tagged Itô moment hierarchy, and factorial growth",
+        "coefficient agreement 1e-8 (quartic OU) and 1e-12 (two vertex ray), "
+        "band coverage with half-width below 3%, positive-axis pole mutation",
+    ),
     "tests/test_resource_controls.py": (
         "Workflow and YAML",
         "pure configuration resource scopes and conditional/bypass statuses; connected dry-run target",
@@ -176,11 +225,17 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "adversarial metadata/error/cancellation/nonfinite/overflow probes; true GL/QMC subprocesses and stale-bytecode witness",
         "exact repeat/QMC gates; explicit 1e-12 relative and 1e-14 absolute GL budget",
     ),
+    "tests/test_deprecation.py": (
+        "Workflow and YAML",
+        "call behavior, warning metadata, and the replacement named by a tombstone",
+        "a decorated test function with a known result and message",
+        "exact",
+    ),
     "tests/test_version_compare.py": (
         "Workflow and YAML",
         "version drift reporting, physical coordinates, isolated installs, "
-        "QMC movement declarations, worker refusal and input protection",
-        "known values from two toy installs and floating-point neighbor probes",
+        "QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection",
+        "toy installs, floating-point neighbors and two physical workflow mutations with analytical references",
         "exact decisions; test boundaries at the 4.5e-16 relative budget",
     ),
     "tests/test_qmc_coupling_chunks.py": (
@@ -246,10 +301,12 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Symbolic engine",
         "occurrence-connected targets, hyperedge ownership, early arity pruning, "
         "label collisions, normalized formal cumulants, scalar coupling indices, "
-        "cache/YAML separation and structural-zero scans",
-        "independent moment partitions, formal vacuum normalization and analytic "
-        "nonlinear moment coefficients; frozen default-source probes",
-        "exact ordered structure; explicit absolute and relative numerical tolerances",
+        "cache/YAML separation, structural-zero scans and weak-noise tree selection",
+        "independent moment partitions, formal vacuum normalization, analytic "
+        "nonlinear moment coefficients, independent two-component Itô cumulants "
+        "and frozen default-source probes",
+        "Exact ordered structure. Absolute tolerance of 1e-8 for weak-noise "
+        "coefficients and loop controls. Explicit tolerances in other cases.",
     ),
     "tests/test_quadratic_mixed_exactness.py": (
         "Finite Gaussian observables",
@@ -311,6 +368,60 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "1e-12 / 1e-11 against the traces; peak at most half a matrix above "
         "the earlier expression",
     ),
+    "tests/test_pointwise_modes.py": (
+        "Inference",
+        "observed responses in the presence of independent fast or growing modes",
+        "OU variance, a scaled impulse response, and a factored early/late Brownian moment on the same GL rule",
+        "the retained component and its marked derivative agree with the analytic or finite-rule reference",
+    ),
+    "tests/test_tensor_contraction_precision.py": (
+        "Inference",
+        "signed contractions of time-dependent and static coupling tensors",
+        "Brownian moment integrals with a unit residual after summing large signed tensor entries",
+        "original-order sensitivity, polynomial coefficients and mixed derivatives reproduce the residual",
+    ),
+    "tests/test_distinct_damping_precision.py": (
+        "Inference",
+        "distinct damping rates, shared quadratic drift and nearly cancelling Brownian modes",
+        "transient OU moments and integrated Brownian polynomials in two equivalent bases",
+        "recover the analytic score coefficient for each represented physical law",
+    ),
+    "tests/test_marked_measure_precision.py": (
+        "Inference",
+        "marked products on short and long integration domains",
+        "sixth Brownian moment derivative and exact scaling with time and diffusion units",
+        "fixed integration and same-seed sampling retain the represented physical derivative",
+    ),
+    "tests/test_marked_contraction.py": (
+        "Inference",
+        "marked contractions and batch-mean errors under a change of field units",
+        "independent Brownian variances and the scaling of a sample standard error",
+        "finite physical derivatives and invariant unit-normalized results",
+    ),
+    "tests/test_sensitivity.py": (
+        "Inference",
+        "noise differentials, shared observation times, signed insertions and marked interaction multiplicity",
+        "finite-window noise covariance, transient OU and finite-order scalar moments",
+        "recover the analytic single-insertion coefficient at its original order",
+    ),
+    "tests/test_moment_polynomial.py": (
+        "Inference",
+        "tensor coordinates, cancellation across vertices and channels, and equivalent zero initial laws",
+        "directly contracted moments, analytic force sums and Gaussian moment identities",
+        "values, gradients and Hessians agree for zero and nonzero coordinates",
+    ),
+    "tests/test_path_fisher.py": (
+        "Inference",
+        "full-state drift scores across time and field scales, joint diffusion and complete observation",
+        "finite-time OU and Brownian information; independently exponentiated polynomial generator",
+        "all three orders of a three-site four-drift matrix within 1e-10",
+    ),
+    "tests/test_mixed_tensor_polynomial.py": (
+        "Inference",
+        "bare tensor coordinates alongside static and time-dependent whole-vertex amplitudes",
+        "ordinary Wick contractions, equivalent covariance units and analytic tensor derivatives",
+        "mixed parameter requests preserve diagram counts, values and derivatives",
+    ),
     "tests/test_gaussian_quadratic.py": (
         "Finite Gaussian observables",
         "prepared finite quadratic CGFs, rings/chains, covariance support, domains, "
@@ -355,10 +466,26 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "exponential cumulant integral and response expansion",
         "2e-12 exponential / 3e-13 polynomial; explicit absolute near-zero bound",
     ),
+    "tests/test_adaptive_gl.py": (
+        "Integrators",
+        "per-diagram node selection, time rescaling, resolution of interior and "
+        "boundary structure, work limits and opt-in rate grading across kink partitions",
+        "analytic covariance integrals and an independent long-time Itô hierarchy",
+        "actual error within the estimate and the requested relative tolerance",
+    ),
+    "tests/test_undeclared_kinks.py": (
+        "Integrators",
+        "detection of time-coincidence planes with pinned, swept and delayed "
+        "legs, reachable orderings and chunked tensor probes",
+        "piecewise polynomial and exponential integrals and a localized covariance",
+        "relative error up to 3e-14 on elementary integrals, 1e-5 absolute on the "
+        "localized covariance and equality with the declared split",
+    ),
     "tests/test_gl_refinement_errors.py": (
         "Integrators",
         "Gauss-Legendre refinement differences on the same domain, "
-        "signed sums, enhanced arithmetic budgets, YAML propagation and NPZ output",
+        "signed sums, enhanced arithmetic budgets, YAML propagation, NPZ output "
+        "and grouped error plots",
         "explicit coarse, middle and refined integrations; algebraic cancellation",
         "exact decisions and native sums",
     ),
@@ -424,6 +551,38 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "WickIR round trips, conventions, and structural refusals",
         "Quickstart expansion and explicit evaluator boundaries",
         "exact",
+    ),
+    "tests/test_wickir_eval_records.py": (
+        "Integrators",
+        "WickIR input snapshots, version and phase metadata, alias validity, "
+        "and comparison of the complete exported topology before integration",
+        "WickIR wire conventions and explicit topology of small graphs",
+        "exact",
+    ),
+    "tests/test_wickir_eval_quadrature.py": (
+        "Integrators",
+        "Causal interval bounds under time rescaling, kernel buffer ownership, "
+        "component compatibility, and response-phase projection",
+        "analytic causal volumes, matrix entries and phase identities",
+        "floating-point analytic agreement and exact refusal codes",
+    ),
+    "tests/test_wickir_eval_standalone.py": (
+        "Integrators",
+        "standalone NumPy-only WickIR v1 second evaluator: golden fixtures, "
+        "explicit wickir/v1.1 delayed-field rejection, structural divergence "
+        "reporting before integration, bare-to-MSR conversions, analytic "
+        "response witness, Ito exact-zero and refusal semantics",
+        "closed-form analytic response integral and WickIR v1 specification",
+        "1e-14 absolute analytic; exact refusal codes",
+    ),
+    "tests/test_wickir_eval.py": (
+        "Integrators",
+        "cross-implementation WickIR v1 second evaluator: three-way parity "
+        "against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/"
+        "nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, "
+        "and refusal parity with production to_ir",
+        "independent Ito moment hierarchy (validation/hierarchy.py) and sft_wick GL",
+        "1e-12 relative / 1e-14 absolute parity; >1e-3 mutation witnesses",
     ),
     "tests/test_simplify.py": (
         "Symbolic engine",
@@ -586,6 +745,29 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "each method against the others; analytic stationary limit",
         "1e-10 (GL) / 1e-8 (dblquad)",
     ),
+    "tests/test_carma.py": (
+        "Propagator numerics",
+        "positive spectral AAA and finite real CARMA compression; exact Matérn and "
+        "damped cosine; Gaussian global error and finite-start covariance; "
+        "zero-cusp failure witness; asymmetric order-two moment",
+        "analytic spectra and erfcx covariance; independent polynomial Markov hierarchy",
+        "1e-12 / 1e-8 / 1e-11",
+    ),
+    "tests/test_diagram_ode.py": (
+        "Integrators",
+        "per-diagram second-order ODE at equal and unequal observation times, "
+        "white-noise source terms, physical unit scaling, and bounded solver admission",
+        "fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial",
+        "1e-12 absolute; shape and fail-closed model/step-budget checks",
+    ),
+    "tests/test_panel_recursion.py": (
+        "Propagator numerics",
+        "adaptive two-time panel quadrature; transpose and diagonal split witnesses; "
+        "known response and kernel scales; physical auxiliary knots, ordered queries, "
+        "spatial tables and closed-form precedence",
+        "closed forms and independent dblquad; explicit unsupported-mode failures",
+        "1e-12 (closed-form and routing checks) / 1e-10 (dblquad)",
+    ),
     "tests/test_propagator_dispatch.py": (
         "Propagator numerics",
         "separable-kernel shared temporal table, time-symmetric build, "
@@ -595,8 +777,10 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_c_table_certificate.py": (
         "Propagator numerics",
-        "C-table time, space and node probes with atomic memory and disk publication",
-        "analytic covariances; independent refined quadrature; failure injection",
+        "C-table time, space and node probes, atomic publication, lazy cache keys, "
+        "concurrent per-key construction, helper bindings, spatial-unit changes and diagonal table storage",
+        "analytic covariances; independent refined quadrature; failure injection; "
+        "warm lookups, runtime type hints and interpolator binding after sampling",
         "declared threshold and rollback invariants",
     ),
     "tests/test_evaluate_interpolation_accuracy.py": (
@@ -749,12 +933,60 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "scipy quad of a nonlinear rate, sharing no code with the package",
         "1e-7 (spline, 301 nodes) / exact (unread t_final)",
     ),
+    "tests/test_amputation.py": (
+        "Symbolic engine",
+        "open time and component slots, Dyson signs and bare-kernel requirements",
+        "the amputated one-vertex response equals its input matrix entry by entry",
+        "exact equality and explicit refusal",
+    ),
+    "tests/test_self_energy_targets.py": (
+        "Multiplicities and canonical forms",
+        "signed quartic weights through order four, nonlocal incidences and local mean insertions",
+        "fixed integer kernel weights, WickIR round trip and streaming parity",
+        "exact",
+    ),
+    "tests/test_quenched_spectral.py": (
+        "Spectral propagators",
+        "site-cubic variance coefficients through second order, finite-size slope and slow modes",
+        "rotated two-component Itô hierarchies, scalar OU variance and the free-diffusion limit",
+        "1e-11 absolute for the hierarchy and 2e-6 relative for the size slope",
+    ),
+    "tests/test_scalar_kernel_grid.py": (
+        "Integrators",
+        "two pinned times on an irregular grid for the response and noise channels",
+        "separately implemented ordered GL integrals using the supplied amputated diagrams and weights",
+        "5e-14 absolute and 3e-14 relative",
+    ),
+    "tests/test_self_energy_grid.py": (
+        "Integrators",
+        "local and nonlocal self-energies, dense components, finite history, delays and callback scratch; TCL response and covariance",
+        "Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results; Gaussian opacity and linear drift",
+        "exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity",
+    ),
     "tests/test_spectral.py": (
         "Spectral propagators",
         "disorder-averaged R*, C* from a spectral density; averaging; "
         "delta-density reduction to OU",
         "OU closed form at a delta density; Marchenko-Pastur convergence",
         "1e-12 (delta) / recorded",
+    ),
+    "tests/test_tabulated_response.py": (
+        "Integrators",
+        "scalar tabulated response, causal and interpolation bounds, frozen data and two-process native caching",
+        "analytic cubic in log time; direct build versus disk read and changed table data",
+        "3e-14 relative for the analytic response; exact cache and mask checks",
+    ),
+    "tests/test_tabulated_covariance.py": (
+        "Integrators",
+        "tabulated equal-time covariance, component exchange and cross-process cache reuse",
+        "Wiener covariance and finite-dimensional nodal factors; direct build versus disk read",
+        "exact on dyadic times, nodal blocks and cache checks",
+    ),
+    "tests/test_tabulated_yaml.py": (
+        "Integrators",
+        "relative NPZ inputs, immutable run snapshots, and table destination and domain checks",
+        "analytic scalar first-order moment and config input provenance",
+        "1e-13 relative for the moment; exact file paths and validation checks",
     ),
     "tests/test_gauss_legendre_integrator.py": (
         "Integrators",
@@ -1153,6 +1385,13 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "(examples/demo4/poisson_noise.py)",
         "1e-12 relative; stored zeros to 1e-15",
     ),
+    "tests/test_treewidth.py": (
+        "Propagator numerics",
+        "joint conditional cuts on a causal triangle, separator interpolation, "
+        "mixed-component cubic loop with unequal external times, memory and callback guards",
+        "ordered-simplex polynomial integral and independent kink-split Gauss-Legendre",
+        "1e-14 / 1e-11",
+    ),
     "tests/test_gl_white_noise_kinks.py": (
         "Integrators",
         "Gauss-Legendre splits the domain at kinks: unordered ends of a "
@@ -1172,6 +1411,13 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "wrapper; equal_time vertices contribute none",
         "exact Itô moment hierarchy; the pairs by construction",
         "exact / 1e-12",
+    ),
+    "tests/test_certified_moments.py": (
+        "Integrators",
+        "exact and bounded GL intervals on the same OU diagram and its WickIR; "
+        "Campbell intervals at distinct and coincident rates",
+        "finite-start white-noise mean and direct high-precision Campbell integral",
+        "outward interval containment",
     ),
     "tests/test_exact_ou_integrator.py": (
         "Integrators",
@@ -1445,12 +1691,21 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "raw-vertex path",
         "exact / 2e-4",
     ),
+    "tests/test_variational_perturbation.py": (
+        "Workflow and YAML",
+        "scalar and asymmetric matrix delta coefficients, compensating drift, "
+        "real stationary point selection, functional order-one FAC, "
+        "dynamic-rate cache reuse and process-parallel evaluation",
+        "tagged Itô moment generator, damping derivative, finite-volume "
+        "Fokker–Planck and scalar Hartree ODE",
+        "1e-8 coefficients, 1e-7 derivative, 1% FP, 1e-10 Hartree",
+    ),
     "tests/test_workflow.py": (
         "Workflow and YAML",
         "System / Expansion / Propagators / SweepResult surface; end-to-end "
-        "vs the raw API; two-time sweeps",
-        "raw L0 pipeline (validate_phase5); closed forms",
-        "1e-6",
+        "vs the raw API; two-time sweeps; ordered, selective and batched diagrams",
+        "raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings",
+        "1e-6 for numerical values; exact diagram order and counts",
     ),
     "tests/test_sweep_component_tuples.py": (
         "Workflow and YAML",
@@ -1692,8 +1947,12 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Workflow and YAML",
         "tracked files hold no agent working files, development records, "
         "local absolute paths or task IDs; file names and commit messages "
-        "hold no task IDs",
-        "git ls-files and git log; positive and negative pattern controls; "
+        "hold no task IDs; evaluate.py respects its line ceiling and the extracted "
+        "helpers are checked for imports back to it. Core imports, cold-start extension isolation, "
+        "the isolated Wick/IR/GL/OU kernel computes analytic moments within its 12k-line budget and the public adapters respect the dependency boundaries",
+        "git ls-files and git log; physical line counts at the proposed revision "
+        "and its baseline, static local import paths and a "
+        "fresh interpreter; positive and negative pattern controls; "
         "a scratch repository whose flagged commits sit behind a merge's "
         "second parent and are deleted again",
         "exact",
@@ -1869,9 +2128,9 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "table 1 and its order-1 diagrams, demo 3's diagram README) still "
         "holds the text its generator would write; demo 2's interpretation "
         "quotes the current quadrature errors and residual statistics; "
-        "its diagonal figure includes every listed nonzero channel",
+        "its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows",
         "the generator's own source, parsed; independent recomputation "
-        "from budget.npz",
+        "from budget.npz and an analytical Brownian integral",
         "exact / displayed precision",
     ),
 }
@@ -1883,7 +2142,14 @@ REFERENCE_KINDS = ("exact_analytic", "independent_code", "simulation",
 #: repository code is compared with; see "Reference kinds" in the catalogue.
 #: Keys in alphabetical order.
 REFERENCE_KIND: dict[str, str] = {
+    "tests/test_estimator_covariance.py": "exact_analytic",
+    "tests/test_jax_wickir.py": "exact_analytic",
+    "tests/test_wickir_gl_jax.py": "exact_analytic",
+    "tests/test_sweep_threads.py": "self_consistency",
+    "tests/test_moment_emulator.py": "exact_analytic",
+    "tests/test_truncation_uq.py": "exact_analytic",
     "tests/test_R_contracted_vertex.py": "exact_analytic",
+    "tests/test_amputation.py": "exact_analytic",
     "tests/test_ambiguous_user_names.py": "self_consistency",
     "tests/test_batch_reduction_reuse.py": "independent_code",
     "tests/test_c_propagator_gauss_legendre.py": "exact_analytic",
@@ -1930,6 +2196,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_demo8_white_noise_table.py": "independent_code",
     "tests/test_dense_contraction_backend.py": "independent_code",
     "tests/test_diag_C_offdiagonal.py": "exact_analytic",
+    "tests/test_deprecation.py": "none",
     "tests/test_diag_fast_component_labels.py": "exact_analytic",
     "tests/test_diagonal_A_time_dependent.py": "exact_analytic",
     "tests/test_diagrams.py": "exact_analytic",
@@ -1946,25 +2213,42 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_execution_controls.py": "self_consistency",
     "tests/test_expressions.py": "exact_analytic",
     "tests/test_wick_ir.py": "exact_analytic",
+    "tests/test_wickir_eval_records.py": "self_consistency",
+    "tests/test_wickir_eval_quadrature.py": "exact_analytic",
+    "tests/test_wickir_eval_standalone.py": "exact_analytic",
+    "tests/test_wickir_eval.py": "independent_code",
     "tests/test_factorized_coupling.py": "independent_code",
     "tests/test_factorized_public.py": "self_consistency",
     "tests/test_fields.py": "none",
     "tests/test_gauss_legendre_integrator.py": "independent_code",
+    "tests/test_pointwise_modes.py": "exact_analytic",
+    "tests/test_tensor_contraction_precision.py": "exact_analytic",
+    "tests/test_distinct_damping_precision.py": "exact_analytic",
+    "tests/test_marked_measure_precision.py": "exact_analytic",
+    "tests/test_marked_contraction.py": "exact_analytic",
+    "tests/test_sensitivity.py": "exact_analytic",
+    "tests/test_moment_polynomial.py": "exact_analytic",
+    "tests/test_mixed_tensor_polynomial.py": "exact_analytic",
+    "tests/test_path_fisher.py": "exact_analytic",
     "tests/test_gaussian_quadratic.py": "exact_analytic",
     "tests/test_gaussian_quadratic_reuse.py": "exact_analytic",
-    "tests/test_generated_docs_in_sync.py": "none",
+    "tests/test_generated_docs_in_sync.py": "exact_analytic",
     "tests/test_generated_kills.py": "none",
     "tests/test_gl_chunked_integration.py": "exact_analytic",
     "tests/test_gl_chunking.py": "exact_analytic",
+    "tests/test_adaptive_gl.py": "exact_analytic",
+    "tests/test_undeclared_kinks.py": "exact_analytic",
     "tests/test_gl_refinement_errors.py": "exact_analytic",
     "tests/test_gl_external_cuts.py": "exact_analytic",
     "tests/test_gl_white_noise_kinks.py": "exact_analytic",
+    "tests/test_treewidth.py": "exact_analytic",
     "tests/test_group_position_conflict.py": "independent_code",
     "tests/test_higher_cumulants.py": "exact_analytic",
     "tests/test_hormander_moments_reference.py": "exact_analytic",
     "tests/test_iso_c_value.py": "self_consistency",
     "tests/test_ito_moments_reference.py": "exact_analytic",
     "tests/test_kernel_argument_copies.py": "independent_code",
+    "tests/test_certified_moments.py": "exact_analytic",
     "tests/test_exact_ou_integrator.py": "exact_analytic",
     "tests/test_kink_split_external_time.py": "exact_analytic",
     "tests/test_kink_split_nquad_couplings.py": "exact_analytic",
@@ -1995,6 +2279,9 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_pairing_counter.py": "independent_code",
     "tests/test_parent_gate.py": "none",
     "tests/test_perturbation.py": "exact_analytic",
+    "tests/test_carma.py": "exact_analytic",
+    "tests/test_diagram_ode.py": "exact_analytic",
+    "tests/test_panel_recursion.py": "exact_analytic",
     "tests/test_propagator_cache_identity.py": "self_consistency",
     "tests/test_propagator_dispatch.py": "exact_analytic",
     "tests/test_c_table_certificate.py": "exact_analytic",
@@ -2011,13 +2298,21 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_r_cache_mismatch.py": "exact_analytic",
     "tests/test_rate_spline_limits.py": "exact_analytic",
     "tests/test_repo_hygiene.py": "none",
+    "tests/test_resum.py": "independent_code",
     "tests/test_resource_compare.py": "self_consistency",
     "tests/test_resource_controls.py": "none",
+    "tests/test_quenched_spectral.py": "exact_analytic",
     "tests/test_scalar_coupling_reads.py": "self_consistency",
+    "tests/test_scalar_kernel_grid.py": "independent_code",
+    "tests/test_self_energy_grid.py": "exact_analytic",
+    "tests/test_self_energy_targets.py": "exact_analytic",
     "tests/test_selfconsistency.py": "exact_analytic",
     "tests/test_simplify.py": "exact_analytic",
     "tests/test_spec_wrapper_aliasing.py": "exact_analytic",
     "tests/test_spectral.py": "exact_analytic",
+    "tests/test_tabulated_response.py": "exact_analytic",
+    "tests/test_tabulated_covariance.py": "exact_analytic",
+    "tests/test_tabulated_yaml.py": "exact_analytic",
     "tests/test_sweep_component_tuples.py": "exact_analytic",
     "tests/test_sweep_integrand_reuse.py": "exact_analytic",
     "tests/test_sweep_selectors.py": "independent_code",
@@ -2050,6 +2345,7 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_validation_lower_v042.py": "independent_code",
     "tests/test_validation_worker.py": "self_consistency",
     "tests/test_value_certificate.py": "exact_analytic",
+    "tests/test_variational_perturbation.py": "independent_code",
     "tests/test_vectorized_r_time.py": "self_consistency",
     "tests/test_version_compare.py": "exact_analytic",
     "tests/test_wick.py": "exact_analytic",

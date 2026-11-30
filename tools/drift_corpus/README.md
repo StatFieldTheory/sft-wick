@@ -25,6 +25,30 @@ sft-wick compare-versions tools/drift_corpus/v061-v070.yaml \
 Compare this corpus against a source archive of `main` without the historical
 declaration for a separate current-release check.
 
+### Reproduce the published reference ledger
+
+The ledger at `docs/verification/release_drift.json` compares the v0.6.1
+release wheel with the candidate source tree. The JSON records both artifact
+hashes, all input hashes, and the numerical library versions used for the
+published measurements. Check out the candidate revision that published the
+ledger, or point `--candidate` at a saved copy of its `src` and `pyproject.toml`.
+Run with the recorded library versions. The final check verifies the source
+fingerprint as well as the numerical results.
+
+```sh
+sft-wick compare-versions tools/drift_corpus/v061-v070.yaml \
+  --baseline /path/to/sft_wick-0.6.1-py3-none-any.whl --candidate . \
+  --declared tools/drift_corpus/v061-v070-declared.yaml \
+  --references tools/drift_corpus/v061-v070-references.yaml --gate default-change \
+  --json "$drift_run/release.json"
+python tools/release_ledger.py "$drift_run/release.json" --check
+```
+
+Omit `--check` to publish a new snapshot and its rendered table after
+reviewing the full report. To compare deprecation candidates, exercise the
+replacement route against the full set of rows served by the old route and
+use the calibrated deprecation gate described in the user guide.
+
 ## Selected demo channels, v0.5.0 to v0.6.0
 
 The generator retrieves the original YAML and auxiliary modules from the

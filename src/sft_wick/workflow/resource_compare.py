@@ -181,6 +181,15 @@ def _known_files(raw, base_dir):
     aliases can be deep, and aliases used twice per level give a number of
     paths exponential in the depth of a short file."""
     files = set()
+    for section, key in (("system", "linear"), ("propagators", "c_table")):
+        parent = raw.get(section) if isinstance(raw, dict) else None
+        block = parent.get(key) if isinstance(parent, dict) else None
+        if not isinstance(block, dict) or (key == "linear" and block.get("type") != "tabulated"):
+            continue
+        path = block.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError(f"declared {section}.{key}.path must be a nonempty path string")
+        files.add((base_dir / path).absolute())
     seen = set()
     stack = [raw]
     while stack:

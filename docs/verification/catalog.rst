@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **9615 tests** in 178 files (parametrised
+The suite has **10497 tests** in 215 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -57,7 +57,7 @@ this page is out of date.
 Symbolic engine
 ---------------
 
-*621 tests in 15 files.*
+*648 tests in 16 files.*
 
 .. list-table::
    :header-rows: 1
@@ -70,13 +70,20 @@ Symbolic engine
      - Tolerance
      - Tests
      - Killed mutants
-   * - ``test_connected_target.py``
-     - occurrence-connected targets, hyperedge ownership, early arity pruning, label collisions, normalized formal cumulants, scalar coupling indices, cache/YAML separation and structural-zero scans
-     - independent moment partitions, formal vacuum normalization and analytic nonlinear moment coefficients; frozen default-source probes
+   * - ``test_amputation.py``
+     - open time and component slots, Dyson signs and bare-kernel requirements
+     - the amputated one-vertex response equals its input matrix entry by entry
      - exact analytic
-     - exact ordered structure; explicit absolute and relative numerical tolerances
-     - 86
-     - 4
+     - exact equality and explicit refusal
+     - 6
+     - 0
+   * - ``test_connected_target.py``
+     - occurrence-connected targets, hyperedge ownership, early arity pruning, label collisions, normalized formal cumulants, scalar coupling indices, cache/YAML separation, structural-zero scans and weak-noise tree selection
+     - independent moment partitions, formal vacuum normalization, analytic nonlinear moment coefficients, independent two-component Itô cumulants and frozen default-source probes
+     - exact analytic
+     - Exact ordered structure. Absolute tolerance of 1e-8 for weak-noise coefficients and loop controls. Explicit tolerances in other cases.
+     - 96
+     - 5
    * - ``test_coupling_execution_plan.py``
      - ordered native coupling lowering, phases, mutable bindings/pins, dtypes, nonfinite arithmetic, exception order, fallback and pickle
      - independent partial tensor contraction plus original ordered leaf semantics
@@ -111,7 +118,7 @@ Symbolic engine
      - exact analytic
      - exact
      - 32
-     - 0
+     - 4
    * - ``test_fields.py``
      - Field / FieldOperator construction, unique UIDs, component indices
      - specification (exact structural assertions)
@@ -138,7 +145,7 @@ Symbolic engine
      - hand-derived expansions
      - exact analytic
      - exact
-     - 63
+     - 70
      - 1
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
@@ -159,7 +166,7 @@ Symbolic engine
      - hand-simplified forms; idempotence
      - exact analytic
      - exact
-     - 69
+     - 73
      - 3
    * - ``test_wick.py``
      - operator-level and spatial-level Wick contraction of small products
@@ -174,12 +181,12 @@ Symbolic engine
      - exact analytic
      - exact
      - 13
-     - 0
+     - 2
 
 Multiplicities and canonical forms
 ----------------------------------
 
-*576 tests in 9 files.*
+*589 tests in 10 files.*
 
 .. list-table::
    :header-rows: 1
@@ -219,7 +226,7 @@ Multiplicities and canonical forms
      - independent code
      - exact
      - 144
-     - 0
+     - 3
    * - ``test_deductive_expansion.py``
      - every pairing at order ≤ 2 classified by vanishing reason; routing counts of spatial topologies; canonical-form deduplication
      - brute-force Wick reference (tests/brute_wick.py, no sft-wick imports)
@@ -241,25 +248,32 @@ Multiplicities and canonical forms
      - exact
      - 212
      - 0
+   * - ``test_self_energy_targets.py``
+     - signed quartic weights through order four, nonlocal incidences and local mean insertions
+     - fixed integer kernel weights, WickIR round trip and streaming parity
+     - exact analytic
+     - exact
+     - 8
+     - 0
    * - ``test_typed_canonical_key.py``
      - typed canonical keys of compute_moment_numerical, built-in and pynauty: class counts with two vertex types, and with one coupling name and other fields or flags; point automorphism orders without swaps of parallel propagators and their orbit sum; partition and automorphism order on engine sequences (several instances of one non-local vertex included), on regular graphs that colour refinement cannot split and on an R cycle against its reverse; a join of two strongly regular graphs under 20 relabellings; all 738,900 cubic topologies at order 6 (heavy); equal coupling values within a class; a time cap, in a child process, on a symmetric star and on R self-loops beside R 2-cycles; one block per class in the engine output; the term order of one local vertex type; degenerate vertices accepted
      - every relabelling tried by tests/brute_relabel.py (itertools only, no sft-wick imports); pynauty's group order of the dummy-node graph; the two methods against each other; the term order of the previous key
      - independent code
      - exact; coupling values within a class to 1e-12; 0.2 s per key, 30 s per child process
      - 95
-     - 0
+     - 2
    * - ``test_value_certificate.py``
      - synthetic values of emitted diagram terms, complex response phase, literal components, moment and connected targets, routing collapse with the count preserved, absorbed R on mixed vertex roles, and explicit reasons for count-only rows
      - independent labelled Wick pair enumeration with MSR weights and an analytic single-response contraction
      - exact analytic
      - 1e-12 relative, exact count and budget status
-     - 12
+     - 17
      - 0
 
 Propagator numerics
 -------------------
 
-*1648 tests in 20 files.*
+*1747 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -280,18 +294,25 @@ Propagator numerics
      - 35
      - 0
    * - ``test_c_table_certificate.py``
-     - C-table time, space and node probes with atomic memory and disk publication
-     - analytic covariances; independent refined quadrature; failure injection
+     - C-table time, space and node probes, atomic publication, lazy cache keys, concurrent per-key construction, helper bindings, spatial-unit changes and diagonal table storage
+     - analytic covariances; independent refined quadrature; failure injection; warm lookups, runtime type hints and interpolator binding after sampling
      - exact analytic
      - declared threshold and rollback invariants
-     - 18
+     - 65
      - 0
+   * - ``test_carma.py``
+     - positive spectral AAA and finite real CARMA compression; exact Matérn and damped cosine; Gaussian global error and finite-start covariance; zero-cusp failure witness; asymmetric order-two moment
+     - analytic spectra and erfcx covariance; independent polynomial Markov hierarchy
+     - exact analytic
+     - 1e-12 / 1e-8 / 1e-11
+     - 22
+     - 1
    * - ``test_closed_form_dispatch_boundaries.py``
      - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
      - each method against the others; analytic stationary limit
      - exact analytic
      - 1e-10 (GL) / 1e-8 (dblquad)
-     - 59
+     - 62
      - 0
    * - ``test_d_dim_spatial.py``
      - vector positions through the L1 evaluate path; C hooks that write into their position and time arguments
@@ -361,7 +382,7 @@ Propagator numerics
      - Lyapunov equation of the Markov embedding (scipy only); the built-in closed form, checked against it; direct quadrature
      - exact analytic
      - 1e-8 (embedding) / 1e-4 - 1e-3 (tables)
-     - 46
+     - 48
      - 5
    * - ``test_ou_uniform_factors.py``
      - equal-rate OU factor compression, full real/complex tensors, support, chunks, immutable metadata, output budgets and extreme component guards
@@ -377,12 +398,19 @@ Propagator numerics
      - 1e-13 ordinary integrals / 2e-12 extreme scales; explicit workflow tolerances
      - 111
      - 10
+   * - ``test_panel_recursion.py``
+     - adaptive two-time panel quadrature; transpose and diagonal split witnesses; known response and kernel scales; physical auxiliary knots, ordered queries, spatial tables and closed-form precedence
+     - closed forms and independent dblquad; explicit unsupported-mode failures
+     - exact analytic
+     - 1e-12 (closed-form and routing checks) / 1e-10 (dblquad)
+     - 19
+     - 0
    * - ``test_propagator_cache_identity.py``
      - full native content identities, response/callback bypass, mutation and protocol safety
      - disk reuse/miss witnesses, exact array bytes and hostile custom accessors
      - self consistency
      - exact native identities and explicit callback response values
-     - 91
+     - 93
      - 0
    * - ``test_propagator_dispatch.py``
      - separable-kernel shared temporal table, time-symmetric build, auto node-count selection, progress reporting
@@ -411,12 +439,19 @@ Propagator numerics
      - exact analytic
      - 1e-6 at table nodes / 1e-5 one DELTA from a coarse node
      - 401
-     - 3
+     - 2
+   * - ``test_treewidth.py``
+     - joint conditional cuts on a causal triangle, separator interpolation, mixed-component cubic loop with unequal external times, memory and callback guards
+     - ordered-simplex polynomial integral and independent kink-split Gauss-Legendre
+     - exact analytic
+     - 1e-14 / 1e-11
+     - 4
+     - 1
 
 Integrators
 -----------
 
-*2932 tests in 69 files.*
+*3201 tests in 84 files.*
 
 .. list-table::
    :header-rows: 1
@@ -436,6 +471,13 @@ Integrators
      - 1e-12
      - 25
      - 8
+   * - ``test_adaptive_gl.py``
+     - per-diagram node selection, time rescaling, resolution of interior and boundary structure, work limits and opt-in rate grading across kink partitions
+     - analytic covariance integrals and an independent long-time Itô hierarchy
+     - exact analytic
+     - actual error within the estimate and the requested relative tolerance
+     - 18
+     - 1
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC
      - explicit component contractions and independently integrated white-noise mean
@@ -450,6 +492,13 @@ Integrators
      - 1e-12 / 1e-3 (QMC)
      - 55
      - 12
+   * - ``test_certified_moments.py``
+     - exact and bounded GL intervals on the same OU diagram and its WickIR; Campbell intervals at distinct and coincident rates
+     - finite-start white-noise mean and direct high-precision Campbell integral
+     - exact analytic
+     - outward interval containment
+     - 17
+     - 0
    * - ``test_coincident_external_labels.py``
      - external operators sharing a spatial label are refused at L1 and L0 rather than silently mis-counted
      - the distinct-label spelling of the same observable
@@ -611,6 +660,13 @@ Integrators
      - 1e-12 (backends) / 1e-3 (quadrature vs QMC) / 1e-4 (C table)
      - 19
      - 3
+   * - ``test_diagram_ode.py``
+     - per-diagram second-order ODE at equal and unequal observation times, white-noise source terms, physical unit scaling, and bounded solver admission
+     - fixed high-order split Gauss-Legendre; independent white-noise Itô polynomial
+     - exact analytic
+     - 1e-12 absolute; shape and fail-closed model/step-budget checks
+     - 24
+     - 1
    * - ``test_dynamic_coupling.py``
      - spacetime-dependent (callable) κ^(m) couplings, per-sample and vectorised contracts, propagator-indexed contraction
      - static tensor at the same point; two contracts against each other
@@ -630,7 +686,7 @@ Integrators
      - specification
      - self consistency
      - exact
-     - 5
+     - 10
      - 1
    * - ``test_exact_ou_integrator.py``
      - ordered exponential integrals, finite-start cancellation in the OU mean, the stationary scalar mean, and covariance eligibility
@@ -651,7 +707,7 @@ Integrators
      - hand-derived quadrature; QMC
      - independent code
      - 1e-5
-     - 9
+     - 10
      - 5
    * - ``test_gl_chunked_integration.py``
      - chunked static/dynamic GL, causal and kink domains, aliases, dense matrix propagators, fixed vectors, phase scale, API and workers, non-finite and raising blocks
@@ -675,18 +731,18 @@ Integrators
      - 42
      - 9
    * - ``test_gl_refinement_errors.py``
-     - Gauss-Legendre refinement differences on the same domain, signed sums, enhanced arithmetic budgets, YAML propagation and NPZ output
+     - Gauss-Legendre refinement differences on the same domain, signed sums, enhanced arithmetic budgets, YAML propagation, NPZ output and grouped error plots
      - explicit coarse, middle and refined integrations; algebraic cancellation
      - exact analytic
      - exact decisions and native sums
-     - 9
-     - 0
+     - 10
+     - 2
    * - ``test_gl_white_noise_kinks.py``
      - Gauss-Legendre splits the domain at kinks: unordered ends of a white-noise C, unordered parents of a multi-psi vertex; the orientations are the consistent total orders; a closed-form C is split on its own declaration or a numerical probe, never on the model it replaces
      - linear extensions of the causal order; the exact Itô moment hierarchy
      - exact analytic
      - exact / 1e-11
-     - 55
+     - 56
      - 4
    * - ``test_group_position_conflict.py``
      - two points of ONE R-connected direction group at two positions are refused at every entry point (an external ψ leg, a local two-ψ vertex); the label-independence of the refusal, the separated φφ control on every integrator
@@ -722,6 +778,13 @@ Integrators
      - exact analytic
      - 1e-13
      - 12
+     - 0
+   * - ``test_jax_wickir.py``
+     - optional binary64 JAX lowering, causal and diagonal domains, autodiff, dense covariance component routing, fixed-time sweeps, unsupported WickIR, traceable native response tables
+     - exact Brownian moments and derivatives; closed-form NumPy GL and SciPy response splines
+     - exact analytic
+     - 1e-13 absolute for Brownian checks, 1e-12 relative for table values
+     - 14
      - 0
    * - ``test_kink_split_external_time.py``
      - a kink between an integration time and an external point pinned at a fixed time is cut, not paired: the variable's range is cut at that time, the cut is carried to the variables ordered against it and to the parents whose min() bound it enters, and no cut is made when every external sits at one time; an external swept by integrate_over pairs like an integration variable instead, and two swept ones pair too, unless the full causal closure (a chain through a fixed external included) orders them; a swept external below a carried lower cut is cut; the pairs, the cuts and the values do not depend on PYTHONHASHSEED
@@ -806,7 +869,7 @@ Integrators
      - exact analytic
      - 1e-14 relative; exact parallel replay
      - 22
-     - 0
+     - 2
    * - ``test_qmc_sobol_bits.py``
      - the Sobol samplers pass bits=64: scipy's default 30-bit points bias every QMC mean by -(f(1) - f(0))/2^31, the same for every seed and sample count, and an AST guard keeps a new call site from inheriting the default
      - the closed-form bias of exp(2u) on [0, 1] (scipy only); demo 7's two-time channel against its exact moment hierarchy
@@ -821,13 +884,48 @@ Integrators
      - 1e-12
      - 90
      - 7
+   * - ``test_scalar_kernel_grid.py``
+     - two pinned times on an irregular grid for the response and noise channels
+     - separately implemented ordered GL integrals using the supplied amputated diagrams and weights
+     - independent code
+     - 5e-14 absolute and 3e-14 relative
+     - 2
+     - 0
+   * - ``test_self_energy_grid.py``
+     - local and nonlocal self-energies, dense components, finite history, delays and callback scratch; TCL response and covariance
+     - Hartree and sunset formulas, explicit shifted clocks and ordered versus scalar-grid results; Gaussian opacity and linear drift
+     - exact analytic
+     - exact grid and zero checks, 1e-13 absolute and 2e-13 relative for third-order backend parity
+     - 26
+     - 0
    * - ``test_shifted_times.py``
      - fixed delays with causal cuts, unequal and integrated external times
      - retarded OU integrals and Gaussian pairings
      - exact analytic
      - method dependent
      - 27
-     - 1
+     - 2
+   * - ``test_tabulated_covariance.py``
+     - tabulated equal-time covariance, component exchange and cross-process cache reuse
+     - Wiener covariance and finite-dimensional nodal factors; direct build versus disk read
+     - exact analytic
+     - exact on dyadic times, nodal blocks and cache checks
+     - 3
+     - 0
+   * - ``test_tabulated_response.py``
+     - scalar tabulated response, causal and interpolation bounds, frozen data and two-process native caching
+     - analytic cubic in log time; direct build versus disk read and changed table data
+     - exact analytic
+     - 3e-14 relative for the analytic response; exact cache and mask checks
+     - 4
+     - 0
+   * - ``test_tabulated_yaml.py``
+     - relative NPZ inputs, immutable run snapshots, and table destination and domain checks
+     - analytic scalar first-order moment and config input provenance
+     - exact analytic
+     - 1e-13 relative for the moment; exact file paths and validation checks
+     - 3
+     - 0
    * - ``test_time_variable_recipe.py``
      - the change of integration variable of the user guide: one system in t and the same system in u (t = u + 0.4 u², t_min = 0.3, two components, no index symmetry); C from κ² and white σ² with a time-dependent DiagonalA rate, cubic and quartic local vertices, raw, equal_time and already_R_contracted κ³, fixed and integrated externals; each rule with one factor of J wrong is detected; the Einstein-de Sitter lensing toy in λ and in χ
      - the same quantity posed in the other variable (closed-form map and kernels)
@@ -840,8 +938,15 @@ Integrators
      - closed-form spectral C of a two-node density; the erf and Gauss-Legendre C of test_custom_cache_aliasing; the same subclass without the write or the buffer; the plain cache
      - exact analytic
      - 1e-13 (closed form); 2e-4 through the 16 x 16 table; 1e-12; bit equality
-     - 43
+     - 44
      - 3
+   * - ``test_undeclared_kinks.py``
+     - detection of time-coincidence planes with pinned, swept and delayed legs, reachable orderings and chunked tensor probes
+     - piecewise polynomial and exponential integrals and a localized covariance
+     - exact analytic
+     - relative error up to 3e-14 on elementary integrals, 1e-5 absolute on the localized covariance and equality with the declared split
+     - 23
+     - 1
    * - ``test_validation_demo_package.py``
      - the package values committed for demos 4, 5 and 7, rebuilt from a ModelSpec through validation/lower.py: the 1,497 values whose route the lowering shares are counted, and up to five deterministic evaluations per demo part and integrator are rerun, covering every tag of demo 4's case table and a two-time case with distinct components
      - the demos' results files; the oracle
@@ -869,7 +974,7 @@ Integrators
      - independent code
      - 1e-12 (pinned oracle values); 1e-13 (isotropic C); the declared tolerances
      - 38
-     - 15
+     - 16
    * - ``test_validation_hierarchy.py``
      - the oracle's ModelSpec compiler (validation/hierarchy.py; no sft-wick code) on what no demo exercises: OU blocks loaded onto both components, shared white noise, two positions, two-time and integrated legs, t_min != 0; a constant source, static cumulants of orders 1-3 and a white cumulant with no index symmetry, the joint cumulant; multiplicative noise at two positions; two independent initial-law families; the spatial kernels in 2-D and 3-D and the Gaussian overlap of Poisson pulses in 1-D and 2-D; the termination guard, JSON round trip, refusals
      - Lyapunov equation by scipy.linalg.expm; closed forms; exact identities (shared noise, a deterministic shift); scipy quad and dblquad
@@ -882,7 +987,7 @@ Integrators
      - the import statements; sys.modules of a fresh interpreter
      - none
      - exact
-     - 5
+     - 8
      - 0
    * - ``test_validation_lower.py``
      - the lowering of a ModelSpec onto sft-wick (validation/lower.py, the closed form of C in validation/lowering_parts.py): the closed-form integrals of C against mpmath at resonant, negative and large rates; each method of the triangle integral and of its moments against the others at every switch between them; C before t_min; the closed-form C against the oracle's free two-time function and against the noise callables integrated by quadrature; package against oracle channel by channel for the source, F, G, static and white cumulants, white and exponential Poisson pulses, Stratonovich multiplicative noise beside white noise, loaded OU blocks in 3-D, one component, diagonal blocks under the default diag_C, two times, integrated legs and the joint cumulant at the scale of its cancellation, pinned by hand; the C routes; orders, refused legs and refused noise; QMC errors added in quadrature; the comparison rules, the declared tolerances and negative controls for raw moments and joint cumulants
@@ -910,13 +1015,48 @@ Integrators
      - the scalar calls of the same R (np.vectorize, the old path)
      - self consistency
      - 0 (bitwise)
-     - 64
+     - 73
      - 5
+   * - ``test_wickir_eval.py``
+     - cross-implementation WickIR v1 second evaluator: three-way parity against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, and refusal parity with production to_ir
+     - independent Ito moment hierarchy (validation/hierarchy.py) and sft_wick GL
+     - independent code
+     - 1e-12 relative / 1e-14 absolute parity; >1e-3 mutation witnesses
+     - 10
+     - 6
+   * - ``test_wickir_eval_quadrature.py``
+     - Causal interval bounds under time rescaling, kernel buffer ownership, component compatibility, and response-phase projection
+     - analytic causal volumes, matrix entries and phase identities
+     - exact analytic
+     - floating-point analytic agreement and exact refusal codes
+     - 56
+     - 0
+   * - ``test_wickir_eval_records.py``
+     - WickIR input snapshots, version and phase metadata, alias validity, and comparison of the complete exported topology before integration
+     - WickIR wire conventions and explicit topology of small graphs
+     - self consistency
+     - exact
+     - 27
+     - 0
+   * - ``test_wickir_eval_standalone.py``
+     - standalone NumPy-only WickIR v1 second evaluator: golden fixtures, explicit wickir/v1.1 delayed-field rejection, structural divergence reporting before integration, bare-to-MSR conversions, analytic response witness, Ito exact-zero and refusal semantics
+     - closed-form analytic response integral and WickIR v1 specification
+     - exact analytic
+     - 1e-14 absolute analytic; exact refusal codes
+     - 7
+     - 0
+   * - ``test_wickir_gl_jax.py``
+     - point-bound WickIR clock regions and component routing, numerical admission, and ordered NumPy and XLA diagram estimates through fourth order
+     - native ordered GL and the signed Brownian mean
+     - exact analytic
+     - exact NumPy bytes and 1e-13 relative XLA differences
+     - 14
+     - 0
 
 Workflow and YAML
 -----------------
 
-*2775 tests in 50 files.*
+*2875 tests in 54 files.*
 
 .. list-table::
    :header-rows: 1
@@ -969,7 +1109,7 @@ Workflow and YAML
      - a toy package and its mutant in tmp_path run in a child process; the CHANGELOG and demo READMEs for the expected demo cells
      - none
      - exact; per-config tolerance stated in the record
-     - 33
+     - 34
      - 0
    * - ``test_demo3_levels.py``
      - demo 3 level A: the free-field m-point function through the package, and the R-contracted vertex against the raw one
@@ -978,13 +1118,20 @@ Workflow and YAML
      - exact / 2e-4
      - 18
      - 6
+   * - ``test_deprecation.py``
+     - call behavior, warning metadata, and the replacement named by a tombstone
+     - a decorated test function with a known result and message
+     - none
+     - exact
+     - 1
+     - 0
    * - ``test_dry_run_counts.py``
      - exact unfiltered expansion counts printed before the only expansion, no component routing during preflight, filtered sweep estimate, order-zero class convention and multinomial weighting
      - cubic moment and connected Wick pairing counts and typed classes, plus the three sequences of a two-vertex action
      - independent code
      - exact integers and output ordering
      - 4
-     - 0
+     - 2
    * - ``test_empty_order_selection.py``
      - an order at which the expansion holds no diagram (order 1 of a cubic F) as zero rows of a moment-target sweep, alone, beside other orders, with a channel selection, with reused integrands, in evaluate's by_order, and through --override sweep.orders=N
      - closed-form covariance of test_observable_operator_inputs
@@ -1007,18 +1154,18 @@ Workflow and YAML
      - 39
      - 3
    * - ``test_generated_docs_in_sync.py``
-     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel
-     - the generator's own source, parsed; independent recomputation from budget.npz
-     - none
+     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows
+     - the generator's own source, parsed; independent recomputation from budget.npz and an analytical Brownian integral
+     - exact analytic
      - exact / displayed precision
-     - 5
+     - 6
      - 0
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle
      - the oracle values of validation/ recorded by tools/mutant_fuzz.py
      - none
      - the tolerance of validation/compare.py stated per kill
-     - 5
+     - 6
      - 0
    * - ``test_grouped_workflow.py``
      - grouped drift, asymmetric rate tensors, time-only spatial kernels and YAML input
@@ -1026,27 +1173,27 @@ Workflow and YAML
      - exact analytic
      - 1e-12
      - 5
-     - 1
+     - 5
    * - ``test_initial_state.py``
      - initial covariance and higher cumulants with a dense response and unequal times, including the initial time
      - explicit contraction of a matrix exponential on every initial leg
      - exact analytic
      - 1e-15
      - 16
-     - 0
+     - 4
    * - ``test_kramers_moyal_vertices.py``
      - third and fourth Itô generator terms with polynomial coefficients
      - unequal-time OU response integrated independently, with a factorial witness
      - exact analytic
      - 1e-14
      - 4
-     - 1
+     - 2
    * - ``test_l1_structure_guards.py``
      - callable-γ scalar/matrix R decided on the whole spline grid; the Γ spline reaches a negative t_min; t_max beyond t_max_cache refused; diag_R / diag_C refused when R or C has off-diagonal entries (dense R, mixing κ² or σ², a mixing κ² that raises at some probe points, a mixing κ² or σ² of vector positions read at the positions of evaluate and sweep), diagonal structures accepted
      - scipy quad of the rate; Lyapunov equation of the Markov embedding; scipy dblquad of R κ² R
      - exact analytic
      - 1e-5 (spline) / 1e-10 / 1e-9
-     - 38
+     - 39
      - 1
    * - ``test_linear_hawkes.py``
      - marked count increments in overlapping or separated windows, plus jump tensor conventions
@@ -1054,7 +1201,7 @@ Workflow and YAML
      - independent code
      - 1e-10 absolute for finite-window cumulants
      - 50
-     - 1
+     - 2
    * - ``test_local_callable_coupling.py``
      - a callable local coupling at L1 and in YAML: the rank contract, the MSR factor, the argument shapes, and a drift F0 (1 + beta x) exp(-lambda t) at orders 1-2 with t_min = 0.5 on every integrator
      - exact Itô moment hierarchy of a Markov embedding with a deterministic state u = exp(-lambda t)
@@ -1068,14 +1215,14 @@ Workflow and YAML
      - independent code
      - 1e-10
      - 26
-     - 1
+     - 5
    * - ``test_mean_observables.py``
      - deterministic external factors for raw and connected moments and integrated times
      - closed form for deterministic linear response with a tagged source
      - exact analytic
      - 1e-15
      - 4
-     - 0
+     - 4
    * - ``test_multiplicative_noise_l1.py``
      - multiplicative white noise at L1 (MultiplicativeImpulse): D = g gᵀ and the noise-induced drift, the vertices and their MSR factors, ⟨φ_a⟩ and ⟨φ_a φ_b⟩ per bookkeeping tag at vertex orders 0-3 (Itô and Stratonovich, scalar and matrix R, two times), the YAML route, the one-site refusal
      - exact moment hierarchy in Hörmander form (no noise-induced drift formed); finite differences of g
@@ -1131,7 +1278,7 @@ Workflow and YAML
      - independent code
      - readout-specific floating-point tolerances
      - 20
-     - 0
+     - 3
    * - ``test_observable_operator_inputs.py``
      - FieldOperator observables in System.expand (order 0 at distinct times, the FK channel at order 2, the same expansion as the string spelling, one index per shared letter); literal labels and foreign fields refused; set and frozenset observables refused, a dict's keys view accepted in its insertion order, the keys view of another mapping (a ChainMap's included) refused; a physical field named psi refused; each record draws for operators the caller built or cached, each edge joins the operators of its pair, a drawing reads no uid, and no call moves the uids back
      - closed-form inner and scipy quad outer integral of the exponential covariance; the FK channel of a constant kappa^3 as a 1-D quad
@@ -1152,14 +1299,14 @@ Workflow and YAML
      - independent code
      - 1e-10 absolute for finite-time matrix coefficients
      - 9
-     - 0
+     - 5
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs
-     - git ls-files and git log; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, the isolated Wick/IR/GL/OU kernel computes analytic moments within its 12k-line budget and the public adapters respect the dependency boundaries
+     - git ls-files and git log; physical line counts at the proposed revision and its baseline, static local import paths and a fresh interpreter; positive and negative pattern controls; a scratch repository whose flagged commits sit behind a merge's second parent and are deleted again
      - none
      - exact
-     - 45
-     - 0
+     - 56
+     - 4
    * - ``test_resource_compare.py``
      - strict resource variants, complete ordered result/stability gates, input protection (duplicate keys, also in merged mappings, compared as the document read them; a document read as plain YAML reads it, each key once; a value holding itself), fresh serial measurement and failure receipts
      - adversarial metadata/error/cancellation/nonfinite/overflow probes; true GL/QMC subprocesses and stale-bytecode witness
@@ -1174,6 +1321,13 @@ Workflow and YAML
      - exact status, callback and diagram-count checks
      - 13
      - 0
+   * - ``test_resum.py``
+     - Borel–Padé bands for quartic OU, exact ray projection, ensemble and bootstrap refusals, and resummed YAML output
+     - finite-volume Fokker–Planck, tagged Itô moment hierarchy, and factorial growth
+     - independent code
+     - coefficient agreement 1e-8 (quartic OU) and 1e-12 (two vertex ray), band coverage with half-width below 3%, positive-axis pole mutation
+     - 12
+     - 1
    * - ``test_spec_wrapper_aliasing.py``
      - a callable DiagonalA rate that fills and returns one buffer, in the spline grid, R, the order-0 and order-2 totals at L1 and iso_R through YAML gamma_module; SeparableTranslation and SeparableRotation kernels that share one output buffer, in kappa2 and the order-0 and order-2 totals on the lazy and full tables, gauss_legendre and dblquad; the YAML R_time_vectorized probe with an R that fills one buffer or uses its time arrays as scratch space
      - closed-form Gamma of the rates; nested scipy quad of the order-0 C; the same callables without the buffer or the write
@@ -1202,6 +1356,13 @@ Workflow and YAML
      - 1e-9
      - 139
      - 4
+   * - ``test_sweep_threads.py``
+     - thread executor selection, GIL and shared-cache admission, ordered rows, scoped temporal reuse
+     - serial sweep with the same Gauss-Legendre nodes
+     - self consistency
+     - exact row equality and explicit rejection of unsupported inputs
+     - 5
+     - 0
    * - ``test_system_t_min.py``
      - System.t_min reaches the integrators through Expansion.evaluate and sweep; a cache built for another t_min is refused
      - time-translation invariance (stationary noise, constant drift)
@@ -1216,26 +1377,33 @@ Workflow and YAML
      - exact
      - 135
      - 4
+   * - ``test_variational_perturbation.py``
+     - scalar and asymmetric matrix delta coefficients, compensating drift, real stationary point selection, functional order-one FAC, dynamic-rate cache reuse and process-parallel evaluation
+     - tagged Itô moment generator, damping derivative, finite-volume Fokker–Planck and scalar Hartree ODE
+     - independent code
+     - 1e-8 coefficients, 1e-7 derivative, 1% FP, 1e-10 Hartree
+     - 8
+     - 1
    * - ``test_version_compare.py``
-     - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, worker refusal and input protection
-     - known values from two toy installs and floating-point neighbor probes
+     - version drift reporting, physical coordinates, isolated installs, QMC movement declarations, independent reference direction, calibrated replacement, worker refusal and input protection
+     - toy installs, floating-point neighbors and two physical workflow mutations with analytical references
      - exact analytic
      - exact decisions; test boundaries at the 4.5e-16 relative budget
-     - 10
-     - 0
+     - 30
+     - 1
    * - ``test_workflow.py``
-     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps
-     - raw L0 pipeline (validate_phase5); closed forms
+     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams
+     - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
      - exact analytic
-     - 1e-6
-     - 51
+     - 1e-6 for numerical values; exact diagram order and counts
+     - 87
      - 3
    * - ``test_workflow_cli.py``
      - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types
      - the parsed config; an edited copy of the file; a real subprocess for the exit status
      - none
      - exact
-     - 176
+     - 177
      - 0
    * - ``test_workflow_config.py``
      - YAML → System lowering, run_workflow, overrides, dt, parallel layers, closed-form-only path, explicit R, callable modules and by-value hook transport to an existing worker pool
@@ -1256,7 +1424,7 @@ Workflow and YAML
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
-     - 95
+     - 97
      - 0
    * - ``test_yaml_alias_expansion.py``
      - alias diamonds at keys nothing reads, shared tensors, depths from the limit to 300, both sides of the value and nesting limits, shipped configs, validate, --print-resolved, run and compare-resources
@@ -1328,7 +1496,7 @@ Drawing and LaTeX
 Spectral propagators
 --------------------
 
-*103 tests in 2 files.*
+*108 tests in 3 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1341,6 +1509,13 @@ Spectral propagators
      - Tolerance
      - Tests
      - Killed mutants
+   * - ``test_quenched_spectral.py``
+     - site-cubic variance coefficients through second order, finite-size slope and slow modes
+     - rotated two-component Itô hierarchies, scalar OU variance and the free-diffusion limit
+     - exact analytic
+     - 1e-11 absolute for the hierarchy and 2e-6 relative for the size slope
+     - 5
+     - 0
    * - ``test_spectral.py``
      - disorder-averaged R*, C* from a spectral density; averaging; delta-density reduction to OU
      - OU closed form at a delta density; Marchenko-Pastur convergence
@@ -1453,6 +1628,107 @@ Finite Gaussian observables
      - 216
      - 0
 
+Inference
+---------
+
+*369 tests in 12 files.*
+
+.. list-table::
+   :header-rows: 1
+   :widths: 19 29 20 9 9 7 7
+
+   * - File
+     - What is checked
+     - Reference
+     - Kind
+     - Tolerance
+     - Tests
+     - Killed mutants
+   * - ``test_distinct_damping_precision.py``
+     - distinct damping rates, shared quadratic drift and nearly cancelling Brownian modes
+     - transient OU moments and integrated Brownian polynomials in two equivalent bases
+     - exact analytic
+     - recover the analytic score coefficient for each represented physical law
+     - 26
+     - 0
+   * - ``test_estimator_covariance.py``
+     - covariances of lagged, weighted and pinned field products; separated Gaussian Fisher terms
+     - exact Brownian and matrix normal likelihood calculations
+     - exact analytic
+     - 2e-15 absolute Brownian covariance and 1e-14 relative Fisher terms
+     - 14
+     - 0
+   * - ``test_marked_contraction.py``
+     - marked contractions and batch-mean errors under a change of field units
+     - independent Brownian variances and the scaling of a sample standard error
+     - exact analytic
+     - finite physical derivatives and invariant unit-normalized results
+     - 7
+     - 0
+   * - ``test_marked_measure_precision.py``
+     - marked products on short and long integration domains
+     - sixth Brownian moment derivative and exact scaling with time and diffusion units
+     - exact analytic
+     - fixed integration and same-seed sampling retain the represented physical derivative
+     - 26
+     - 0
+   * - ``test_mixed_tensor_polynomial.py``
+     - bare tensor coordinates alongside static and time-dependent whole-vertex amplitudes
+     - ordinary Wick contractions, equivalent covariance units and analytic tensor derivatives
+     - exact analytic
+     - mixed parameter requests preserve diagram counts, values and derivatives
+     - 3
+     - 0
+   * - ``test_moment_emulator.py``
+     - native amplitude moment polynomials, shape box, and calibrated simultaneous error estimates
+     - analytic polynomial and independent calibration witnesses
+     - exact analytic
+     - exact amplitude dependence and test-specific numerical tolerances
+     - 13
+     - 0
+   * - ``test_moment_polynomial.py``
+     - tensor coordinates, cancellation across vertices and channels, and equivalent zero initial laws
+     - directly contracted moments, analytic force sums and Gaussian moment identities
+     - exact analytic
+     - values, gradients and Hessians agree for zero and nonzero coordinates
+     - 67
+     - 1
+   * - ``test_path_fisher.py``
+     - full-state drift scores across time and field scales, joint diffusion and complete observation
+     - finite-time OU and Brownian information; independently exponentiated polynomial generator
+     - exact analytic
+     - all three orders of a three-site four-drift matrix within 1e-10
+     - 68
+     - 0
+   * - ``test_pointwise_modes.py``
+     - observed responses in the presence of independent fast or growing modes
+     - OU variance, a scaled impulse response, and a factored early/late Brownian moment on the same GL rule
+     - exact analytic
+     - the retained component and its marked derivative agree with the analytic or finite-rule reference
+     - 90
+     - 1
+   * - ``test_sensitivity.py``
+     - noise differentials, shared observation times, signed insertions and marked interaction multiplicity
+     - finite-window noise covariance, transient OU and finite-order scalar moments
+     - exact analytic
+     - recover the analytic single-insertion coefficient at its original order
+     - 25
+     - 1
+   * - ``test_tensor_contraction_precision.py``
+     - signed contractions of time-dependent and static coupling tensors
+     - Brownian moment integrals with a unit residual after summing large signed tensor entries
+     - exact analytic
+     - original-order sensitivity, polynomial coefficients and mixed derivatives reproduce the residual
+     - 15
+     - 0
+   * - ``test_truncation_uq.py``
+     - finite remainder, correlated scales, least term, Padé intervals and error budget
+     - analytic conditional scale model, Q-mixture, rational approximation and unit checks
+     - exact analytic
+     - 1e-13 analytical agreement, 1e-14 rational agreement and exact budget admission
+     - 15
+     - 0
+
 Reference kinds
 ---------------
 
@@ -1502,13 +1778,13 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 87
+     - 118
    * - independent code
-     - 41
+     - 45
    * - simulation
      - 0
    * - self consistency
-     - 18
+     - 20
    * - none
      - 32
 
@@ -1531,6 +1807,8 @@ Files with no reference
      - tools/degeneracy_witness.py: on a toy package whose mutant reads a kernel at the other leg order, a symmetric config is exercised and blind, an asymmetric one sees it, and configs that never run the changed line or run it with the condition false are not exercised; an if-test probe, a probe that raises, a mutant that raises, per-row attribution, the R-cache decision at the cache's kind, a changed result with the condition false is an error, and a package loaded from outside the tree is refused; the tolerance rule at its relative term, its floor and its boundary, a value moved with the condition off or missing on one side is an error, outcomes of arrays and messages compare, changed lines are numbered in the mutant file; docs/verification/blind_spots.json names the eight entries and every config with its tolerance, each row and cell state and the summary follow from the stored values, demo 1 to 3 cells match the CHANGELOG and demo notes, demo 4 has no exercised, blind cell, and the checker reports a tampered record
    * - ``test_demo2_budget_cache.py``
      - refined demo2 channel caches recheck the requested grid and current accuracy target; incomplete or inaccurate rows cannot pass verification
+   * - ``test_deprecation.py``
+     - call behavior, warning metadata, and the replacement named by a tombstone
    * - ``test_drawing_style.py``
      - matplotlib renderer, style abstractions, labels, layout
    * - ``test_drawing_tikz.py``
@@ -1539,8 +1817,6 @@ Files with no reference
      - linear vs cubic C-table interpolation on steep tails
    * - ``test_fields.py``
      - Field / FieldOperator construction, unique UIDs, component indices
-   * - ``test_generated_docs_in_sync.py``
-     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle
    * - ``test_latex_local_coupling.py``
@@ -1566,7 +1842,7 @@ Files with no reference
    * - ``test_propagators.py``
      - pairing rules: φφ→C, φψ→R, ψψ→0; Itô R(x,x)=0
    * - ``test_repo_hygiene.py``
-     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs
+     - tracked files hold no agent working files, development records, local absolute paths or task IDs; file names and commit messages hold no task IDs; evaluate.py respects its line ceiling and the extracted helpers are checked for imports back to it. Core imports, cold-start extension isolation, the isolated Wick/IR/GL/OU kernel computes analytic moments within its 12k-line budget and the public adapters respect the dependency boundaries
    * - ``test_resource_controls.py``
      - pure configuration resource scopes and conditional/bypass statuses; connected dry-run target
    * - ``test_validate_run_parity.py``
@@ -1593,7 +1869,7 @@ The local default suite killed 30 of the 30 mutants of
 ``tools/mutations/``; the *Killed mutants* column above counts, per
 file, the mutants under which one of its tests failed.  The sweep and
 the classification of survivors are described in :doc:`mutation`.
-The rows were swept against the 8478 to 9368 tests the fast suite collected then;
+The rows were swept against the 8478 to 10260 tests the fast suite collected then;
 a test added since has no kills until the next sweep.
 
 Surviving mutants

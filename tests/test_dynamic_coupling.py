@@ -795,6 +795,8 @@ def _wf9_recording_kappa3(*, vectorized: bool, seen: list):
             return envelope[:, None, None, None] * K_const[None, :, :, :]
         return float(envelope) * K_const
 
+    # This fixture counts quadrature callbacks. Declare the known |t0-t1| cusp.
+    K_callable.has_coincident_time_kinks = True
     return K_callable
 
 

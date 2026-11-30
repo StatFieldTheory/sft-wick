@@ -247,44 +247,18 @@ def _fk_value(system, t_final, n_gauss, t_max=5.0):
 
 
 def test_DK3_raw_kappa3_converges_onto_the_R_contracted_answer(k3raw, k3R):
-    """The boundary test the ``already_R_contracted`` feature never had.
-
-    ``tests/test_R_contracted_vertex.py`` compares the two routes on a
-    CONSTANT kappa^3, where the leg integral factorises into three
-    independent 1-D integrals and any leg-aliasing bug that depends on
-    the kernel's time structure cancels.  Here the kernel is demo2's
-    real, narrow-in-relative-time kappa^3, so the routes agree only if
-    the aliasing is right.
-
-    The comparison has to respect which side is converged.  The raw
-    route integrates a 4-D integrand with a kernel of width sigma_t on
-    a simplex of size t_f, so its tensor-product rule converges slowly
-    -- that is the whole reason the R-contracted route exists.  We
-    therefore run at a SMALL t_f (t_f = 0.5, where the narrow kernel
-    still covers a decent fraction of the simplex) and assert that the
-    raw answer approaches the R-contracted one MONOTONICALLY as the raw
-    rule is refined.  Convergence onto the value, rather than equality
-    at one node count, is what distinguishes "the two routes agree" from
-    "the two routes happen to be close".
+    """Auto-cut the raw kernel on its leg-time diagonals and compare FK
+    with the analytic three-leg convolution at the same external time.
     """
     sw.reset_uid_counter()
     rc = _fk_value(_demo2_system(k3R.coupling_fn_vectorized, r_contracted=True),
                    t_final=0.5, n_gauss=24)
     sw.reset_uid_counter()
     raw_sys = _demo2_system(k3raw.coupling_fn_vectorized, r_contracted=False)
-    raw = {n: _fk_value(raw_sys, t_final=0.5, n_gauss=n) for n in (10, 16, 28)}
-
-    rel = {n: abs(v - rc) / abs(rc) for n, v in raw.items()}
-    assert rel[10] > rel[16] > rel[28], (
-        f"raw rule does not converge onto the R-contracted answer: {rel}"
-    )
-    assert rel[28] < 6e-4, (
-        f"raw(GL28) {raw[28]:.8e} vs R-contracted {rc:.8e} "
-        f"(rel {rel[28]:.2e}); refine the raw rule against the analytic kernel"
-    )
-    # ... and the residual is the RAW rule's own error, not a
-    # disagreement: its node-to-node change is the same size.
-    assert abs(raw[28] - raw[16]) / abs(rc) > 0.3 * rel[28]
+    with pytest.warns(UserWarning, match="Undeclared coupling kink"):
+        raw = {n: _fk_value(raw_sys, t_final=0.5, n_gauss=n) for n in (2, 4, 8)}
+    assert abs(raw[4] - rc) < abs(raw[2] - rc)
+    assert raw[8] == pytest.approx(rc, rel=1e-13, abs=0.0)
 
 
 # ---------------------------------------------------------------------

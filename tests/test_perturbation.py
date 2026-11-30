@@ -94,6 +94,114 @@ def test_multinomial_coefficients():
     assert sorted(coeffs) == [1, 1, 2]
 
 
+def test_pairable_vertex_combinations_keep_order_and_multinomials():
+    from sft_wick.ext.multiplicity import _pairable_combinations
+
+    phi, psi = Field("x", "physical"), Field("h", "response")
+    types = [Vertex(fields=legs, coupling=name) for name, legs in
+             (("Q", [psi, psi]), ("B", [phi, psi]), ("F", [psi]), ("G", [phi, phi, psi]))]
+    for vertices in (types, types[::-1], [types[1]], []):
+        action = Action(vertices)
+        for n in (1, 3):
+            for external in (-2, -1, 0, 1, 3):
+                expected = []
+                for i, (seq, weight) in enumerate(action.all_vertex_combinations(n)):
+                    surplus = external + sum(v.n_physical - v.n_response for v in seq)
+                    if surplus >= 0 and surplus % 2 == 0:
+                        expected.append((i, (seq, weight)))
+                assert list(_pairable_combinations(action, n, external)) == expected
+
+
+@pytest.mark.parametrize("dimension", [1, np.int64(1)])
+def test_first_force_response_constructs_only_the_feasible_vertex_sequence(monkeypatch, dimension):
+    from contextlib import closing
+
+    from sft_wick import (ConstantImpulse, DiagonalA, ExponentialTemporal, FieldSpec,
+                          GaussianNoise, GaussianSpatial, LocalVertex, SeparableTranslation, System)
+    from sft_wick.vertices import VertexInstance
+
+    # A one-point function admits exactly one force: each remaining
+    # response consumes the only physical leg of a linear drift.
+    order = 5
+    system = System(
+        FieldSpec("x", dimension), DiagonalA([0.]),
+        GaussianNoise(SeparableTranslation(ExponentialTemporal(0., 1.), GaussianSpatial(1.)),
+                      ConstantImpulse(1.)),
+        vertices=[*(LocalVertex(f"F{i}", [i + 1.]) for i in range(6)), LocalVertex("B", [[1.]])],
+    )
+    original = VertexInstance.instantiate
+    calls = []
+
+    def instantiate(vertex, *args, **kwargs):
+        calls.append(vertex.coupling)
+        assert len(calls) <= order
+        return original(vertex, *args, **kwargs)
+
+    monkeypatch.setattr(VertexInstance, "instantiate", staticmethod(instantiate))
+    with closing(system.iter_diagrams(["x(t)"], order=order)) as terms:
+        term = next(terms)
+    assert calls == ["F0"] + ["B"] * (order - 1)
+    assert sorted(v[1][0] for v in term.vertex_types) == sorted(calls)
+
+
+def test_stream_honors_a_combination_method_bound_to_another_action(monkeypatch):
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex("f", [1.]), sw.LocalVertex("g", [2.]),
+                                 sw.LocalVertex("B", [[1.]])])
+    action = system.build_action()
+    action.all_vertex_combinations = Action(action.vertices[1:]).all_vertex_combinations
+    monkeypatch.setattr(type(system), "build_action", lambda self: action)
+    expected = system.expand(["x(t)"], 2, routing="multiplicity").diagrams(2)
+    assert len(expected) == 1 and {v[1][0] for v in expected[0].vertex_types} == {"B", "g"}
+    assert list(system.iter_diagrams(["x(t)"], order=2)) == expected
+
+
+def test_unpairable_stream_preserves_vertex_validation():
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex(7, [[[1.]]])])
+    with pytest.raises(TypeError, match="coupling name must be a str"):
+        list(system.iter_diagrams(["x(t)", "x(u)"], order=1))
+
+
+@pytest.mark.parametrize("custom_dimension", [False, True])
+def test_short_prefix_does_not_coerce_or_format_unused_metadata(monkeypatch, custom_dimension):
+    import sft_wick as sw
+
+    system = sw.System(sw.FieldSpec("x", 1), sw.DiagonalA([0.]),
+                       sw.GaussianNoise(sw.SeparableTranslation(sw.ExponentialTemporal(0., 1.),
+                                                                sw.GaussianSpatial(1.))),
+                       vertices=[sw.LocalVertex("F", [1.]), sw.LocalVertex("B", [[1.]]),
+                                 sw.LocalVertex("G", [[[1.]]])])
+    original = Vertex.__repr__
+
+    if custom_dimension:
+        class DeferredDimension:
+            def __index__(self):
+                pytest.fail("coerced a field dimension in an unused template")
+
+        action = system.build_action()
+        phi, psi = system.build_fields()
+        late_field = Field(phi.name, "physical", DeferredDimension())
+        action.vertices[-1] = Vertex([psi, late_field, late_field], "G")
+        monkeypatch.setattr(type(system), "build_action", lambda self: action)
+
+    def show(vertex):
+        assert vertex.coupling != "G", "formatted an unused template while looking for the first term"
+        return original(vertex)
+
+    monkeypatch.setattr(Vertex, "__repr__", show)
+    term, = system.iter_diagrams(["x(t)"], order=2, indices=[0])
+    assert {v[1][0] for v in term.vertex_types} == {"F", "B"}
+
+
 def test_result_has_diagrams():
     """Verify that diagrams are generated."""
     phi = Field("phi", "physical")

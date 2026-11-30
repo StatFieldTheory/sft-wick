@@ -21,7 +21,8 @@ from sft_wick._c_table_certificate import (
 )
 
 from ._messages import shown
-from .specs import _flag
+from ._tabulated_covariance import TabulatedC
+from .specs import _bind_namespace, _flag
 
 _BUILTIN_C_OPTIONS = ("auto", "ou_cse")
 
@@ -180,6 +181,14 @@ class Propagators:
                   check: a kernel far narrower than the interval can come
                   back wrong by any factor.
 
+                - ``'panel_recursion'``: whole time-table quadrature for native
+                  ``DiagonalA``, separable OU, Gaussian, Matérn-3/2 or damped-cosine
+                  temporal profiles, and absent or constant white noise. Supports
+                  lazy and explicit spatial tables with nonnegative damping.
+                  Raises if the model time
+                  scales cannot be resolved within the refinement budget.
+                  Increase ``n_grid_t`` or use a closed form when available.
+
                 Ignored when a closed form is in use.
             c_n_gauss: Per-dimension GL node count for
                 ``c_method='gauss_legendre'``; under ``'auto'`` only the
@@ -209,7 +218,12 @@ class Propagators:
                 ``diag_C=True``, when C has off-diagonal entries.
         """
         diag_C = _flag(diag_C, "diag_C", "Propagators.build")
-        system._require_buildable(t_max, diag_C)
+        tabulated = type(c_closed_form) is TabulatedC
+        if tabulated:
+            system._require_gamma_grid(t_max)
+            _check_tabulated_c(system, c_closed_form, t_max, diag_C)
+        elif c_method != "panel_recursion":
+            system._require_buildable(t_max, diag_C)
         from .cache import load_or_compute
 
         hom = homogeneity if homogeneity is not None else system.homogeneity
@@ -229,6 +243,15 @@ class Propagators:
         )
 
         _check_c_method(c_method)
+        panel_model = None
+        if c_method == "panel_recursion" and not tabulated:
+            if c_fn is None:
+                from ..ext.panel_recursion import validate_panel_model
+
+                system._require_gamma_grid(t_max)
+                panel_model = system.build_propagator_model(diag_C=diag_C)
+                validate_panel_model(panel_model, float(t_max))
+            system._require_buildable(t_max, diag_C)
         table_rtol = validate_table_rtol(table_rtol)
 
         system_identity = closed_identity = None
@@ -238,7 +261,7 @@ class Propagators:
             system_identity = _minimal_propagator_spec(system)
             closed_identity = native_closed_form_identity(c_fn)
         native_selection = (
-            c_closed_form is None
+            tabulated or c_closed_form is None
             or type(c_closed_form) is str and c_closed_form in _BUILTIN_C_OPTIONS
         )
         shared_cache_path = (
@@ -268,11 +291,13 @@ class Propagators:
             "c_n_gauss": int(c_n_gauss),
             "diag_C": bool(diag_C),
         }
+        if c_method == "panel_recursion":
+            spec_key["panel_table_version"] = 3
         if not c_closed_form_only:
             spec_key["table_certificate"] = (C_TABLE_CERTIFICATE_VERSION, table_rtol)
 
         def _build() -> "Propagators":
-            model = system.build_propagator_model(diag_C=diag_C)
+            model = panel_model if panel_model is not None else system.build_propagator_model(diag_C=diag_C)
             cache = PropagatorCache(
                 model=model,
                 homogeneity=hom,
@@ -283,7 +308,7 @@ class Propagators:
                 table_rtol=None if c_closed_form_only else table_rtol,
             )
             cache._closed_form_vectorized = (
-                c_closed_form_vectorized or c_fn_source == "closed_form:builtin"
+                tabulated or c_closed_form_vectorized or c_fn_source == "closed_form:builtin"
             )
 
             if c_closed_form_only:
@@ -364,6 +389,17 @@ class Propagators:
         )
 
 
+def _check_tabulated_c(system, table, t_max, diag_C):
+    if table.n_components != system.n_components:
+        raise ValueError("TabulatedC component count must match the System")
+    table._check_components(diag_C)
+    grid = table.t_grid
+    if not grid[0] <= system.t_min <= t_max <= grid[-1]:
+        raise ValueError("TabulatedC grid must cover System.t_min through t_max")
+    if system.initial_state is not None and system.initial_state.covariance is not None:
+        raise ValueError("TabulatedC supplies the complete C, including any initial covariance")
+
+
 def _resolve_closed_form_flags(
     system, c_closed_form, c_closed_form_only, c_closed_form_vectorized,
     *, full_spatial_grid=False,
@@ -382,6 +418,10 @@ def _resolve_closed_form_flags(
     c_closed_form_vectorized = _flag(
         c_closed_form_vectorized, "c_closed_form_vectorized", "Propagators.build",
     )
+    if type(c_closed_form) is TabulatedC:
+        if c_closed_form_only is False:
+            raise ValueError("TabulatedC uses direct lookup and requires c_closed_form_only=True")
+        return c_closed_form, "tabulated", True
     if c_closed_form_only and c_closed_form is None:
         raise ValueError(
             "c_closed_form_only=True requires c_closed_form to be "
@@ -439,7 +479,7 @@ def _resolve_closed_form(system, c_closed_form):
             return None, None
         return cf, "closed_form:builtin"
     if callable(c_closed_form):
-        return c_closed_form, "closed_form:user"
+        return _bind_namespace(c_closed_form), "closed_form:user"
     raise TypeError(
         f"c_closed_form must be 'auto', 'ou_cse', None or a callable; "
         f"got {type(c_closed_form).__name__}."
@@ -447,11 +487,11 @@ def _resolve_closed_form(system, c_closed_form):
 
 
 def _check_c_method(c_method: str) -> None:
-    """Refuse a ``c_method`` that is not one of the three names."""
+    """Refuse a ``c_method`` that is not in ``C_METHODS``."""
     if c_method not in C_METHODS:
         raise ValueError(
-            f"c_method must be 'auto', 'dblquad' or 'gauss_legendre'; "
-            f"got {shown(c_method)}."
+            f"c_method must be 'auto', 'dblquad', 'gauss_legendre' or "
+            f"'panel_recursion'; got {shown(c_method)}."
         )
 
 

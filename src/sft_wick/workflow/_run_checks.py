@@ -14,6 +14,7 @@ import itertools
 import os
 import stat
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Iterator
 
 import numpy as np
@@ -80,7 +81,10 @@ def _check_diagonal(cfg: WorkflowConfig, system) -> None:
     iso_R = system.iso_R if expand.iso_R is None else expand.iso_R
     if expand.diag_R and not iso_R and system._r_offdiagonal():
         raise ConfigError("invalid_value", "expand.diag_R", _DIAG_R_REFUSAL)
-    if not (cfg.propagators.diag_C and system._c_offdiagonal()):
+    diag_c = cfg.propagators.diag_C
+    if cfg.propagators.c_table is not None:
+        diag_c = cf.effective_expand_diag_C(cfg)
+    if not (diag_c and system._c_offdiagonal()):
         return
     where = "expand.diag_C" if expand.diag_C else "propagators.diag_C"
     raise ConfigError("invalid_value", where, _DIAG_C_REFUSAL)
@@ -94,7 +98,7 @@ def _check_diagonal_at_positions(cfg: WorkflowConfig, system) -> None:
     from .expansion import _position_pairs
     from .system import _diag_c_refusal_at
 
-    if not cfg.propagators.diag_C or not system._position_kernels():
+    if cfg.propagators.c_table is not None or not cfg.propagators.diag_C or not system._position_kernels():
         return
     grid = cfg.sweep.positions_grid
     hit = system._noise_offdiagonal_at(
@@ -140,7 +144,11 @@ def _check_isotropy(cfg: WorkflowConfig, system) -> None:
     if wanted[0] and reads_r:
         detail = _R_MISMATCH["matrix"].format(r="An index-free R")
         raise ConfigError("invalid_value", "expand.iso_R", detail)
-    if wanted[1] and reads_c and cfg.propagators.c_closed_form_module is None:
+    if (
+        wanted[1] and reads_c
+        and cfg.propagators.c_table is None
+        and cfg.propagators.c_closed_form_module is None
+    ):
         detail = _isotropy_refusal(cfg, system)
         if detail is not None:
             raise ConfigError("invalid_value", "expand.iso_C", detail)
@@ -324,7 +332,8 @@ def _order_zero_terms(cfg: WorkflowConfig, system) -> Iterator:
     target keeps the one pairing of a two-point observable and no pairing
     above two points, which leave too few edges to connect them.
     """
-    from sft_wick._connected import connected_sequence_possible, validate_target
+    from sft_wick._connected import validate_target
+    from sft_wick._core.sequences import _order_zero_contracts
     from sft_wick.perturbation import (
         _order_zero_term,
         check_literal_component_labels,
@@ -340,9 +349,7 @@ def _order_zero_terms(cfg: WorkflowConfig, system) -> Iterator:
     operators, _ = _parse_observable(expand.observable, system, 0)
     validate_target(expand.target, operators)
     check_literal_component_labels(operators)
-    if expand.target == "connected" and not connected_sequence_possible(
-        len(operators), ()
-    ):
+    if not _order_zero_contracts(operators, expand.target):
         return
     n_response = sum(op.is_response for op in operators)
     for kept, _ in _observable_subsets(system, operators, expand.target):
@@ -464,7 +471,8 @@ def _sweep_columns(cfg: WorkflowConfig) -> tuple:
         *(f"t_{p}" for p in sweep.external_times_grid or ()),
         *component_columns(len(cfg.expand.observable)),
         *_DIAGRAM_COLUMNS,
-        *(("error_kind",) if sweep.qmc_replicas is not None or sweep.gl_error else ()),
+        *(("error_kind",) if sweep.qmc_replicas is not None or sweep.gl_error or sweep.n_gauss == "auto" else ()),
+        *(("n_gauss_used", "n_gauss_checked") if sweep.n_gauss == "auto" else ()),
         *(("gl_delta",) if sweep.gl_error == "enhanced" else ()),
     )
 
@@ -472,16 +480,23 @@ def _sweep_columns(cfg: WorkflowConfig) -> tuple:
 def _check_outputs(cfg: WorkflowConfig) -> None:
     """What the outputs would raise after the sweep."""
     columns = _sweep_columns(cfg)
+    tables = tuple(
+        table.path for table in (cfg.system.linear.get("table"), cfg.propagators.c_table)
+        if isinstance(table, cf._TableInput)
+    )
     for key, path in (
         ("expand.cache_path", cfg.expand.cache_path),
         ("propagators.cache_path", cfg.propagators.cache_path),
     ):
         if path is not None:
             _check_output_path(path, key, directory=True)
+            _check_table_destination(path, key, tables)
     for i, out in enumerate(cfg.output):
         where = f"output[{i}]"
         if out.path is not None:
-            _check_output_path(_written_file(out), f"{where}.path")
+            path = _written_file(out)
+            _check_output_path(path, f"{where}.path")
+            _check_table_destination(path, f"{where}.path", tables)
         if out.type == "plot":
             _check_plot_format(out.path, f"{where}.path")
             _check_column(out.x, f"{where}.x", columns)
@@ -490,6 +505,16 @@ def _check_outputs(cfg: WorkflowConfig) -> None:
                 _check_column(out.hue, f"{where}.hue", columns)
             if out.facet_col is not None:
                 _check_column(out.facet_col, f"{where}.facet_col", columns)
+
+
+def _check_table_destination(path, where, inputs):
+    for source in inputs:
+        try:
+            same = os.path.samefile(path, source)
+        except FileNotFoundError:
+            same = Path(path).resolve() == source
+        if same:
+            raise ConfigError("invalid_value", where, "would overwrite an input propagator table")
 
 
 def _written_file(out) -> str:
@@ -559,12 +584,24 @@ def _check_exact_couplings(cfg: WorkflowConfig, system) -> None:
 def _check_propagators(cfg: WorkflowConfig, system) -> None:
     """What :meth:`System.propagators` refuses before it builds a table,
     with the closed-form C module imported as the run imports it."""
-    from .propagators import _UnavailableClosedForm, _resolve_closed_form_flags
+    from .propagators import _UnavailableClosedForm, _check_tabulated_c, _resolve_closed_form_flags
+    from .specs import TabulatedR
 
     props = cfg.propagators
     with _refused_at("propagators.t_max"):
         system._require_gamma_grid(props.t_max)
     _check_rate_times(cfg, system)
+    if props.c_table is not None:
+        table = props.c_table.spec
+        with _refused_at("propagators.c_table"):
+            _check_tabulated_c(system, table, props.t_max, props.diag_C)
+        with _refused_at("expand.iso_C"):
+            table._check_components(False, cfg.expand.iso_C)
+        grid = table.t_grid
+        _refuse_time_outside(
+            cfg, float(grid[0]), float(grid[-1]), "C table start", "C table end",
+            "outside the TabulatedC data", strict=True,
+        )
     c_fn = cf._load_c_closed_form(props)
     only, vectorized = props.c_closed_form_only, props.c_closed_form_vectorized
     flag = "vectorized" if vectorized and not only else "only"
@@ -589,6 +626,18 @@ def _check_propagators(cfg: WorkflowConfig, system) -> None:
                 initial_covariance=None if initial is None else initial.covariance,
             )
             _check_exact_couplings(cfg, system)
+    linear = system._effective_linear
+    if type(linear) is TabulatedR:
+        if (
+            system.t_min <= 0
+            and system.initial_state is not None and system.initial_state.covariance is not None
+        ):
+            raise ConfigError("invalid_value", "system.t_min", "initial covariance with TabulatedR needs a positive time")
+        if not only:
+            if props.t_max > _tabulated_response_upper(linear):
+                raise ConfigError("invalid_value", "propagators.t_max", "extends beyond the TabulatedR grid")
+            if system.t_min < 0:
+                raise ConfigError("invalid_value", "system.t_min", "C quadrature with TabulatedR needs nonnegative times")
     if not only:
         _check_table(cfg, system)
         _check_table_times(cfg, system)
@@ -642,10 +691,11 @@ def _read_times(cfg: WorkflowConfig):
             yield f"{axis}[{i}]", float(value)
 
 
-def _refuse_time_outside(cfg, lo, hi, lo_key, hi_key, reason) -> None:
+def _refuse_time_outside(cfg, lo, hi, lo_key, hi_key, reason, *, strict=False) -> None:
     """Refuse a time the sweep reads outside ``[lo, hi]``."""
     for where, t in _read_times(cfg):
-        if _outside_table(t, lo, hi):
+        outside = not lo <= t <= hi if strict else _outside_table(t, lo, hi)
+        if outside:
             limit = f"{hi_key} = {hi}" if t > hi else f"{lo_key} = {lo}"
             raise ConfigError(
                 "invalid_value", where, f"time {shown(t)} is past {limit}, {reason}"
@@ -706,18 +756,30 @@ def _check_rate_times(cfg: WorkflowConfig, system) -> None:
     rule of :func:`~sft_wick.workflow.expansion._request_reads_R`, which the
     run reads too."""
     from .expansion import _request_reads_R
-    from .specs import DiagonalA
+    from .specs import DiagonalA, TabulatedR
     from .system import _OBS_PATTERN
 
     lin = system._effective_linear
     if (
         system.explicit_R is not None
-        or not isinstance(lin, DiagonalA)
-        or not callable(lin.gamma)
+        or not (type(lin) is TabulatedR or (isinstance(lin, DiagonalA) and callable(lin.gamma)))
     ):
         return
     names = {_OBS_PATTERN.match(s).group("name") for s in cfg.expand.observable}
     if not _request_reads_R(system, _selected_orders(cfg), names):
+        return
+    if type(lin) is TabulatedR:
+        if system.t_min < 0 and (
+            cfg.sweep.integrate_over or _request_reads_R(system, _selected_orders(cfg), set())
+        ):
+            raise ConfigError("invalid_value", "system.t_min", "integration with TabulatedR needs nonnegative times")
+        if system._has_initial_mean and system.t_min <= 0:
+            raise ConfigError("invalid_value", "system.t_min", "initial response with TabulatedR needs a positive time")
+        _refuse_time_outside(
+            cfg, 0.0, _tabulated_response_upper(lin), "zero", "TabulatedR bound",
+            "outside the TabulatedR domain", strict=True,
+        )
+        _check_order_zero_response_start(cfg, system)
         return
     _refuse_time_outside(
         cfg,
@@ -728,3 +790,29 @@ def _check_rate_times(cfg: WorkflowConfig, system) -> None:
         "where the cumulative-rate spline behind R ends; the spline would "
         "extrapolate",
     )
+
+
+def _tabulated_response_upper(linear):
+    return float(linear.t_grid[-1]) * (1.0 + 1e-12)
+
+
+def _check_order_zero_response_start(cfg, system):
+    pinned = cfg.sweep.external_times_grid or {}
+    final = cfg.sweep.t_final_grid
+    if not any(0 in axis for axis in itertools.chain(pinned.values(), (final,))):
+        return
+    integrated = cfg.sweep.integrate_over
+    for term in _order_zero_terms(cfg, system):
+        for line in term.propagators:
+            if line.kind != "R":
+                continue
+            later, earlier = str(line.spatial_left), str(line.spatial_right)
+            if integrated == "all" or earlier in (integrated or ()) or later == earlier:
+                continue
+            if earlier in pinned and 0 in pinned[earlier] and max(pinned.get(later, final)) > 0:
+                where = f"sweep.external_times_grid.{earlier}"
+            elif earlier not in pinned and 0 in final and later in pinned and max(pinned[later]) > 0:
+                where = "sweep.t_final_grid"
+            else:
+                continue
+            raise ConfigError("invalid_value", where, "causal response with TabulatedR needs a positive earlier time")

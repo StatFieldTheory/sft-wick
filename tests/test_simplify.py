@@ -1003,3 +1003,61 @@ def test_terms_with_different_bound_bodies_stay_apart(case):
     )
     if case == "equal bodies":
         assert not isinstance(out, Sum)
+
+
+def test_plain_monomial_and_substitution_keep_extension_semantics(monkeypatch):
+    from abc import ABCMeta
+    from sft_wick.simplify import _apply_index_sub, _flatten
+
+    class TensorProduct(Product):
+        pass
+
+    class ForeignSymbol:
+        name, indices, spatial_args, local = "C", ("a",), ("x",), False
+
+    Symbol.register(ForeignSymbol)
+    assert type(_flatten(TensorProduct((Symbol("F"), Symbol("G"))))) is Product
+    assert _apply_index_sub(ForeignSymbol(), {"a": "b"}) == Symbol("C", ("b",), ("x",))
+    leaf = Propagator("C", "a", "c", "x", "y")
+    checked = []
+    previous = ABCMeta.__instancecheck__
+
+    def count(cls, obj):
+        if obj is leaf:
+            checked.append(cls)
+        return previous(cls, obj)
+
+    monkeypatch.setattr(ABCMeta, "__instancecheck__", count)
+    actual = _apply_index_sub(leaf, {"a": "b"})
+    assert actual.index_left == "b"
+    assert checked == []
+
+
+def test_repeated_renamed_symbols_keep_their_local_rendering_flag():
+    from sft_wick.simplify import _apply_index_sub
+
+    explicit = Symbol("F", ("a",), ("x",))
+    local = Symbol("F", ("a",), ("x",), local=True)
+    result = _apply_index_sub(Sum((explicit, local, explicit)), {"a": "b"})
+    assert [s.indices for s in result.terms] == [("b",)] * 3
+    assert [s.local for s in result.terms] == [False, True, False]
+
+
+def test_simplify_deep_alternating_unary_sum_and_product():
+    leaf = Symbol("F")
+    expr = leaf
+    for depth in range(600):
+        expr = (Product if depth % 2 == 0 else Sum)((expr,))
+    assert simplify(expr) == leaf
+
+
+def test_diagonal_renaming_preserves_distinct_equal_label_objects():
+    from enum import Enum
+
+    class Label(str, Enum):
+        A = "a"
+
+    expr = SumOverIndex("q", 2, Sum((Symbol("F", ("q", "a")), Symbol("F", ("q", Label.A)))))
+    terms = diagonal_propagators(expr, diag_R=True).body.terms
+    assert type(terms[0].indices[1]) is str
+    assert terms[1].indices[1] is Label.A

@@ -61,7 +61,21 @@ Code Style
 Architecture Overview
 ---------------------
 
-The core data flow is a pipeline:
+The implementations for Wick expansion, WickIR transport, component contraction,
+Gauss–Legendre quadrature and closed-form OU propagation live in
+``sft_wick._core``. Public workflows call these same implementations.
+The kernel depends only on its own modules and external numerical libraries.
+Its regression test copies just this directory into an empty package, expands
+two- and four-point moments, round-trips their diagrams through WickIR and
+compares both integrators with the integrated Brownian covariance.
+
+The public modules below provide the import paths used by clients.
+``sft_wick.evaluate`` adds table-backed caches, callable couplings and solver
+dispatch. Sobol sampling lives in ``sft_wick.ext.qmc`` and consumes the same
+prepared diagrams as deterministic integration. Plotting enters through the
+public diagram and result classes.
+
+The calculation proceeds in this order.
 
 1. :mod:`~sft_wick.fields`: ``Field`` declares a field type;
    ``FieldOperator`` is a concrete instance with a unique UID.

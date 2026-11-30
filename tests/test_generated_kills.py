@@ -106,6 +106,21 @@ def test_each_kill_meets_the_rule_it_is_recorded_under(record, targets):
 
 
 @under_harness
+def test_record_refuses_a_run_from_an_earlier_mutated_source(gk):
+    import hashlib
+
+    mut = gk.target_entries()[0]
+    source = mut.target(ROOT).read_bytes()
+    old = mut.old.encode()
+    entry = dict(path=mut.relpath, corpus_old_sha256=hashlib.sha256(old).hexdigest(),
+                 mutated_sha256=hashlib.sha256(source.replace(old, mut.new.encode())).hexdigest())
+    gk._verify_run(mut, entry)
+    for field in entry:
+        with pytest.raises(ValueError, match="different mutated source"):
+            gk._verify_run(mut, {**entry, field: "earlier"})
+
+
+@under_harness
 def test_check_accepts_the_record_and_reports_a_changed_entry(gk, record,
                                                               tmp_path):
     assert gk.check(RECORD) == []

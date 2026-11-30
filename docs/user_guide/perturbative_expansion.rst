@@ -30,6 +30,18 @@ This computes:
      \langle \mathcal{O}\, S_{\mathrm{int}}^{\,n} \rangle_{S_0}
 
 
+This is the raw moment series. For a normalized causal Itô MSR action the
+vacuum partition function is one. For generic actions the moment target
+supplies the numerator of the normalized moment. See :doc:`connected_targets`
+for connected source insertions and the assumptions for cumulants.
+
+The engine drops :math:`R(x,x)` and directed response cycles, following the
+Itô convention. Convert Stratonovich dynamics to Itô form first, for example
+with ``MultiplicativeImpulse(interpretation='stratonovich')``. Using
+:math:`\Theta(0)=1/2` alone would introduce a spurious
+:math:`-k C(T,T)T/2` for a linear vertex without the Jacobian counterterm.
+
+
 The ``PerturbativeResult`` Object
 ----------------------------------
 
@@ -77,6 +89,14 @@ this uses one representative per typed spatial topology class. Each
 representative is weighted by its number of labelled topologies and the
 number of operator pairings of each labelled topology.
 
+The generator builds response edges first and fills the remaining physical
+legs with covariance edges. At each step it retains a partial graph only
+when its ordered edges form the canonical prefix under the allowed point
+relabellings. For a completed graph the labelled multiplicity is the order
+of the vertex relabelling group divided by the order of the subgroup that
+fixes the graph. Parallel-edge permutations and covariance-loop flips enter
+the separate count of leg routings. External points remain distinguished.
+
 The coupling at a local vertex is averaged over separate permutations of
 its physical and response legs, including for a time-dependent coupling.
 A non-local vertex keeps its leg order by default. Its ``leg_symmetry``
@@ -93,6 +113,53 @@ can differ under relabelling of integration variables. Certified
 multiplicity expansions check weighted pairings and point orbit sizes
 against the independent counts. Small value checks use synthetic inputs
 invariant under relabelling points of the same vertex type.
+
+
+Reading one order on demand
+---------------------------
+
+With a workflow ``System``, use
+:meth:`~sft_wick.workflow.system.System.iter_diagrams` for a single pass over
+one order. The default route is ``"multiplicity"``. Each item is the same
+reduced ``DiagramTerm`` at the same position as in
+``system.expand(observable, orders=order, routing="multiplicity").diagrams(order)``.
+
+.. code-block:: python
+
+   from contextlib import closing
+
+   observable = ("phi_a(x)", "phi_b(y)")
+   with closing(system.iter_diagrams(observable, order=10)) as terms:
+       first = next(terms, None)
+
+:meth:`~sft_wick.workflow.system.System.iter_batches` groups successive
+terms into tuples. The final tuple can be shorter than ``batch_size``.
+A consumer can release each tuple after processing it.
+
+.. code-block:: python
+
+   for batch in system.iter_batches(observable, order=10, batch_size=256):
+       for term in batch:
+           process(term)
+
+Both methods accept ``indices``, a finite iterable of nonnegative integers.
+They reject ``str``, ``bytes``, ``bytearray``, and ``memoryview`` as index
+collections. To use an integer buffer, pass its values as a list.
+Positions start at zero within the specified order and routing. For example,
+``indices=[100, 2, 2]`` yields positions 2 and 100 in diagram order if both
+exist. Repeated positions yield once, and positions past the end are skipped.
+On the on-demand route, a sparse selection scans topology representatives
+up to the last requested position and constructs only the selected terms.
+
+Starting a new iteration starts the traversal again. For a centered model
+without an expansion cache, the default route constructs terms as requested.
+Supplying ``cache_path``, requesting ``certify=True``, using
+``routing="enumerate"``, or reconstructing a nonzero initial mean uses the
+complete expansion before applying the selection or delivering the first
+item. Cache entries then
+hold the full expansion. A certified read repeats the complete checks even
+on a cache hit. Use :meth:`~sft_wick.workflow.system.System.expand` when
+the caller needs the certificate, symbolic totals, or the diagram lists.
 
 
 What Happens Internally
@@ -120,7 +187,8 @@ For each order *n* from 0 to the requested maximum:
    ``collect_topology=False``, the operator-level engine
    :func:`~sft_wick.wick.wick_contract` is used instead, enumerating
    all non-vanishing pairings explicitly.  That path builds the
-   expression and no diagrams above order 0, so
+   expression and individual ``DiagramInfo`` records. Positive orders have no
+   ``DiagramTerm`` objects, so
    :meth:`~sft_wick.workflow.system.System.expand` and the YAML field
    ``expand.collect_topology`` refuse it there.
 

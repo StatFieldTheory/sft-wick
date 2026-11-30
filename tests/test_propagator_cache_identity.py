@@ -47,6 +47,23 @@ def _props(system, cache_path):
     )
 
 
+def test_revised_white_closed_form_does_not_reuse_the_old_disk_entry(tmp_path, monkeypatch):
+    from sft_wick.workflow import _propagator_identity as identity
+
+    system = _system(sigma2=sw.ConstantImpulse(1.0))
+    options = dict(t_max=1.0, c_closed_form_only=True, cache_path=tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(identity, "native_closed_form_identity", lambda form: identity._encode(form, set()))
+        system.propagators(**options)
+    old = set(tmp_path.glob("*.joblib"))
+    assert len(old) == 1
+    system.propagators(**options)
+    revised = set(tmp_path.glob("*.joblib"))
+    assert len(revised) == 2 and old < revised
+    system.propagators(**options)
+    assert set(tmp_path.glob("*.joblib")) == revised
+
+
 @pytest.mark.parametrize(
     "kernel",
     [
@@ -73,7 +90,7 @@ def test_native_family_has_copy_stable_identity(kernel, impulse):
     first = _system(np.array([1.0]), kappa2=kernel, sigma2=impulse)
     copied = replace(first, linear=sw.DiagonalA(np.array([1.0])))
     assert native_propagator_identity(first) is not None
-    assert native_propagator_identity(first)[1] == "3"
+    assert native_propagator_identity(first)[1] == "4"
     assert native_propagator_identity(first) == native_propagator_identity(copied)
 
 
@@ -666,3 +683,23 @@ def test_same_native_model_reuses_directory_cache(monkeypatch, tmp_path):
     assert calls == [True]
     assert first.cache.model.R_time(1.0, 0.0) == second.cache.model.R_time(1.0, 0.0)
     assert list((tmp_path / "native").glob("*.joblib"))
+
+
+def test_native_disk_cache_is_admitted_through_a_symlinked_install(tmp_path):
+    root = Path(sw.__file__).resolve().parents[1]
+    alias = tmp_path / "import_alias"
+    alias.symlink_to(root, target_is_directory=True)
+    script = textwrap.dedent("""
+        import runpy
+        import sys
+        from pathlib import Path
+
+        fixtures = runpy.run_path(sys.argv[1])
+        folder = Path(sys.argv[2])
+        fixtures["_props"](fixtures["_system"](), folder)
+        assert len(list(folder.glob("*.joblib"))) == 1
+    """)
+    subprocess.run(
+        [sys.executable, "-c", script, __file__, str(tmp_path / "disk")],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(alias)}, check=True,
+    )
