@@ -131,7 +131,7 @@ def _vertex_names(cls) -> set:
 def test_SC2_block_keys_are_the_dataclass_fields(blocks):
     system = (_names(cf.SystemConfig) - {"field_name", "n_components",
                                          "base_dir"}) | {"field"}
-    assert blocks[""] == _names(cf.WorkflowConfig)
+    assert blocks[""] == _names(cf.WorkflowConfig) - {"_record_input"}
     assert blocks["system"] == system
     assert blocks["system.field"] == _names(sp.FieldSpec)
     assert blocks["expand"] == _names(cf.ExpandConfig)

@@ -87,6 +87,147 @@ examples exercising non-local vertices, closed-form :math:`C`
 hooks, and dynamic couplings live in ``examples/demo1_config.yaml``
 and ``examples/demo2_config.yaml``.
 
+Save and verify a run record
+----------------------------
+
+Add a ``record`` output with a path to save a JSON run record:
+
+.. code-block:: yaml
+
+   output:
+     - {type: record, path: quickstart-record.json}
+
+In a separate installation, replay the recorded workflow with:
+
+.. code-block:: bash
+
+   sft-wick verify quickstart-record.json --json
+
+The record captures the declarative inputs after CLI overrides, the resolved
+configuration, the ordered WickIR digest, runtime versions, and diagram and
+total rows. The propagator digest covers the resolved R/C model, build
+settings, dispatch and any declared sources used by propagation. The build
+digest covers the installed package files by relative path and SHA-256,
+excluding Python bytecode caches. The replay report lists both build digests
+and indicates whether they agree. Legacy records have no recorded build digest.
+Verification checks configuration integrity before evaluating and compares
+WickIR, propagator identity, ordered coordinates, uncertainty kinds and
+numerical results after replay. The numerical comparison
+uses a relative tolerance of ``1e-12`` with zero absolute tolerance. A checksum
+detects changes to the recorded configuration and does not authenticate it.
+
+Use inline arrays and disable file caches. Record output requires strict
+configuration keys and a reproducible seed for QMC. Replay generates only
+a temporary record. The
+``uncertainty_kind`` arrays align with the two ordered result tables.
+Ordinary QMC diagram errors are labelled ``qmc_legacy_error``, including
+zero fallback values and the sub-batch estimate where sampled. Totals
+without estimates are labelled ``not_estimated``.
+
+For a workflow with Python module hooks, create the record with
+``sft-wick run``. The command snapshots the Python files named by the
+configuration and runs against those bytes in a fresh interpreter. List
+additional local Python dependencies under the record output's
+``source_files`` field. Paths are relative to the workflow YAML.
+
+Provide the same relative Python files when verifying the result. The
+verifier checks their SHA-256 digests before starting the new interpreter.
+
+.. code-block:: bash
+
+   sft-wick verify run.json --trusted-source-root path/to/local/sources
+
+Use this option with sources you trust to execute on your machine. Run
+records track the declared files. External data and interpreter state used
+by a Python hook remain the responsibility of that hook.
+
+Check against an independent moment hierarchy
+---------------------------------------------
+
+Use a trusted source distribution containing the reference hierarchy.
+Supply its SHA-256 from a trusted source. The command checks the archive
+before loading the reference in a separate Python process. Use
+``--oracle-python`` to select an environment with NumPy and SciPy.
+
+.. code-block:: bash
+
+   sft-wick reference-check run.json --oracle-sdist sft_wick-0.7.0.tar.gz \
+       --oracle-sha256 "$ORACLE_SHA256" --oracle-python /path/to/oracle/bin/python
+
+The check compares aggregate coefficients for supported declarative workflows
+with constant diagonal drift, additive white or exponentially correlated
+noise, and optional polynomial local drift. For a linear model, an
+order-zero row is a finite-time moment. The report gives each comparison
+and its status. Agreement uses relative tolerance ``1e-12`` and absolute
+tolerance ``1e-14``, independently of the recorded error estimate.
+
+An unavailable oracle or unsupported workflow returns ``unverified`` with a
+reason. A numerical mismatch returns ``unverified`` and exits with status 1.
+Invalid records and archive digest mismatches exit with status 2.
+The archive is checked when the workflow is supported by the reference.
+
+Describe a system and serve local queries
+-----------------------------------------
+
+``system.describe()`` gives a JSON-ready description of the signed drift,
+noise, initial state and MSR conventions. ``system.to_latex()`` renders the
+same description. A partial description marks callbacks and other inputs
+whose equations the package cannot infer.
+
+Start the warm workflow service in an owner-only directory:
+
+.. code-block:: bash
+
+   socket_dir="$(mktemp -d)"
+   sft-wick serve --socket "$socket_dir/wick.sock"
+
+Send one UTF-8 JSON-RPC 2.0 request object, terminated by a newline, per
+connection. The socket checks the peer owner's UID on macOS and Linux.
+The ``sweep`` and ``describe_system`` methods take a ``configuration``
+object with the same fields as the YAML workflow. They also accept an
+optional ``overrides`` object keyed by dotted paths. ``get_schema`` takes no
+arguments. ``describe_system`` includes the configured observable's positions,
+zero-based component indices and external-time convention. ``sweep``
+returns the same RunRecord as the CLI.
+
+Run records and warm requests use inline data. A YAML workflow backed by
+a separate tabulated response or covariance file can use the normal CLI
+outputs. The service returns results in its response and ignores
+configuration output entries. Between requests it
+can reuse native expansion structures and eligible R/C tables by their
+content. Use ``--cache-bytes`` to set the retained cache budget or set it to
+zero to disable reuse across requests.
+
+Use the optional MCP tools
+--------------------------
+
+Install ``sft-wick[mcp]`` and configure a local MCP client to launch
+``sft-wick-mcp`` over stdio. ``get_schema`` returns the workflow schema.
+Pass a YAML configuration as a JSON object to ``validate_config``,
+``describe_system``, ``estimate_cost``, ``expand``, ``evaluate``, or
+``sweep``. Evaluation returns a RunRecord inside the tool response.
+``simulate`` estimates the single-site second moment for supported scalar
+linear models with additive white noise. It reports the sampling error.
+The time-discretization error is unknown.
+
+Numerical results carry an ``unverified`` status until independently checked.
+Apply the verification status to the particular model, component indices,
+positions and times compared.
+For a workflow without coloured Gaussian noise, set the exponential
+temporal kernel's ``lam: 0`` and keep its time and spatial scales positive.
+Put white noise and higher cumulants in their respective fields.
+Launch with ``--oracle-sdist`` and ``--oracle-sha256`` to enable
+``reference_check``. Give it a RunRecord to obtain statuses for the totals
+the pinned hierarchy can check.
+
+Module hooks are disabled by default. On macOS and Linux, an operator can use
+``--allow-modules DIRECTORY`` for trusted Python files beneath that directory.
+Declare imported sibling Python files in the tool's ``source_files`` argument.
+Requests with hooks run in fresh subprocesses with direct sockets denied by
+the macOS sandbox or a Linux seccomp filter. Linux requires the system
+``libseccomp.so.2`` library. The operator should trust these modules with local
+filesystem access. Hooks require a working sandbox.
+
 Quick start: L1 (Python)
 ------------------------
 
@@ -1288,6 +1429,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      - {type: npz,   path: results.npz}
      - {type: plot,  path: result.png, x: y, y: value, hue: order, facet_col: t_final}
      - {type: resummed, epsilon: 0.1, ray: {F: 1}, path: result.json}
+     - {type: record, path: run.json, source_files: []}  # optional relative Python source paths
 
 Section reference: ``system``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

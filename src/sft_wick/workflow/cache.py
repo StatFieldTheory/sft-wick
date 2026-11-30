@@ -26,6 +26,8 @@ Two reasons for opt-in:
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Callable
@@ -46,23 +48,39 @@ from sft_wick.progress import env_flag
 _CACHE_SCHEMA = "4"
 
 _REMINDER_SEEN: set[str] = set()
+_MEMORY_CACHE = ContextVar("sft_wick_memory_cache", default=None)
+
+
+@contextmanager
+def _use_memory_cache(cache):
+    token = _MEMORY_CACHE.set(cache)
+    try:
+        yield
+    finally:
+        _MEMORY_CACHE.reset(token)
+
+
+def _memory_cache_active():
+    return _MEMORY_CACHE.get() is not None
 
 
 def _reminder_quiet() -> bool:
     return env_flag("SFT_WICK_QUIET_CACHE", False)
 
 
-def hash_spec(obj: Any, length: int = 12) -> str:
+def hash_spec(obj: Any, length: int = 12, *, strict: bool = False) -> str:
     """Return a short hex hash of ``obj``'s canonical serialisation.
 
     Falls back on ``repr(obj)`` when the object isn't serialisable by
-    joblib.  Callers should keep spec objects pickle-friendly.
+    joblib unless ``strict=True``. Callers should keep spec objects pickle-friendly.
     """
     try:
         from joblib import hash as _joblib_hash
 
         return _joblib_hash((_CACHE_SCHEMA, obj))[:length]
     except Exception:
+        if strict:
+            raise
         return hashlib.sha256(
             (_CACHE_SCHEMA + repr(obj)).encode("utf-8")).hexdigest()[:length]
 
@@ -97,6 +115,9 @@ def load_or_compute(
         The (possibly cached) result.
     """
     if cache_path is None:
+        cache = _MEMORY_CACHE.get()
+        if cache is not None:
+            return cache(operation_name, spec_obj, compute_fn, refresh)
         _maybe_remind(operation_name)
         return compute_fn()
 

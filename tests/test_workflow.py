@@ -34,6 +34,7 @@ WF5        ``SweepResult.totals()`` returns a pandas DataFrame
 
 from __future__ import annotations
 
+import json
 import warnings
 from dataclasses import replace
 
@@ -66,6 +67,75 @@ def demo1_system():
             ),
         ),
     )
+
+
+def test_system_describes_signed_drift_and_bare_coupling(demo1_system):
+    system = replace(
+        demo1_system,
+        linear=sw.DiagonalA([0.7, -0.2]),
+        initial_state=sw.InitialState(mean=[0.4, -0.3], covariance=[[1.0, 0], [0, 0.5]]),
+        noise=replace(demo1_system.noise, sigma2=sw.ConstantImpulse([[0.5, 0.1], [0.1, 0.8]])),
+        t_min=1.5,
+    )
+    description = system.describe()
+    assert json.loads(json.dumps(description, allow_nan=False)) == description
+    assert description["fidelity"] == "complete"
+    assert description["drift"] == {"type": "diagonal", "diagonal": [-0.7, 0.2]}
+    assert description["initial_state"]["mean"] == [0.4, -0.3]
+    assert description["noise"]["white_noise"]["covariance"] == [[0.5, 0.1], [0.1, 0.8]]
+    drift, = description["local_drift"]
+    assert drift["fields"] == ["psi", "phi", "phi"]
+    assert drift["coupling"][0][1][1] == 1.0
+    assert description["conventions"]["retarded_equal_time_response"] == 0
+    latex = system.to_latex()
+    assert r"\operatorname{diag}\!\left(-0.7, 0.2\right)" in latex
+    assert r"\Sigma &= \begin{pmatrix}0.5 & 0.1\\0.1 & 0.8\end{pmatrix}" in latex
+    assert r"\delta_{ab}\left(0.05\,\exp" in latex
+    assert r"F_{\mathrm{MSR}} &=-iF" in latex
+
+    rotation = sw.SeparableRotation(
+        temporal=sw.ExponentialTemporal(lam=0.05, sigma_t=0.3),
+        angular=sw.LegendreAngular(0.7),
+    )
+    angular = replace(system, noise=replace(system.noise, kappa2=rotation))
+    assert r"\left(0.7\right)P_{0}" in angular.to_latex()
+    rotation = replace(rotation, angular=sw.LegendreAngular(True))
+    angular = replace(system, noise=replace(system.noise, kappa2=rotation))
+    assert r"\left(1\right)P_{0}" in angular.to_latex()
+
+
+def test_system_describes_multiplicative_input_convention(demo1_system):
+    white = sw.MultiplicativeImpulse(
+        g0=[[1], [2]], g1=[[[0.1, 0.0]], [[0, 0.2]]], interpretation="stratonovich",
+    )
+    description = replace(demo1_system, noise=replace(demo1_system.noise, sigma2=white)).describe()
+    assert description["noise"]["white_noise"]["input_alpha"] == 0.5
+    assert description["noise"]["white_noise"]["g0"] == [[1.0], [2.0]]
+    assert description["conventions"]["stochastic_calculus"] == "ito"
+
+
+def test_system_description_never_samples_callbacks(demo1_system):
+    class Callback:
+        def __call__(self, *args):
+            pytest.fail("describing the model must not evaluate callbacks")
+
+        def __repr__(self):
+            pytest.fail("describing the model must not stringify callbacks")
+
+    system = replace(
+        demo1_system, linear=sw.DiagonalA(Callback()),
+        vertices=(sw.LocalVertex("J", Callback(), rank=2),),
+    )
+    description = system.describe()
+    assert description["fidelity"] == "partial"
+    assert description["drift"]["decay_rates"]["type"] == "opaque"
+    assert description["drift"]["multiplier"] == -1
+    assert description["local_drift"][0]["coupling"]["type"] == "opaque"
+    assert r"-\operatorname{diag}" in system.to_latex()
+
+    supplied = replace(system, explicit_R=Callback())
+    assert supplied.describe()["drift"]["type"] == "supplied_response"
+    assert r"R^{\mathrm{supplied}}" in supplied.to_latex()
 
 
 @pytest.fixture(scope="module")

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10497 tests** in 215 files (parametrised
+The suite has **10522 tests** in 217 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -273,7 +273,7 @@ Multiplicities and canonical forms
 Propagator numerics
 -------------------
 
-*1747 tests in 23 files.*
+*1751 tests in 23 files.*
 
 .. list-table::
    :header-rows: 1
@@ -308,11 +308,11 @@ Propagator numerics
      - 22
      - 1
    * - ``test_closed_form_dispatch_boundaries.py``
-     - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices
-     - each method against the others; analytic stationary limit
+     - built-in closed form vs Gauss-Legendre vs dblquad at the dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, per-component γ, t_min≠0, white noise); dispatcher choices; native warm diagonal batches across chunk boundaries and input layouts
+     - each method against the others; analytic stationary limit; unchunked CLI covariance
      - exact analytic
-     - 1e-10 (GL) / 1e-8 (dblquad)
-     - 62
+     - 1e-10 (GL) / 1e-8 (dblquad); exact batch parity
+     - 66
      - 0
    * - ``test_d_dim_spatial.py``
      - vector positions through the L1 evaluate path; C hooks that write into their position and time arguments
@@ -1056,7 +1056,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2875 tests in 54 files.*
+*2896 tests in 56 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1392,18 +1392,18 @@ Workflow and YAML
      - 30
      - 1
    * - ``test_workflow.py``
-     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams
+     - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams; signed drift, noise and initial conditions in the system description
      - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
      - exact analytic
      - 1e-6 for numerical values; exact diagram order and counts
-     - 87
+     - 90
      - 3
    * - ``test_workflow_cli.py``
-     - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types
-     - the parsed config; an edited copy of the file; a real subprocess for the exit status
-     - none
-     - exact
-     - 177
+     - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types; inline and trusted Python run records, stale module caches, tampered inputs and results, coordinate preservation, legacy replay and isolated reference checks
+     - the parsed config; an edited copy of the file; a real subprocess for the exit status; an independent moment hierarchy and analytic formulas
+     - independent code
+     - exact for validation and replay; 1e-14 absolute for the analytic checks
+     - 187
      - 0
    * - ``test_workflow_config.py``
      - YAML → System lowering, run_workflow, overrides, dt, parallel layers, closed-form-only path, explicit R, callable modules and by-value hook transport to an existing worker pool
@@ -1419,12 +1419,26 @@ Workflow and YAML
      - exact
      - 107
      - 0
+   * - ``test_workflow_mcp.py``
+     - optional stdio tools, RunRecord shape and status, module hook rejection, Linux socket refusal across threads and child processes
+     - real MCP client, native workflow, an analytic linear moment and kernel errors
+     - exact analytic
+     - exact for records and requests; Monte Carlo tolerance for simulation
+     - 3
+     - 0
    * - ``test_workflow_schema.py``
      - the workflow JSON Schema: a valid 2020-12 document; keys, defaults and required keys of each block against its config dataclass; the keys of every block and type variant against the parser in both directions; value enumerations; every shipped config validates; every pair of keys one edit apart listed with what refuses it
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
      - 97
+     - 0
+   * - ``test_workflow_serve.py``
+     - local JSON-RPC framing and peer credentials; owner-only socket paths; RunRecord parity with changed couplings and rates; external hooks refused
+     - a workflow executed through the CLI; credentials reported by the kernel
+     - self consistency
+     - exact
+     - 5
      - 0
    * - ``test_yaml_alias_expansion.py``
      - alias diamonds at keys nothing reads, shared tensors, depths from the limit to 300, both sides of the value and nesting limits, shipped configs, validate, --print-resolved, run and compare-resources
@@ -1778,15 +1792,15 @@ Where a file holds checks of several kinds:
    * - Kind
      - Files
    * - exact analytic
-     - 118
+     - 119
    * - independent code
-     - 45
+     - 46
    * - simulation
      - 0
    * - self consistency
-     - 20
+     - 21
    * - none
-     - 32
+     - 31
 
 Files with no reference
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -1851,8 +1865,6 @@ Files with no reference
      - properties of the fuzzer's sampler (validation/draw.py) over 300 seeds per property chosen by hypothesis, derandomized: a seed gives one case, which survives the JSON round trip, and a forced kind is kept; the flags agree with the model and its kind, and Poisson noise is drawn as the sampler's rules say; the observable is one the oracle and the package both take; the largest weight and the tags up to it
    * - ``test_validation_imports.py``
      - the oracle in validation/ and the two reference engines import only the standard library, numpy, scipy, yaml, hypothesis, psutil and each other, and never the package side (an AST walk with relative and absolute names resolved, over every file but validation/lower.py, lower_v042.py and worker.py), nor lowering_parts.py, the closed form of C the lowerings share; running the oracle on every demo and on a model with every noise block loads no sft_wick module
-   * - ``test_workflow_cli.py``
-     - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types
    * - ``test_workflow_corpora.py``
      - every single-edit misspelling (deletion, transposition, substitution) of every key in every shipped config refused with its dotted path and the key meant (substitutions outside the quick start marked slow); every misspelling that gives another key of the block refused as well; every key a shipped config leaves out, set by override, gives the result of writing it into the file; an override through a YAML alias or a merged mapping changes only the path it names and adds at most one container per step of the path; a file where an alias makes a value hold itself refused with the path of that alias; a node shared without a cycle accepted; at every key, a value that expands through shared nodes gives a short message and is never written out whole
    * - ``test_workflow_schema.py``

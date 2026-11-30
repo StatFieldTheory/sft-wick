@@ -2456,8 +2456,8 @@ budget refusal.  Every path now uses one integrand builder.
   DOIs, and the theory section points to the paper.
 * `tests/test_repo_hygiene.py` fails if a tracked file is an agent working
   file or development record, or contains a local absolute path or a task ID.
-  `.gitignore` and the sdist excludes cover `.agents/`, `.agent-state/` and
-  `docs/research/`.
+  Git ignore rules and sdist exclusions also cover local development files and
+  note directories.
 
 ### Added: changing the integration variable (documentation)
 

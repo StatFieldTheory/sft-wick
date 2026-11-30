@@ -28,6 +28,15 @@ Usage::
     sft-wick schema
         Print the JSON Schema of the config files.
 
+    sft-wick verify RECORD.json
+        Replay a workflow run record and verify its results.
+
+    sft-wick serve --socket PATH
+        Serve local workflow requests over an owner-only Unix socket.
+
+    sft-wick reference-check RECORD.json --oracle-sdist SDIST --oracle-sha256 DIGEST
+        Compare recorded totals against the independent hierarchy.
+
     sft-wick quickstart
         Write ``quickstart.yaml`` (a < 1 minute demo1 sweep) to the
         current directory and run it.
@@ -40,6 +49,7 @@ are listed under :class:`~sft_wick.workflow.config.ConfigError`.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext, redirect_stdout
 import json
 import os
 import sys
@@ -115,6 +125,23 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("schema", help="print the JSON Schema of workflow YAML files.")
 
+    verify_p = sub.add_parser("verify", help="Replay and verify a workflow run record.")
+    verify_p.add_argument("record", type=Path, help="path to a run record JSON file")
+    verify_p.add_argument("--trusted-source-root", type=Path,
+                          help="explicitly trust this local directory's matching Python sources")
+    verify_p.add_argument("--json", action="store_true", help="print the replay comparison as JSON")
+
+    reference_p = sub.add_parser("reference-check", help="Check run-record totals against a pinned oracle.")
+    reference_p.add_argument("record", type=Path, help="path to a run record JSON file")
+    reference_p.add_argument("--oracle-sdist", type=Path, help="trusted source distribution containing the oracle")
+    reference_p.add_argument("--oracle-sha256", help="expected SHA-256 of the source distribution")
+    reference_p.add_argument("--oracle-python", type=Path, help="oracle interpreter with NumPy and SciPy")
+
+    serve_p = sub.add_parser("serve", help="Serve local workflow requests over a Unix socket.")
+    serve_p.add_argument("--socket", type=Path, required=True, help="socket in an owner-only directory")
+    serve_p.add_argument("--cache-bytes", type=int, default=16 << 20,
+                         help="byte budget for retained native cache data (default: 16 MiB)")
+
     compare_p = sub.add_parser(
         "compare-resources",
         help="Compare explicit resource variants in fresh serial processes.",
@@ -171,6 +198,9 @@ def main(argv: list[str] | None = None) -> int:
         "run": _cmd_run,
         "validate": _cmd_validate,
         "schema": _cmd_schema,
+        "verify": _cmd_verify,
+        "reference-check": _cmd_reference_check,
+        "serve": _cmd_serve,
         "quickstart": _cmd_quickstart,
         "compare-resources": _cmd_compare_resources,
         "compare-versions": _cmd_compare_versions,
@@ -214,7 +244,9 @@ def _load(args, *, build: bool = False):
     """
     import yaml
 
-    from .config import ConfigWarning, check_before_run, load_workflow_config
+    from .config import (
+        ConfigWarning, _parse_workflow, _SourceRecordRequired, check_before_run, load_workflow_config,
+    )
 
     caught: list = []
     error = None
@@ -223,7 +255,17 @@ def _load(args, *, build: bool = False):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ConfigWarning)
             overrides = _parse_overrides(args.override)
-            cfg = load_workflow_config(args.config, overrides=overrides)
+            staged = getattr(args, "_record_source_run", None)
+            if staged is not None:
+                data, source_root, source_files = staged
+                cfg = _parse_workflow(data, source_root, _source_files=source_files)
+            else:
+                try:
+                    cfg = load_workflow_config(args.config, overrides=overrides)
+                except _SourceRecordRequired as request:
+                    from .record import run_source_cli
+
+                    return None, None, run_source_cli(request, args)
             if build:
                 check_before_run(cfg)
     except (
@@ -278,6 +320,49 @@ def _cmd_schema(args) -> int:
 
     print(json.dumps(workflow_json_schema(), indent=2))
     return 0
+
+
+def _cmd_verify(args) -> int:
+    from .record import verify_run_record
+
+    try:
+        with redirect_stdout(sys.stderr) if args.json else nullcontext():
+            comparison = verify_run_record(args.record, trusted_source_root=args.trusted_source_root)
+    except (ValueError, OSError) as exc:
+        print(f"[sft-wick] verification failed: {exc}", file=sys.stderr)
+        return CONFIG_ERROR_STATUS
+    if args.json:
+        print(json.dumps(comparison, indent=2))
+    else:
+        print(f"[sft-wick] verified run record: {args.record}")
+        if comparison["same_build"] is False:
+            print("[sft-wick] replay used a different package build")
+    return 0
+
+
+def _cmd_reference_check(args) -> int:
+    from .reference_check import reference_check
+
+    try:
+        report = reference_check(
+            args.record, oracle_sdist=args.oracle_sdist, oracle_sha256=args.oracle_sha256,
+            oracle_python=args.oracle_python,
+        )
+    except (ValueError, OSError) as exc:
+        print(f"[sft-wick] reference check failed: {exc}", file=sys.stderr)
+        return CONFIG_ERROR_STATUS
+    print(json.dumps(report, indent=2, allow_nan=False))
+    return int(report["reason"] == "reference_mismatch")
+
+
+def _cmd_serve(args) -> int:
+    from .serve import run_server
+
+    try:
+        return run_server(args.socket, args.cache_bytes)
+    except (ValueError, OSError) as exc:
+        print(f"[sft-wick] service failed: {exc}", file=sys.stderr)
+        return CONFIG_ERROR_STATUS
 
 
 def _progress_setting(args) -> bool:

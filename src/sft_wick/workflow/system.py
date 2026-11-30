@@ -934,6 +934,22 @@ class System:
     # Public operations
     # --------------------------------------------------------------- #
 
+    def describe(self) -> dict:
+        """Return a JSON-ready physical model and its MSR conventions.
+
+        The drift entries carry their physical sign. User callbacks remain
+        opaque and make the description partial without being evaluated.
+        """
+        from ._describe import describe_system
+
+        return describe_system(self)
+
+    def to_latex(self) -> str:
+        """Render the model's drift and stochastic conventions as aligned LaTeX."""
+        from ._describe import system_latex
+
+        return system_latex(self.describe())
+
     def sensitivity(self, observable, params, *, orders, propagators, positions, t_final, **options):
         """Integrate a single MSR insertion per named direction. See :mod:`sft_wick.sensitivity`."""
         from sft_wick.sensitivity import sensitivity

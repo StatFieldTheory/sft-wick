@@ -552,8 +552,12 @@ def _output() -> _Block:
         "hue": _null(_STRING),
         "facet_col": _null(_STRING),
         "epsilon": _null(_NUMBER),
+        "source_files": _ListOf(_STRING),
     }
     keys = _dataclass_keys(cf.OutputConfig, nodes, skip=("ray",))
+    keys["path"] = dataclasses.replace(
+        keys["path"], doc="Output file path. Required for npz, plot and record.",
+    )
     positive_powers = {"anyOf": [{"type": "integer", "minimum": 1}, _INTEGER["anyOf"][1]]}
     keys["ray"] = _Key(_MapOf(positive_powers), default=None, nullable=True)
     return _Block(keys)
@@ -568,7 +572,7 @@ def _tree() -> _Block:
         "sweep": _Key(_sweep(), required=True),
         "output": _Key(_ListOf(_output()), nullable=True, default=[]),
     }
-    names = [f.name for f in dataclasses.fields(cf.WorkflowConfig)]
+    names = [f.name for f in dataclasses.fields(cf.WorkflowConfig) if not f.name.startswith("_")]
     return _Block({name: blocks[name] for name in names})
 
 
@@ -804,7 +808,7 @@ def _field_values(obj) -> dict:
     return {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)}
 
 
-def resolved_config(cfg) -> dict:
+def resolved_config(cfg, *, normalize=_plain) -> dict:
     """``cfg`` laid out as a YAML file, with the value the run uses for
     every key: defaults filled in, derived values shown (``n_grid_t`` from
     ``propagators.dt``, ``system.linear.n_grid_cache`` from ``dt``,
@@ -860,4 +864,4 @@ def resolved_config(cfg) -> dict:
         "sweep": sweep,
         "output": [_field_values(o) for o in cfg.output],
     }
-    return _plain(doc)
+    return normalize(doc)

@@ -40,7 +40,7 @@ FORBIDDEN_PATHS = re.compile(
     | (^|/)\.(agents|agent-state|claude|codex|cursor)/
     | (^|/)\.cursorrules$ | (^|/)\.aider
     | (^|/)handoff | (^|/)session[^/]*\.md$ | (^|/)referee_brief\.md$
-    | ^docs/research/
+    | (^|/)research(?:$|/)
     """
 )
 
@@ -235,7 +235,7 @@ def test_RH3_no_development_task_ids_in_tracked_text():
         ("docs/AGENTS.md", True),
         (".agents/skills/x/SKILL.md", True),
         (".agent-state/tasks/T-1/task.json", True),
-        ("docs/research/T003_x/REPORT.md", True),
+        (Path("docs", "research", "note.rst").as_posix(), True),
         ("HANDOFF.md", True),
         ("README.md", False),
         ("src/sft_wick/evaluate.py", False),
@@ -563,6 +563,8 @@ EXT_MODULES = frozenset("""
     uq uq.estimators uq.fisher uq.truncation
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
     resum _opt ext.resum ext._scalar_quartic ext.graded_gl workflow.version_compare
+    workflow.record workflow._record_sources workflow._resource_worker workflow.reference_check
+    workflow._describe workflow.serve mcp mcp.__main__ mcp._linux_sandbox mcp._modules mcp._tools
     ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit ext.wickir_gl
 """.split())
 LAZY_ADAPTERS = {
@@ -577,6 +579,8 @@ LAZY_ADAPTERS = {
     ("workflow.system", "System.iter_batches", "ext.diagram_iteration"),
     ("_eval_guards", "_qmc_std_error", "ext._sampling"),
     ("workflow.system", "System.sensitivity", "sensitivity"),
+    ("workflow.system", "System.describe", "workflow._describe"),
+    ("workflow.system", "System.to_latex", "workflow._describe"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "diagrams"),
     ("_plotting_api", "ResultDrawing.draw_diagrams", "drawing"),
     ("_plotting_api", "DiagramDrawing.to_feynman_diagram", "diagrams"),
@@ -589,6 +593,13 @@ LAZY_ADAPTERS = {
     ("evaluate", "PropagatorCache._full_table", "ext.panel_recursion"),
     ("workflow.propagators", "Propagators.build", "ext.panel_recursion"),
     ("workflow.config", "_emit_output", "resum"),
+    ("workflow.config", "_parse_workflow_data", "workflow.record"),
+    ("workflow.config", "check_before_run", "workflow.record"),
+    ("workflow.config", "_run_workflow", "workflow.record"),
+    ("workflow.cli", "_cmd_verify", "workflow.record"),
+    ("workflow.cli", "_cmd_reference_check", "workflow.reference_check"),
+    ("workflow.cli", "_cmd_serve", "workflow.serve"),
+    ("workflow.cli", "_load", "workflow.record"),
     ("workflow.cli", "_cmd_compare_versions", "workflow.version_compare"),
 }
 # Only these hosts may load user-supplied files by path.
@@ -611,7 +622,11 @@ FILE_IMPORTS = {
 # Explicit array-namespace callbacks add 25 spec lines.
 # Threaded sweeps add per-key table coordination, scoped time-factor reuse,
 # progress isolation, and executor plumbing in the workflow.
-CORE_MAX_LINES = 48514
+# Run records and description add 85 CLI, 73 config, 4 schema and 16 system
+# lines. Warm dispatch adds 34 lookup, 21 cache and 5 propagator lines.
+# The subprocess-only resource worker (117 lines) moves outside the core.
+# Warm request-local, byte-bounded covariance time factors add 88 lookup lines.
+CORE_MAX_LINES = 48723
 
 
 def _package_sources(root=None):

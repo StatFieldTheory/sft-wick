@@ -35,6 +35,7 @@ import warnings
 import zipfile
 import zlib
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from dataclasses import fields as _dc_fields
 from pathlib import Path
@@ -80,6 +81,7 @@ class WorkflowConfig:
     propagators: "PropagatorsConfig"
     sweep: "SweepConfig"
     output: list["OutputConfig"] = field(default_factory=list)
+    _record_input: dict | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -210,7 +212,7 @@ class SweepConfig:
 
 @dataclass(frozen=True)
 class OutputConfig:
-    type: str  # "table" | "npz" | "plot" | "resummed"
+    type: str  # "table" | "npz" | "plot" | "resummed" | "record"
     path: Any = None
     # Type-specific:
     format: str = "markdown"  # for table
@@ -220,6 +222,7 @@ class OutputConfig:
     facet_col: Any = None
     epsilon: float | None = None  # for resummed
     ray: dict[str, int] | None = None
+    source_files: tuple[str, ...] = ()
 
 
 # =========================================================================
@@ -301,11 +304,14 @@ class ConfigWarning(_ConfigMessage, UserWarning):
     """An unknown key ignored under ``SFT_WICK_STRICT=0``."""
 
 
+_RECORD_STRICT = ContextVar("sft_wick_record_strict", default=False)
+
+
 def _strict_keys() -> bool:
     """False under ``SFT_WICK_STRICT=0``: an unknown key in a file is
     warned about and ignored, as releases before 0.7.0 ignored it; this
     release only."""
-    return env_flag("SFT_WICK_STRICT", True)
+    return _RECORD_STRICT.get() or env_flag("SFT_WICK_STRICT", True)
 
 
 def _or_list(names) -> str:
@@ -1207,7 +1213,7 @@ _OUTPUT_KEYS = frozenset(f.name for f in _dc_fields(OutputConfig))
 #: :mod:`.schema` lists the same.
 #: The methods of ``scipy.interpolate.RegularGridInterpolator``.
 _INTERP_METHODS = ("linear", "nearest", "slinear", "cubic", "quintic", "pchip")
-_OUTPUT_TYPES = ("table", "npz", "plot", "resummed")
+_OUTPUT_TYPES = ("table", "npz", "plot", "resummed", "record")
 _TABLE_FORMATS = ("markdown", "csv", "plain")
 #: Words that switch ``propagators.c_closed_form`` off, besides null and
 #: false.
@@ -1389,7 +1395,28 @@ def _parse_point_grid(raw: Any, where: str, read=_position) -> dict:
     return out
 
 
-def _parse_workflow(data: dict, base_dir: Path) -> WorkflowConfig:
+class _SourceRecordRequired(ConfigError):
+    def __init__(self, data, captured):
+        super().__init__("invalid_value", "output",
+                         "source-backed recording requires running the workflow via sft-wick run")
+        self.data, self.captured = data, captured
+
+
+def _parse_workflow(data: dict, base_dir: Path, *, _source_files=None) -> WorkflowConfig:
+    outputs = data.get("output") if isinstance(data, dict) else None
+    record = isinstance(outputs, list) and any(
+        isinstance(entry, dict) and entry.get("type") == "record" for entry in outputs
+    )
+    if not record:
+        return _parse_workflow_data(data, base_dir, _source_files, record)
+    token = _RECORD_STRICT.set(True)
+    try:
+        return _parse_workflow_data(data, base_dir, _source_files, record)
+    finally:
+        _RECORD_STRICT.reset(token)
+
+
+def _parse_workflow_data(data, base_dir, _source_files, record):
     _require_mapping(data)
     # Unknown keys first, so ``swep:`` is reported as a misspelling of
     # ``sweep`` rather than as a missing section.
@@ -1409,6 +1436,17 @@ def _parse_workflow(data: dict, base_dir: Path) -> WorkflowConfig:
             f"[{{type: table}}]; got {shown(output_d)}.  Write a single "
             f"entry as a one-entry list",
         )
+    record_input = None
+    if record:
+        from .record import capture_record_input, seal_record_input
+
+        with _refused_at("output"):
+            record_input = capture_record_input(data, base_dir)
+        sources = record_input["source_files"]
+        if _source_files is None and sources:
+            raise _SourceRecordRequired({**record_input["replay"], "output": output_d}, record_input)
+        if _source_files is not None and sources != _source_files:
+            raise ValueError("run record Python source manifest differs from the snapshot")
 
     # Extract the top-level dt before parsing system so the linear gamma-spline
     # cache can derive its own n_grid_cache from the same dt by default.
@@ -1433,13 +1471,18 @@ def _parse_workflow(data: dict, base_dir: Path) -> WorkflowConfig:
         with _refused_at(f"output[{i}]"):
             output_cfgs.append(_parse_output(entry, i))
 
-    return WorkflowConfig(
+    cfg = WorkflowConfig(
         system=system_cfg,
         expand=expand_cfg,
         propagators=props_cfg,
         sweep=sweep_cfg,
         output=output_cfgs,
+        _record_input=record_input,
     )
+    if record_input is not None:
+        with _refused_at("output"):
+            seal_record_input(cfg)
+    return cfg
 
 
 def _require_mapping(data: Any) -> None:
@@ -2971,7 +3014,12 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             f"must be one of {_or_list(_OUTPUT_TYPES)}; got {shown(t)}",
             _nearest(t, _OUTPUT_TYPES),
         )
-    needs = {"npz": ("path",), "plot": ("path", "x"), "resummed": ("epsilon",)}.get(t, ())
+    needs = {
+        "npz": ("path",),
+        "plot": ("path", "x"),
+        "resummed": ("epsilon",),
+        "record": ("path",),
+    }.get(t, ())
     for key in needs:
         if d.get(key) is None:
             raise ConfigError(
@@ -2989,6 +3037,10 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
             _nearest(fmt, _TABLE_FORMATS),
         )
     path = d.get("path")
+    sources = d.get("source_files", [])
+    if not isinstance(sources, list) or sources and t != "record":
+        raise ConfigError("invalid_value", f"output[{index}].source_files",
+                          "requires a list of relative Python sources for a record output")
     epsilon = d.get("epsilon")
     if epsilon is not None:
         epsilon = _number(epsilon, f"output[{index}].epsilon")
@@ -3010,6 +3062,7 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
         facet_col=d.get("facet_col"),
         epsilon=epsilon,
         ray=ray,
+        source_files=tuple(sources),
     )
 
 
@@ -3522,6 +3575,17 @@ def check_before_run(cfg: WorkflowConfig, system=None):
     )
     from .system import _parse_observable
 
+    if any(output.type == "record" for output in cfg.output):
+        from .record import validate_record_config
+
+        if cfg._record_input is None:
+            raise ConfigError(
+                "invalid_value", "output",
+                "a run record requires a declarative config loaded with load_workflow_config",
+            )
+        with _refused_at("output"):
+            validate_record_config(cfg)
+
     with _refused_at("sweep.qmc_replicas"):
         _validate_qmc_replicas(
             cfg.sweep.qmc_replicas, cfg.sweep.n_samples, cfg.sweep.method,
@@ -3755,7 +3819,7 @@ def sweep_kwargs(cfg: WorkflowConfig) -> dict:
     )
 
 
-def _run_workflow(cfg: WorkflowConfig, stage):
+def _run_workflow(cfg: WorkflowConfig, stage, *, record_sink=None):
     from ._run_checks import check_after_expansion
 
     sweep_args = sweep_kwargs(cfg)
@@ -3798,8 +3862,17 @@ def _run_workflow(cfg: WorkflowConfig, stage):
             raise ConfigError("invalid_value", "sweep.executor", str(exc)) from exc
 
     totals = sweep.totals()
-    for out in cfg.output:
-        _emit_output(out, sweep, totals)
+    for index, out in enumerate(cfg.output):
+        if out.type == "record":
+            with _refused_at(f"output[{index}]"):
+                if record_sink is None:
+                    from .record import write_run_record
+
+                    write_run_record(out.path, cfg, expansion, props, sweep, totals)
+                else:
+                    record_sink(cfg, expansion, props, sweep, totals)
+        else:
+            _emit_output(out, sweep, totals)
 
     return sweep, totals
 

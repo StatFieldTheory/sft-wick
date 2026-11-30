@@ -12,11 +12,16 @@ underlying propagator tables are outside that budget.
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 import struct
 from typing import Any
+from zlib import crc32
 
 import numpy as np
+
+from ._core.closed_forms import ClosedFormC, _resolve_positions, _separation, ou_exponential_phi
 
 
 _BATCH_METHODS = frozenset(
@@ -38,11 +43,128 @@ _RECONFIGURE_METHODS = frozenset(
     }
 )
 _MAX_ENTRIES = 4096
+_C_DIAGONAL_CHUNK_SIZE = 1024
+_C_TEMPORAL_BYTES = 1 << 20
+_C_TEMPORAL_ENTRIES = 16
+_WARM_C_TEMPORAL = ContextVar("sft_wick_warm_c_temporal", default=None)
 _NUMPY_SCALAR_TYPES = frozenset(
     scalar_type
     for scalar_type in np.sctypeDict.values()
     if np.dtype(scalar_type).kind in "biufc"
 )
+
+
+def _exponential_temporal_column(form, t1, t2):
+    return form.lam * ou_exponential_phi(
+        form.gamma[0], 1.0 / form.sigma_t, t1 - form.t_min, t2 - form.t_min,
+    )
+
+
+class _WarmCTemporal:
+    """Exact time factors for one native form during one warm request."""
+
+    def __init__(self):
+        self._form = None
+        self._entries = OrderedDict()
+        self._scratch = None
+        self._bytes = 0
+        self._closed = False
+
+    def values(self, form, t1, t2):
+        size = 3 * t1.nbytes  # Two float64 keys and one temporal column.
+        if self._closed or size + 2 * t1.nbytes > _C_TEMPORAL_BYTES:
+            return None
+        count = len(t1)
+        if self._form is not form or self._scratch is None or self._scratch.shape[1] < count:
+            self._form = form
+            self._entries.clear()
+            self._bytes = 0
+            self._scratch = np.empty((2, count), dtype=np.uint64)
+
+        # Time arrays are often strided. Copy into reusable storage rather
+        # than allocate two byte strings on every hit. Check bits on a hit.
+        bits = self._scratch[:, :count]
+        np.copyto(bits[0], t1.view(np.uint64))
+        np.copyto(bits[1], t2.view(np.uint64))
+        key = (count, crc32(bits[0]), crc32(bits[1]))
+        entry = self._entries.get(key)
+        if entry is not None:
+            saved_bits, values = entry
+            if np.array_equal(bits, saved_bits):
+                self._entries.move_to_end(key)
+                return values
+            del self._entries[key]
+            self._bytes -= 3 * values.nbytes
+
+        available = _C_TEMPORAL_BYTES - self._scratch.nbytes
+        while self._entries and (
+            len(self._entries) >= _C_TEMPORAL_ENTRIES or self._bytes + size > available
+        ):
+            _, (_, old) = self._entries.popitem(last=False)
+            self._bytes -= 3 * old.nbytes
+        values = np.empty_like(t1)
+        for start in range(0, count, _C_DIAGONAL_CHUNK_SIZE):
+            part = slice(start, start + _C_DIAGONAL_CHUNK_SIZE)
+            values[part] = _exponential_temporal_column(form, t1[part], t2[part])
+        values.setflags(write=False)
+        saved_bits = bits.copy()
+        saved_bits.setflags(write=False)
+        self._entries[key] = saved_bits, values
+        self._bytes += size
+        return values
+
+    def close(self):
+        self._closed = True
+        self._entries.clear()
+        self._scratch = None
+        self._form = None
+        self._bytes = 0
+
+
+@contextmanager
+def _reuse_warm_c_temporal():
+    memo = _WarmCTemporal()
+    token = _WARM_C_TEMPORAL.set(memo)
+    try:
+        yield
+    finally:
+        memo.close()
+        _WARM_C_TEMPORAL.reset(token)
+
+
+def _native_exponential_diagonal_batch(
+    form: ClosedFormC, n1: Any, t1: np.ndarray, n2: Any, t2: np.ndarray,
+) -> np.ndarray:
+    """Allocate only the output diagonal and one chunk of temporary factors."""
+    count = len(t1)
+    t1, t2 = np.asarray(t1, dtype=float), np.asarray(t2, dtype=float)
+    n1, n2 = np.asarray(n1, dtype=float), np.asarray(n2, dtype=float)
+    if n1.ndim == n2.ndim == 0:
+        spatial = form.spatial_factor(_separation(n1, n2))
+    else:
+        separation = _separation(_resolve_positions(n1, count), _resolve_positions(n2, count))
+        spatial = np.broadcast_to(form.spatial_factor(separation)[:, None], (count, 1))
+
+    # Bit-identical rates give the same temporal column.
+    rate = form.gamma[0]
+    use_one_rate = all(other.hex() == rate.hex() for other in form.gamma[1:])
+    memo = _WARM_C_TEMPORAL.get()
+    if use_one_rate and memo is not None:
+        temporal = memo.values(form, t1, t2)
+        if temporal is not None:
+            columns = np.broadcast_to(temporal[:, None], (count, form.n_components))
+            return np.multiply(spatial, columns, order="C")
+
+    result = np.empty((count, form.n_components), dtype=float)
+    for start in range(0, count, _C_DIAGONAL_CHUNK_SIZE):
+        section = slice(start, start + _C_DIAGONAL_CHUNK_SIZE)
+        if use_one_rate:
+            temporal = _exponential_temporal_column(form, t1[section], t2[section])[:, None]
+        else:
+            temporal = form.temporal(t1[section], t2[section])
+        factor = spatial[section] if isinstance(spatial, np.ndarray) else spatial
+        np.multiply(factor, temporal, out=result[section])
+    return result
 
 
 def validate_cache_options(

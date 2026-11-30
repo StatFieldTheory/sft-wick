@@ -140,7 +140,7 @@ from ._causal_times import (
     _resolve_external_times as _resolve_external_times,
     _swept_external_order as _swept_external_order,
 )
-from ._core.closed_forms import _UnrepresentableSeparation, _separation as _spatial_distance
+from ._core.closed_forms import _SWEEP_TIME_FACTORS, _UnrepresentableSeparation, _separation as _spatial_distance
 from ._eval_guards import (
     _full_grid_limits as _full_grid_limits,
     _has_complex_values,
@@ -162,6 +162,7 @@ from ._eval_guards import (
     _validate_qmc_replicas as _validate_qmc_replicas,
 )
 from ._propagator_lookup import (
+    _native_exponential_diagonal_batch,
     _PropagatorLookupCache,
     validate_cache_options,
     wrap_propagator_cache,
@@ -4162,26 +4163,25 @@ class PropagatorCache:
         x1,
         x2,
     ) -> np.ndarray:
-        """Direct lookup for ``closed_form_only=True``: skips every
-        spline, calls ``self._C_value_direct`` (the user's c_fn), and
-        returns either per-sample diagonals or full matrices.
+        """Direct closed form with shape ``(n, N)`` for diagonal C,
+        otherwise ``(n, N, N)``.
 
-        When ``model.diag_C`` is true the return shape is ``(n, N)``.
-        Otherwise the full-matrix return shape is ``(n, N, N)``.
-
-        Two contracts:
-
-        * **Vectorised** (``self._closed_form_vectorized = True``):
-          single call ``c_fn(x1, t1, x2, t2) -> (n, N, N)``.  Recommended
-          for sweep performance.
-        * **Per-sample** (default): Python loop calling
-          ``c_fn(x1_i, t1_i, x2_i, t2_i) -> (N, N)`` per sample.
-          Always correct, but ~50-100x slower than the vectorised
-          path on typical workloads; only practical for small
-          point evaluations or testing.
+        Vectorised user forms supply the full batch. Per-sample forms are
+        called once per sample. Both lookup paths return owned arrays.
         """
         N = self.model.n_components
         n = len(t1)
+
+        native = vars(self).get("_native_diagonal_c") if type(self) is PropagatorCache else None
+        if (
+            native is not None and native is _closed_form_c(self)
+            and self._closed_form_vectorized and self.model.diag_C
+            and self.model.c_initial is None and native.sigma2 is None
+            and t1.ndim == 1 and t1.shape == t2.shape and n and _SWEEP_TIME_FACTORS.get() is None
+            and not _overrides(self, PropagatorCache._C_value_direct,
+                               PropagatorCache._C_driver_value_direct)
+        ):
+            return _native_exponential_diagonal_batch(native, x1, t1, x2, t2)
 
         # Per-sample arrays, so the loop body can always slice ``x1_b[i]``.
         x1_b = _positions_per_sample(x1, n)

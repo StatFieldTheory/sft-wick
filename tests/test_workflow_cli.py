@@ -21,14 +21,20 @@ CL7 -- the Python API raises :class:`ConfigError`, a ``ValueError``; an
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import os
+import py_compile
+import shutil
 import subprocess
 import sys
+import tarfile
 import warnings
 from pathlib import Path
+from types import ModuleType
 
+import numpy as np
 import pytest
 import yaml
 
@@ -50,6 +56,305 @@ def _write(tmp_path: Path, doc: dict, name: str = "c.yaml") -> Path:
     path = tmp_path / name
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
     return path
+
+
+def test_run_record_replays_resolved_quickstart_and_checks_integrity(tmp_path, capsys):
+    destination = tmp_path / "run.json"
+    doc = _quickstart()
+    doc["sweep"]["positions_grid"] = dict(reversed(list(doc["sweep"]["positions_grid"].items())))
+    path = _write(tmp_path, doc)
+    assert main(["run", str(path), "-q", "-o", "sweep.n_samples=64",
+                 "-o", "output[0].type=record", "-o", f"output[0].path={destination}"]) == 0
+    record = json.loads(destination.read_text())
+    assert record["configuration"]["replay"]["sweep"]["n_samples"] == 64
+    assert "c_table" not in record["configuration"]["resolved"]["propagators"]
+    assert "executor" not in record["configuration"]["resolved"]["sweep"]
+    assert len(record["config_sha256"]) == len(record["wickir_sha256"]) == 64
+    assert record["schema"] == "sft-wick/run-record/v2"
+    assert len(record["propagator_sha256"]) == len(record["build_sha256"]) == 64
+    assert record["hash_spec"] == "sft-wick/canonical-json-sha256/v1"
+    assert record["c_source"] == "closed_form:builtin"
+    assert len(record["results"]["rows"]) == 84
+    assert len(record["results"]["totals_records"]) == 24
+    assert set(record["uncertainty_kind"]["rows"]) == {"qmc_legacy_error"}
+    assert set(record["uncertainty_kind"]["totals_records"]) == {"not_estimated"}
+    assert record["results"]["position_keys"] == ["y", "x"]
+    destination.write_text(json.dumps(record, sort_keys=True))
+    capsys.readouterr()
+    assert main(["verify", str(destination), "--json"]) == 0
+    comparison = json.loads(capsys.readouterr().out)
+    assert comparison["exact"] and comparison["same_build"] is True
+    assert comparison["replayed_build_sha256"] == record["build_sha256"]
+
+    changed_identity = dict(record, propagator_sha256="0" * 64)
+    destination.write_text(json.dumps(changed_identity))
+    assert main(["verify", str(destination)]) == 2
+    assert "propagator identity differs" in capsys.readouterr().err
+
+    changed_build = dict(record, build_sha256="0" * 64)
+    destination.write_text(json.dumps(changed_build))
+    assert main(["verify", str(destination), "--json"]) == 0
+    comparison = json.loads(capsys.readouterr().out)
+    assert comparison["exact"] and comparison["same_build"] is False
+
+    from sft_wick.workflow.record import _sha256
+
+    legacy = copy.deepcopy(record)
+    for key in ("hash_spec", "propagator_sha256", "build_sha256"):
+        legacy.pop(key)
+    legacy["schema"] = "sft-wick/run-record/v1"
+    legacy["configuration"]["resolved"]["propagators"]["c_table"] = None
+    legacy["configuration"]["resolved"]["sweep"]["executor"] = "loky"
+    legacy["config_sha256"] = _sha256(legacy["configuration"])
+    destination.write_text(json.dumps(legacy))
+    assert main(["verify", str(destination), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["same_build"] is None
+
+    legacy["configuration"]["resolved"]["sweep"]["executor"] = "threading"
+    legacy["config_sha256"] = _sha256(legacy["configuration"])
+    destination.write_text(json.dumps(legacy))
+    assert main(["verify", str(destination)]) == 2
+    assert "resolved workflow configuration differs" in capsys.readouterr().err
+
+    bad_output = copy.deepcopy(record)
+    bad_output["results"]["rows"][0]["value"] += 1.0
+    destination.write_text(json.dumps(bad_output))
+    assert main(["verify", str(destination)]) == 2
+    assert "result mismatch" in capsys.readouterr().err
+
+    bad_metadata = copy.deepcopy(record)
+    bad_metadata["results"]["rows"][0]["a"] = False
+    destination.write_text(json.dumps(bad_metadata))
+    assert main(["verify", str(destination)]) == 2
+    assert "ordered metadata differs" in capsys.readouterr().err
+
+    bad_number = copy.deepcopy(record)
+    bad_number["results"]["rows"][0]["value"] = 10**400
+    destination.write_text(json.dumps(bad_number))
+    assert main(["verify", str(destination)]) == 2
+    assert "invalid run record results" in capsys.readouterr().err
+
+    for representation in ("replay", "resolved"):
+        changed = copy.deepcopy(record)
+        changed["configuration"][representation]["system"]["vertices"][0]["coupling"][0][1][1] += 1.0
+        destination.write_text(json.dumps(changed))
+        assert main(["verify", str(destination)]) == 2
+        assert "SHA-256 mismatch" in capsys.readouterr().err
+
+
+def test_run_record_rejects_unreplayable_inputs_before_execution(tmp_path, monkeypatch, capsys):
+    def cannot_load(*args, **kwargs):
+        pytest.fail("external input must not be loaded for a record")
+
+    monkeypatch.setattr(cf, "_load_callable_from_module", cannot_load)
+    doc = _quickstart()
+    doc["system"]["linear"].pop("gamma")
+    doc["system"]["linear"]["gamma_module"] = "external.py"
+    doc["output"] = [{"type": "record", "path": str(tmp_path / "run.json")}]
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 2
+    assert "cannot read run record source: external.py" in capsys.readouterr().err
+    doc = _quickstart()
+    doc["sweep"]["seed"] = None
+    doc["output"] = [{"type": "record", "path": str(tmp_path / "run.json")}]
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 2
+    assert "requires an explicit seed for QMC" in capsys.readouterr().err
+
+    monkeypatch.setenv("SFT_WICK_STRICT", "0")
+    doc["sweep"]["seed"] = 42
+    doc["system"]["t_mni"] = 1
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 2
+    assert "system.t_mni: unknown key" in capsys.readouterr().err
+    assert not (tmp_path / "run.json").exists()
+
+
+def test_source_run_record_replays_demo3_from_verified_bytes(tmp_path, monkeypatch, capfd):
+    from sft_wick.workflow.record import verify_run_record
+
+    fixture = ROOT / "examples" / "demo3"
+    source_names = ("L2/c_closed_form.py", "L2/kappa2_general.py", "shot_noise.py")
+    writer, reader = tmp_path / "writer", tmp_path / "reader"
+    for root in (writer, reader):
+        for source in source_names:
+            target = root / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(fixture / source, target)
+    config = writer / "config_FK.yaml"
+    shutil.copyfile(fixture / config.name, config)
+    destination = tmp_path / "run.json"
+
+    # Keep timestamp and length identical so a live file loader would use stale bytecode.
+    stale = writer / "shot_noise.py"
+    original = stale.read_bytes()
+    stale.write_bytes(b'raise RuntimeError("stale source")\n'.ljust(len(original)))
+    before = stale.stat()
+    py_compile.compile(str(stale), doraise=True)
+    stale.write_bytes(original)
+    os.utime(stale, ns=(before.st_atime_ns, before.st_mtime_ns))
+    monkeypatch.setitem(sys.modules, "shot_noise", ModuleType("shot_noise"))
+
+    monkeypatch.chdir(tmp_path)
+    overrides = {"expand.cache_path": None, "output[0].type": "record",
+                 "output[0].path": destination.name, "output[1].path": "report.csv"}
+    with pytest.raises(ValueError, match="via sft-wick run"):
+        load_workflow_config(config, overrides)
+    command = ["run", str(config), "-q"]
+    for key, value in overrides.items():
+        command.extend(["-o", f"{key}={json.dumps(value)}"])
+    assert main(command) == 0
+    assert (tmp_path / "report.csv").is_file()
+    saved = json.loads(destination.read_text())
+    assert sorted(saved["configuration"]["source_files"]) == list(source_names)
+    assert saved["c_source"] == "closed_form:user"
+    assert len(saved["results"]["rows"]) == 120
+    assert len(saved["results"]["totals_records"]) == 60
+    assert main(["verify", str(destination)]) == 2
+    assert "supply --trusted-source-root" in capfd.readouterr().err
+    assert verify_run_record(destination, trusted_source_root=reader)["exact"]
+    (reader / "shot_noise.py").write_text("raise RuntimeError('changed source executed')\n")
+    assert main(["verify", str(destination), "--trusted-source-root", str(reader)]) == 2
+    assert "source SHA-256 mismatch: shot_noise.py" in capfd.readouterr().err
+
+
+def test_run_record_accepts_array_overrides(tmp_path):
+    doc = _quickstart()
+    destination = tmp_path / "run.json"
+    doc["output"] = [{"type": "record", "path": str(destination)}]
+    cfg = load_workflow_config(_write(tmp_path, doc), {
+        "sweep.t_final_grid": np.array([1.0, 2.0]),
+        "sweep.n_samples": 64,
+    })
+    cf.run_workflow(cfg, progress=False)
+    record = json.loads(destination.read_text())
+    assert record["configuration"]["replay"]["sweep"]["t_final_grid"] == [1.0, 2.0]
+    assert main(["verify", str(destination)]) == 0
+
+
+def test_run_record_tags_nquad_absolute_estimates(tmp_path):
+    fixture = ROOT / "tools" / "drift_corpus" / "brownian" / "gl.yaml"
+    doc = yaml.safe_load(fixture.read_text())
+    destination = tmp_path / "run.json"
+    doc["sweep"]["method"] = "nquad"
+    doc["output"] = [{"type": "record", "path": str(destination)}]
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 0
+    record = json.loads(destination.read_text())
+    assert len(record["results"]["rows"]) == 2
+    assert record["uncertainty_kind"]["rows"] == ["nquad_abs_error"] * 2
+    assert record["uncertainty_kind"]["totals_records"] == ["not_estimated"] * 2
+
+
+def test_record_preserves_axis_named_error_kind(tmp_path):
+    doc = _quickstart()
+    doc["expand"]["observable"][0] = "phi_a(error_kind)"
+    doc["sweep"]["positions_grid"]["error_kind"] = doc["sweep"]["positions_grid"].pop("x")
+    doc["sweep"]["n_samples"] = 64
+    dest = tmp_path / "record.json"
+    doc["output"] = [{"type": "record", "path": str(dest)}]
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 0
+    saved = json.loads(dest.read_text())
+    assert all(row["error_kind"] == 0.0 for row in saved["results"]["rows"])
+    assert set(saved["uncertainty_kind"]["rows"]) == {"qmc_legacy_error"}
+    assert main(["verify", str(dest)]) == 0
+
+
+@pytest.fixture
+def oracle_pin(tmp_path):
+    archive = tmp_path / "oracle.tar.gz"
+    with tarfile.open(archive, "w:gz") as dist:
+        for name in (
+            "validation/__init__.py",
+            "validation/modelspec.py",
+            "validation/hierarchy.py",
+            "examples/reference/ito_moments.py",
+            "examples/reference/hormander_moments.py",
+        ):
+            dist.add(ROOT / name, arcname=f"source/{name}")
+    return ["--oracle-sdist", str(archive), "--oracle-sha256", hashlib.sha256(archive.read_bytes()).hexdigest()]
+
+
+def _reference_record(tmp_path, *, coefficient=False, temporal="exponential"):
+    doc = {
+        "system": {
+            "linear": {"type": "diagonal", "gamma": 0.0 if coefficient else 0.4},
+            "t_min": 0.25,
+            "noise": {
+                "kappa2": {
+                    "type": "separable_translation",
+                    "temporal": {"type": temporal, "lam": 0.0, "sigma_t": 1.0},
+                    "spatial": {"type": "exponential", "sigma_x": 1.0},
+                },
+                "sigma2": {"type": "constant", "amplitude": 0.7},
+            },
+        },
+        "expand": {"observable": ["phi(x)", "phi(y)"], "orders": [0]},
+        "propagators": {"t_max": 2.0},
+        "sweep": {
+            "positions_grid": {"x": [0.0], "y": [0.0]},
+            "t_final_grid": [1.55],
+            "component_tuples": [[0, 0]],
+            "method": "gauss_legendre",
+            "n_gauss": 12,
+            "gl_error": "enhanced",
+        },
+        "output": [{"type": "record", "path": str(tmp_path / "record.json")}],
+    }
+    if coefficient:
+        doc["system"]["vertices"] = [{"name": "F", "coupling": [[[0.4]]]}]
+        doc["expand"] = {"observable": ["phi(x)"], "orders": [1]}
+        doc["sweep"]["positions_grid"].pop("y")
+        doc["sweep"]["component_tuples"] = [[0]]
+    assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 0
+    return tmp_path / "record.json"
+
+
+@pytest.mark.parametrize("coefficient", [False, True])
+def test_run_record_reference_agrees_with_pinned_hierarchy(tmp_path, capsys, oracle_pin, coefficient):
+    record = _reference_record(tmp_path, coefficient=coefficient)
+    capsys.readouterr()
+    assert main(["reference-check", str(record), *oracle_pin]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "exact_reference_agreed"
+    assert report["oracle_sha256"] == oracle_pin[-1]
+    row, = report["rows"]
+    if coefficient:
+        assert row["quantity"] == "perturbative_coefficient"
+        assert row["reference"] == pytest.approx(0.4 * 0.7 * 1.3**2 / 2, abs=1e-14)
+    else:
+        assert row["quantity"] == "finite_linear_moment"
+        assert row["reference"] == pytest.approx(-0.7 * math.expm1(-0.8 * 1.3) / 0.8, abs=1e-14)
+
+
+def test_run_record_reference_refuses_wrong_value_or_pin(tmp_path, capsys, oracle_pin):
+    record = _reference_record(tmp_path)
+    capsys.readouterr()
+    saved = json.loads(record.read_text())
+    saved["results"]["totals_records"][0].update(value=2.0, error=1e8)
+    record.write_text(json.dumps(saved))
+    assert main(["reference-check", str(record), *oracle_pin]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == report["rows"][0]["status"] == "unverified"
+    assert report["reason"] == "reference_mismatch"
+    assert main(["reference-check", str(record), *oracle_pin[:-1], "0" * 64]) == 2
+    assert "oracle sdist SHA-256 mismatch" in capsys.readouterr().err
+    saved["results"]["totals_records"][0]["t_final"] += 1.0
+    record.write_text(json.dumps(saved))
+    assert main(["reference-check", str(record), *oracle_pin]) == 2
+    assert "recorded totals do not cover the declared sweep" in capsys.readouterr().err
+    saved["results"]["totals_columns"].remove("value")
+    saved["results"]["totals_records"][0]["value"] = True
+    record.write_text(json.dumps(saved))
+    assert main(["reference-check", str(record), *oracle_pin]) == 2
+    assert "invalid run record results" in capsys.readouterr().err
+
+
+def test_run_record_reference_is_unverified_without_supported_oracle(tmp_path, capsys, oracle_pin):
+    record = _reference_record(tmp_path, temporal="gaussian")
+    capsys.readouterr()
+    assert main(["reference-check", str(record)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "unverified"
+    assert main(["reference-check", str(record), *oracle_pin]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "unverified"
+    assert "requires an exponential temporal kernel" in report["reason"]
 
 
 def _misspelt(where: tuple, old: str, new: str) -> dict:

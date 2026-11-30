@@ -59,7 +59,7 @@ examples/demo3/results/
 # Never publishable; tests/test_repo_hygiene.py fails if one is tracked.
 .agent-state/
 .agents/
-docs/research/
+research
 
 # hypothesis writes its example and constants caches here
 .hypothesis/

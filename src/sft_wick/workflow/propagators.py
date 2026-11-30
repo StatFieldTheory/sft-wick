@@ -254,8 +254,12 @@ class Propagators:
             system._require_buildable(t_max, diag_C)
         table_rtol = validate_table_rtol(table_rtol)
 
+        from .cache import _memory_cache_active
+
+        memory_cache_active = _memory_cache_active()
+        use_cache = cache_path is not None or memory_cache_active
         system_identity = closed_identity = None
-        if cache_path is not None:
+        if use_cache:
             from ._propagator_identity import native_closed_form_identity
 
             system_identity = _minimal_propagator_spec(system)
@@ -264,13 +268,7 @@ class Propagators:
             tabulated or c_closed_form is None
             or type(c_closed_form) is str and c_closed_form in _BUILTIN_C_OPTIONS
         )
-        shared_cache_path = (
-            cache_path
-            if system_identity is not None
-            and closed_identity is not None
-            and native_selection
-            else None
-        )
+        cacheable = system_identity is not None and closed_identity is not None and native_selection
         # Explicit/unversioned callbacks compute normally and never share a
         # persisted model/table payload based on repr or Python object identity.
         spec_key = {
@@ -318,6 +316,13 @@ class Propagators:
                 # built-in form takes arrays whatever the flag says, and the
                 # per-sample loop costs it a factor of about 50.
                 cache._closed_form_only = True
+                if (
+                    memory_cache_active and cache_path is None and cacheable
+                    and c_fn_source == "closed_form:builtin"
+                    and diag_C and c_fn.sigma2 is None and c_fn.temporal_kind == "exponential"
+                    and not c_fn.ou_cse
+                ):
+                    cache._native_diagonal_c = c_fn
                 return cls(
                     cache=cache, homogeneity=hom, is_lazy=False, c_source=c_fn_source
                 )
@@ -379,10 +384,10 @@ class Propagators:
                 c_source=c_fn_source or _quadrature_source(cache),
             )
 
-        if cache_path is not None and shared_cache_path is None:
+        if use_cache and not cacheable:
             return _build()
         return load_or_compute(
-            shared_cache_path,
+            cache_path,
             spec_key,
             _build,
             operation_name="propagator table",

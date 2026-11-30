@@ -26,6 +26,7 @@ scipy reports roundoff and delivers only ~2e-6).
 
 from __future__ import annotations
 
+from dataclasses import replace
 import warnings
 
 import numpy as np
@@ -261,6 +262,134 @@ def test_closed_form_batched_and_scalar_contracts_agree():
     # d-dim positions: the separation is the Euclidean norm.
     vec = cf(np.array([0.0, 0.0, 0.0]), 2.0, np.array([0.3, 0.4, 0.0]), 2.0)
     np.testing.assert_allclose(vec, cf(0.0, 2.0, 0.5, 2.0), rtol=1e-15)
+
+
+def test_warm_native_exponential_diagonal_batch_keeps_exact_cli_values():
+    from sft_wick.workflow.cache import _use_memory_cache
+
+    for name in ("iso", "t_min_nonzero", "gamma_equals_inv_sigma_t"):
+        system = SYSTEMS[name]
+        cold = system.propagators(t_max=T_MAX).cache
+        with _use_memory_cache(lambda _operation, _spec, compute, _refresh: compute()):
+            warm = system.propagators(t_max=T_MAX).cache
+        assert warm._native_diagonal_c is warm.c_value_fn
+        # Include the finite-start boundary, mixed small/normal time regimes,
+        # noncontiguous time inputs and a tail past two 1024-row slices.
+        base = np.linspace(system.t_min, T_MAX, 4102)
+        t1, t2 = base[-2::-2], base[::-2]
+        pairs = (
+            (0.0, 0.5),
+            (np.array([0.0, 0.0]), np.array([0.3, 0.4])),
+            (np.zeros((1, 2)), np.array([[0.3, 0.4]])),
+            (np.linspace(0, 0.5, len(t1)), np.zeros((len(t1), 2))),
+        )
+        for x1, x2 in pairs:
+            want = cold.C_at_batch(t1, t2, x1, x2)
+            got = warm.C_at_batch(t1, t2, x1, x2)
+            assert got.shape == want.shape
+            assert got.flags.owndata
+            assert got.tobytes() == want.tobytes()
+        for cache in (cold, warm):
+            with pytest.raises(ValueError):
+                cache.C_at_batch(t1, t2, np.zeros((len(t1) + 1, 2)), np.ones((1, 2)))
+
+    # Preserve binary64 conversion before subtracting a nonzero time origin.
+    nonzero_origin = replace(SYSTEMS["iso"], t_min=0.1)
+    cold = nonzero_origin.propagators(t_max=T_MAX).cache
+    with _use_memory_cache(lambda _operation, _spec, compute, _refresh: compute()):
+        warm = nonzero_origin.propagators(t_max=T_MAX).cache
+    t1 = np.linspace(0.1, T_MAX, 1027, dtype=np.float32)
+    t2 = np.roll(t1, -1)
+    assert warm.C_at_batch(t1, t2, 0.0, 0.5).tobytes() == (
+        cold.C_at_batch(t1, t2, 0.0, 0.5).tobytes()
+    )
+
+
+def test_warm_temporal_reuse_is_exact_and_scoped_to_one_request(monkeypatch):
+    from contextvars import copy_context
+
+    from sft_wick import _propagator_lookup as lookup
+    from sft_wick.workflow.cache import _use_memory_cache
+
+    system = SYSTEMS["iso"]
+    cold = system.propagators(t_max=T_MAX).cache
+    with _use_memory_cache(lambda _operation, _spec, compute, _refresh: compute()):
+        warm = system.propagators(t_max=T_MAX).cache
+    original = lookup._exponential_temporal_column
+    calls = []
+
+    def observed(form, t1, t2):
+        calls.append(len(t1))
+        return original(form, t1, t2)
+
+    monkeypatch.setattr(lookup, "_exponential_temporal_column", observed)
+    monkeypatch.setattr(lookup, "crc32", lambda _buffer: 0)  # Force a key collision.
+    t1 = np.linspace(0.0, T_MAX, 32)
+    t2 = t1[::-1]
+    with lookup._reuse_warm_c_temporal():
+        inherited = copy_context()
+        first = warm.C_at_batch(t1, t2, 0.0, 0.5)
+        second = warm.C_at_batch(t1.copy(), t2.copy(), 0.0, 1.5)
+        assert calls == [32]
+        assert first.flags.owndata and first.flags.c_contiguous
+        assert second.tobytes() == cold.C_at_batch(t1, t2, 0.0, 1.5).tobytes()
+        changed = warm.C_at_batch(t1, t2 + 0.01, 0.0, 0.5)
+        assert changed.tobytes() == cold.C_at_batch(t1, t2 + 0.01, 0.0, 0.5).tobytes()
+        assert calls == [32, 32]
+    retired = inherited.run(lookup._WARM_C_TEMPORAL.get)
+    assert retired._bytes == 0 and retired._form is None and retired._scratch is None
+    repeated = inherited.run(warm.C_at_batch, t1, t2, 0.0, 0.5)
+    assert repeated.tobytes() == first.tobytes()
+    with lookup._reuse_warm_c_temporal():
+        assert warm.C_at_batch(t1, t2, 0.0, 0.5).tobytes() == first.tobytes()
+    assert calls == [32, 32, 32, 32]
+
+
+def test_warm_diagonal_bypass_does_not_admit_white_or_explicit_closed_forms(tmp_path):
+    from sft_wick.workflow.cache import _use_memory_cache
+
+    native = SYSTEMS["iso"]
+    options = (
+        (SYSTEMS["white_noise"], {}),
+        (native, {"diag_C": False}),
+        (native, {"c_closed_form": "ou_cse"}),
+        (native, {"c_closed_form": builtin_closed_form_for(native),
+                  "c_closed_form_vectorized": True}),
+    )
+    t1 = np.array([0.0, 1e-9, 0.4, 0.9, 2.0])
+    t2 = np.array([0.0, 0.2, 1.1, 0.7, 0.3])
+    for system, kwargs in options:
+        cold = system.propagators(t_max=T_MAX, **kwargs).cache
+        with _use_memory_cache(lambda _operation, _spec, compute, _refresh: compute()):
+            warm = system.propagators(t_max=T_MAX, **kwargs).cache
+        assert not hasattr(warm, "_native_diagonal_c")
+        assert warm.C_at_batch(t1, t2, 0.0, 0.5).tobytes() == (
+            cold.C_at_batch(t1, t2, 0.0, 0.5).tobytes()
+        )
+
+    with _use_memory_cache(lambda _operation, _spec, compute, _refresh: compute()):
+        native.propagators(t_max=T_MAX, cache_path=tmp_path)
+    loaded = native.propagators(t_max=T_MAX, cache_path=tmp_path).cache
+    assert not hasattr(loaded, "_native_diagonal_c")
+
+
+def test_warm_diagonal_dispatch_does_not_probe_subclass_attributes():
+    from sft_wick.evaluate import PropagatorCache
+
+    class CustomCache(PropagatorCache):
+        def __getattr__(self, name):
+            if name == "_native_diagonal_c":
+                raise AssertionError("custom cache must not be probed for a native marker")
+            raise AttributeError(name)
+
+    cold = SYSTEMS["iso"].propagators(t_max=T_MAX).cache
+    custom = CustomCache(cold.model, homogeneity=cold.homogeneity, c_value_fn=cold.c_value_fn)
+    custom._closed_form_vectorized = True
+    custom._closed_form_only = True
+    t1, t2 = np.array([0.0, 0.5]), np.array([0.3, 0.8])
+    assert custom.C_at_batch(t1, t2, 0.0, 0.2).tobytes() == (
+        cold.C_at_batch(t1, t2, 0.0, 0.2).tobytes()
+    )
 
 
 # --------------------------------------------------------------------- #

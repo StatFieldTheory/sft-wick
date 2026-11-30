@@ -741,9 +741,10 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "Propagator numerics",
         "built-in closed form vs Gauss-Legendre vs dblquad at the "
         "dispatch boundary cells (ridge, t→t_min, t_max, γ=1/σ_t, r=0, r_max, "
-        "per-component γ, t_min≠0, white noise); dispatcher choices",
-        "each method against the others; analytic stationary limit",
-        "1e-10 (GL) / 1e-8 (dblquad)",
+        "per-component γ, t_min≠0, white noise); dispatcher choices; "
+        "native warm diagonal batches across chunk boundaries and input layouts",
+        "each method against the others; analytic stationary limit; unchunked CLI covariance",
+        "1e-10 (GL) / 1e-8 (dblquad); exact batch parity",
     ),
     "tests/test_carma.py": (
         "Propagator numerics",
@@ -1703,7 +1704,8 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     "tests/test_workflow.py": (
         "Workflow and YAML",
         "System / Expansion / Propagators / SweepResult surface; end-to-end "
-        "vs the raw API; two-time sweeps; ordered, selective and batched diagrams",
+        "vs the raw API; two-time sweeps; ordered, selective and batched diagrams; "
+        "signed drift, noise and initial conditions in the system description",
         "raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings",
         "1e-6 for numerical values; exact diagram order and counts",
     ),
@@ -1857,10 +1859,26 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "with a code and a reason for a file YAML cannot read; "
         "validate, schema and --print-resolved; "
         "overrides of keys the file leaves out; SFT_WICK_STRICT=0; the "
-        "ConfigError / OverrideError types",
+        "ConfigError / OverrideError types; inline and trusted Python run records, "
+        "stale module caches, tampered inputs and results, coordinate preservation, "
+        "legacy replay and isolated reference checks",
         "the parsed config; an edited copy of the file; a real subprocess "
-        "for the exit status",
+        "for the exit status; an independent moment hierarchy and analytic formulas",
+        "exact for validation and replay; 1e-14 absolute for the analytic checks",
+    ),
+    "tests/test_workflow_serve.py": (
+        "Workflow and YAML",
+        "local JSON-RPC framing and peer credentials; owner-only socket paths; "
+        "RunRecord parity with changed couplings and rates; external hooks refused",
+        "a workflow executed through the CLI; credentials reported by the kernel",
         "exact",
+    ),
+    "tests/test_workflow_mcp.py": (
+        "Workflow and YAML",
+        "optional stdio tools, RunRecord shape and status, module hook rejection, "
+        "Linux socket refusal across threads and child processes",
+        "real MCP client, native workflow, an analytic linear moment and kernel errors",
+        "exact for records and requests; Monte Carlo tolerance for simulation",
     ),
     "tests/test_validate_run_parity.py": (
         "Workflow and YAML",
@@ -2350,10 +2368,12 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_version_compare.py": "exact_analytic",
     "tests/test_wick.py": "exact_analytic",
     "tests/test_workflow.py": "exact_analytic",
-    "tests/test_workflow_cli.py": "none",
+    "tests/test_workflow_cli.py": "independent_code",
     "tests/test_workflow_config.py": "self_consistency",
     "tests/test_workflow_corpora.py": "none",
     "tests/test_workflow_schema.py": "none",
+    "tests/test_workflow_serve.py": "self_consistency",
+    "tests/test_workflow_mcp.py": "exact_analytic",
     "tests/test_yaml_alias_expansion.py": "none",
     "tests/test_yaml_merge_limit.py": "none",
     "tests/test_yaml_spec_coverage.py": "exact_analytic",
