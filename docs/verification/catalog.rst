@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10495 tests** in 215 files (parametrised
+The suite has **10497 tests** in 215 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3199 tests in 84 files.*
+*3201 tests in 84 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1050,7 +1050,7 @@ Integrators
      - native ordered GL and the signed Brownian mean
      - exact analytic
      - exact NumPy bytes and 1e-13 relative XLA differences
-     - 12
+     - 14
      - 0
 
 Workflow and YAML

@@ -73,6 +73,8 @@ def _parameters(cache):
     if spatial_type not in (GaussianSpatial, ExponentialSpatial):
         raise ValueError("XLA WickIR GL requires a native Gaussian or exponential spatial envelope")
     model = cache.model
+    if type(cache) is PropagatorCache and model.c_initial is not None:
+        raise ValueError("Use ordered NumPy WickIR GL for propagated initial covariance")
     response = model.R_time
     gamma = np.asarray(covariance.gamma, dtype=float)
     count = model.n_components

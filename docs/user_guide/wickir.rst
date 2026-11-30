@@ -63,9 +63,9 @@ installed and binary64 enabled, ``sft_wick.jax.evaluate_wickir_gl(plan)``
 recomputes the propagator factors on the device. It supports native
 direct closed-form covariances with diagonal constant drift, exponential
 colored noise, Gaussian or exponential spatial envelopes, and constant
-dense white impulses. XLA refuses scales where its intermediate factors
-or weighted contributions could leave the supported binary64 range. Use
-the NumPy evaluator when that happens.
+dense white impulses. Use the NumPy evaluator for propagated initial
+covariance or when XLA rejects intermediate factors or weighted
+contributions outside its supported binary64 range.
 
 For a direct pure-colored covariance, a spatial sweep at a fixed time
 can reuse the collocated XLA integrals. Each diagram is rescaled by the

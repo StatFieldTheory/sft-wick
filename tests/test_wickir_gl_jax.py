@@ -106,6 +106,62 @@ def test_plan_rejects_out_of_range_literal_before_device_gather():
         _plan(system, [term], {"x": 0.0, "y": 0.1}, {}, chunk_size=None)
 
 
+def test_xla_refuses_propagated_initial_covariance(evaluate_xla):
+    from sft_wick.jax import evaluate_wickir_gl_positions
+
+    system = _model(
+        [0.4], np.zeros((1, 1, 1)), [[0.0]],
+        sw.ExponentialTemporal(lam=0.0, sigma_t=0.6), sw.GaussianSpatial(sigma_x=0.9),
+        t_min=0.0,
+    )
+    system = replace(system, initial_state=sw.InitialState(covariance=[[2.0]]))
+    term = DiagramTerm(
+        propagators=(Propagator("C", "a", "a", "x", "y"),),
+        coupling_sum=Rational(1, 1), rational_prefactor=Rational(1, 1),
+        integration_vars=(), summation_indices=(), n_response=0,
+    )
+    plan = _plan(
+        system, [term], {"x": 0.0, "y": 0.0}, {"a": 0},
+        chunk_size=None, t_final=1.0,
+    )
+    np.testing.assert_allclose(evaluate_numpy(plan), [2.0 * np.exp(-0.8)], rtol=1e-14)
+    with pytest.raises(ValueError, match="initial covariance"):
+        evaluate_xla(plan)
+    with pytest.raises(ValueError, match="initial covariance"):
+        evaluate_wickir_gl_positions(
+            [to_ir(term, t_min=0.0)], points=[{"x": 0.0, "y": 0.0}],
+            propagators=system.propagators(t_max=1.0, c_closed_form_only=True, progress=False),
+            couplings={}, components={"a": 0}, t_final=1.0,
+        )
+
+
+def test_xla_accepts_the_compact_native_closed_form_cache(evaluate_xla):
+    from sft_wick._core.direct import ClosedFormPropagators
+    from sft_wick.workflow.closed_forms import builtin_closed_form_for
+    from sft_wick.workflow.propagators import Propagators
+
+    system = _model(
+        [0.4], np.zeros((1, 1, 1)), [[0.0]],
+        sw.ExponentialTemporal(lam=0.31, sigma_t=0.6), sw.GaussianSpatial(sigma_x=0.9),
+    )
+    term = DiagramTerm(
+        propagators=(Propagator("C", "a", "a", "x", "y"),),
+        coupling_sum=Rational(1, 1), rational_prefactor=Rational(1, 1),
+        integration_vars=(), summation_indices=(), n_response=0,
+    )
+    plan = compile_wickir_gl(
+        [to_ir(term, t_min=system.t_min)],
+        propagators=Propagators(
+            ClosedFormPropagators(builtin_closed_form_for(system)),
+            homogeneity="isotropic", is_lazy=False,
+        ),
+        couplings={}, components={"a": 0}, positions={"x": 0.0, "y": 0.0}, t_final=1.0,
+    )
+    expected = evaluate_numpy(plan)
+    assert expected[0] > 0
+    np.testing.assert_allclose(evaluate_xla(plan), expected, rtol=1e-12, atol=0.0)
+
+
 def test_xla_matches_physical_gl_rows_through_order_four(evaluate_xla):
     f = np.array([[[0.30, -0.25], [0.10, 0.20]], [[-0.15, 0.35], [0.40, -0.20]]])
     system = _model(
