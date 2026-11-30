@@ -775,7 +775,7 @@ def compute_moment(
         from the symbolic term count, and explains skipped value checks.
 
     Raises:
-        CertificateError: A check failed. The exception carries all rows and failures.
+        sft_wick.CertificateError: A check failed. The exception carries all rows and failures.
         ValueError: Invalid target, routing, component or observable for the selected mode.
         TypeError: If ``certify`` is not a bool.
     """
@@ -1077,7 +1077,7 @@ def compute_moment_numerical(
             or an empty observable under certification.
         TypeError: If ``certify`` is not a bool.
         ImportError: If the explicitly selected pynauty backend is unavailable.
-        CertificateError: A completed check failed; the exception carries
+        sft_wick.CertificateError: A completed check failed; the exception carries
             the certificate and its failures.
     """
     validate_target(target, observable)

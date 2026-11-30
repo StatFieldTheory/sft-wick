@@ -480,8 +480,11 @@ Both ``Expansion.evaluate`` and ``Expansion.sweep`` accept an
 Time-dependent linear operator
 ------------------------------
 
-:class:`~sft_wick.workflow.DiagonalA` accepts either a list of N
-floats (constant γ) or a callable ``γ(t) → np.ndarray(shape=(N,))``:
+:class:`~sft_wick.workflow.specs.DiagonalA` accepts a static scalar or
+zero-dimensional array for a common rate, and a sequence for per-component
+rates. Pointwise response and covariance evaluation requires exactly
+representable binary64 static rates. For time-dependent rates, pass a
+callable ``γ(t) → np.ndarray(shape=(N,))``:
 
 .. code-block:: python
 
@@ -1317,7 +1320,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      iso_R:             null     # null = inferred from the linear operator; true = also strip indices
      iso_C:             false    # true needs C_ab = δ_ab c (contributes c; raises otherwise)
      cache_path:        null     # optional dir/file for joblib expansion cache
-     n_jobs:            1        # parallel diagrams per grid point (>1 forbids sweep.n_jobs>1)
+     n_jobs:            1        # parallel diagrams per grid point (leave sweep.n_jobs at 1)
 
    # ============================================================
    # propagators: C-cache build
@@ -1418,7 +1421,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      contraction_max_bytes:     67108864  # workspace budget of einsum / factorized (64 MiB)
 
      n_jobs:           1               # parallel over grid points
-                                       # (mutually exclusive with expand.n_jobs > 1)
+                                       # (leave expand.n_jobs at 1 when parallel)
      executor:         loky            # 'loky' | 'threads'
 
    # ============================================================
@@ -1616,7 +1619,7 @@ Section reference: ``expand``
    * - ``n_jobs``
      - ``int``
      - ``1``
-     - Parallelise over diagrams within each grid point (mutually exclusive with ``sweep.n_jobs > 1``)
+     - Parallelise over diagrams within each grid point. Leave ``sweep.n_jobs`` at 1 when parallel.
    * - ``target``
      - ``str``
      - ``"moment"``
@@ -1939,7 +1942,7 @@ Section reference: ``sweep``
    * - ``n_jobs``
      - ``int``
      - ``1``
-     - Parallelise across grid points (``-1`` = all cores). Mutually exclusive with ``expand.n_jobs > 1``
+     - Parallelise across grid points (``-1`` = all cores). Leave ``expand.n_jobs`` at 1 when parallel.
    * - ``executor``
      - ``"loky"`` or ``"threads"``
      - ``"loky"``

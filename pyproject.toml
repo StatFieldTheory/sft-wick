@@ -94,6 +94,7 @@ docs = [
     "sphinx-copybutton>=0.5",
     "nbsphinx>=0.9",
     "ipykernel",
+    "jax>=0.5.3",
 ]
 
 [tool.hatch.build.targets.wheel]

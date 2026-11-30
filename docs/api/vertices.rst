@@ -2,7 +2,10 @@
 =======================================================
 
 .. automodule:: sft_wick.vertices
-   :members:
-   :undoc-members:
-   :show-inheritance:
-   :member-order: bysource
+   :no-members:
+
+.. autoclass:: sft_wick.vertices.Vertex
+
+.. autoclass:: sft_wick.vertices.VertexInstance
+
+.. autofunction:: sft_wick.vertices.all_operators

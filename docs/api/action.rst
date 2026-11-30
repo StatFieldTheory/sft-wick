@@ -2,7 +2,6 @@
 =========================================
 
 .. automodule:: sft_wick.action
-   :members:
-   :undoc-members:
-   :show-inheritance:
-   :member-order: bysource
+   :no-members:
+
+.. autoclass:: sft_wick.action.Action

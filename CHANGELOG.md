@@ -12,8 +12,9 @@ installs and reports numerical drift. `System.describe()` and
 `sft-wick serve` runs a local owner-only Unix-socket JSON-RPC warm service
 keyed by content identity (`hash_spec` and propagator identity), matching CLI
 byte-for-byte. The optional `sft-wick[mcp]` extra (`sft-wick-mcp`) exposes
-the warm service over stdio MCP tools without importing `mcp` on normal
-`sft_wick` or CLI startup.
+the same workflow engine through stdio MCP tools. It runs in its own process
+and needs no separate socket server. Normal `sft_wick` and CLI startup do
+not import `mcp`.
 
 ### Added: WickIR execution, XLA/JAX lowering and free-threaded sweeps
 
@@ -28,9 +29,10 @@ Python builds.
 
 ### Added: tabulated propagators, emulator and uncertainty quantification
 
-`TabulatedR` and `TabulatedC` (`linear.type: tabulated` in YAML) wrap
-pre-computed response and covariance grids with content-addressed SHA-256
-identities. `MomentPolynomialEmulator` (`sft_wick.emulator`) fits Chebyshev
+`TabulatedR` and `TabulatedC` wrap pre-computed response and covariance grids
+with content-addressed SHA-256 identities. In YAML use
+`system.linear.type: tabulated` for the response and `propagators.c_table`
+for the covariance. `MomentPolynomialEmulator` (`sft_wick.emulator`) fits Chebyshev
 coefficients over shape parameters with out-of-box rejection and JAX
 evaluation. `sft_wick.uq` provides `TruncationModel` / `PadeTruncationModel`
 error budgets (`ErrorBudget`), `EstimatorCovariance`, and `fisher`.
@@ -38,9 +40,10 @@ error budgets (`ErrorBudget`), `EstimatorCovariance`, and `fisher`.
 ### Added: self-energy targets, series diagnostics, TCL resummation and certified bounds
 
 - `System.expand` supports `target="self_energy"` and `target="skeleton"` as
-  well as `max_noise_power` weak-noise grading, plus scalar fourth-order and
-  evaluated self-energy grid exports (`sft_wick.ext.amputation`,
-  `sft_wick.ext.kernel_targets`).
+  well as `max_noise_power` weak-noise grading. Selection and amputation live
+  in `sft_wick.ext.kernel_targets` and `sft_wick.ext.amputation`. Use
+  `sft_wick.ext.self_energy` for scalar fourth-order kernels and evaluated
+  self-energy grids.
 - `sft_wick.resum` provides series diagnostics (`domb_sykes`,
   `optimal_truncation`, `borel_pade`) and variational/OPT selectors
   (`hartree_shift`, `select_fac`, `select_pms`).
@@ -78,7 +81,9 @@ binary64 samples and issues a `RuntimeWarning`.
 
 ### Changed: static damping rates of `DiagonalA`
 
-- **Breaking.** Static rates must be exactly representable in binary64.
+- **Breaking.** Pointwise response and covariance evaluation requires static
+  rates exactly representable in binary64. Structural calculations such as
+  `path_fisher` can preserve exact rates.
   `Fraction(1, 3)`, `Decimal("0.1")` and integers above `2**53` that binary64
   cannot hold raise `ValueError`; they used to be rounded. A scalar of
   another numeric library (`sympy.Float`, `mpmath.mpf`) is read through
@@ -184,7 +189,9 @@ deliberate unchecked interpolation.
 With no complete spatial grid, the default evaluates a built-in closed
 form directly. An explicitly vectorised user closed form also takes
 this path. Set `c_closed_form_only: false` for interpolation or
-`c_closed_form_only: true` to request direct lookup explicitly.
+`c_closed_form_only: true` to request direct lookup explicitly. To reproduce
+unchecked interpolation from an older release, also set `table_rtol: null`
+(`table_rtol=None` in Python).
 
 For the demo 1 OU kernel with a 60-node table up to time 100, the
 equal-time C at time 0.35 and separation 0.5 moves from

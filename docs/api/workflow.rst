@@ -62,8 +62,27 @@ Specification objects
    :show-inheritance:
    :member-order: bysource
 
-.. autoclass:: sft_wick.workflow._tabulated_covariance.TabulatedC
+.. autoclass:: sft_wick.workflow.TabulatedC
    :members: digest, diagonal, t_grid
+
+.. autoclass:: sft_wick.workflow.InitialState
+
+.. autoclass:: sft_wick.workflow.GroupedVertex
+
+.. autofunction:: sft_wick.workflow.ColouredMultiplicativeNoise
+
+.. autoclass:: sft_wick.workflow.KramersMoyalVertex
+
+Markov embedding
+----------------
+
+.. autoclass:: sft_wick.workflow.EmbeddedProcess
+
+.. autoclass:: sft_wick.workflow.PronyMemory
+
+.. autoclass:: sft_wick.workflow.ErlangDelay
+
+.. autofunction:: sft_wick.workflow.embed_system
 
 Expansion
 ---------

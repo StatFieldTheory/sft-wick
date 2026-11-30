@@ -2,7 +2,8 @@
 =========================================
 
 .. automodule:: sft_wick._util
-   :members:
-   :undoc-members:
-   :show-inheritance:
-   :member-order: bysource
+   :no-members:
+
+.. autofunction:: sft_wick._util.double_factorial
+
+.. autofunction:: sft_wick._util.require_bool

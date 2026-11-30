@@ -43,8 +43,8 @@ Key Features
   response :math:`R` as dashed red arrows).
 - **LaTeX output**: every expression renders to publication-ready LaTeX,
   with configurable propagator names.
-- **Numerical evaluation**: QMC with causal simplex mapping and
-  :math:`1/\sqrt{N}` convergence, tensor-product Gauss-Legendre, and
+- **Numerical evaluation**: scrambled Sobol QMC with causal simplex mapping,
+  tensor-product Gauss-Legendre, and
   adaptive quadrature; separable / rotational / general spatial
   homogeneity modes; optional closed-form C bypass.
 - **Matrix-valued R and off-diagonal C**: every integrator evaluates
@@ -186,6 +186,7 @@ pairings, canonical forms, custom simplification), see
    :caption: Contents
 
    installation
+   package_structure
    theory/index
    getting_started
    user_guide/index
@@ -195,7 +196,8 @@ pairings, canonical forms, custom simplification), see
    verification/diagram_hierarchy
    verification/mutation
    verification/parent_gate
-   verification/release_drift
+   Release drift 0.7.0 to 0.8.0 <verification/v080/release_drift>
+   Release drift 0.6.1 to 0.7.0 <verification/release_drift>
    verification/catalog
    api/index
    citing

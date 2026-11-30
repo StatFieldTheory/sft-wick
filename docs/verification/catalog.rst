@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10522 tests** in 217 files (parametrised
+The suite has **10523 tests** in 217 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -1056,7 +1056,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2896 tests in 56 files.*
+*2897 tests in 56 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1154,11 +1154,11 @@ Workflow and YAML
      - 39
      - 3
    * - ``test_generated_docs_in_sync.py``
-     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows
-     - the generator's own source, parsed; independent recomputation from budget.npz and an analytical Brownian integral
+     - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel. The published drift ledgers match their inputs and numerical rows
+     - the generator's own source, parsed; independent recomputation from budget.npz, an analytical Brownian integral and independent OU integrals
      - exact analytic
      - exact / displayed precision
-     - 6
+     - 7
      - 0
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle

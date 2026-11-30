@@ -91,8 +91,9 @@ reference or leaves its direction unresolved. A stochastic error estimate
 is insufficient to establish the direction of a QMC redraw. In the
 report, ``measured_classification`` records the old-to-new comparison,
 and ``reference_verdict`` records what the independent reference establishes.
-The :doc:`published ledger </verification/release_drift>` shows a historical
-example. Each row can be identified by its case and physical coordinates.
+The published ledgers for :doc:`0.7.0 to 0.8.0 </verification/v080/release_drift>`
+and :doc:`0.6.1 to 0.7.0 </verification/release_drift>` identify each row by its
+case and physical coordinates.
 
 For a reference with a known absolute error, set ``reference_atol``.
 If both numerical paths have certified absolute error bounds, add

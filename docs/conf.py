@@ -63,6 +63,8 @@ exclude_patterns = ["_build", "**.ipynb_checkpoints", "research", "**/research"]
 
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
+# Public aliases can share one implementation module but use distinct anchors.
+viewcode_follow_imported_members = False
 autodoc_default_options = {
     "members": True,
     "undoc-members": True,

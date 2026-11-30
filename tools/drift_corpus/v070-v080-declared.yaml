@@ -1,0 +1,13 @@
+changes:
+  - case: demo1-default-c
+    where: {order: 0}
+    kind: moved
+    reason: Evaluate the exponential-noise closed form directly instead of interpolating a coarse time table.
+  - case: demo1-default-c
+    where: {order: 2}
+    kind: moved
+    reason: Fixed GL8 uses the direct covariance at each node instead of the coarse time table.
+  - case: gaussian-default-c
+    where: {order: 0}
+    kind: moved
+    reason: Use the Gaussian-noise closed form at the observation time instead of an interpolated covariance table.

@@ -2146,9 +2146,9 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "table 1 and its order-1 diagrams, demo 3's diagram README) still "
         "holds the text its generator would write; demo 2's interpretation "
         "quotes the current quadrature errors and residual statistics; "
-        "its diagonal figure includes every listed nonzero channel. The published drift ledger matches its inputs and numerical rows",
+        "its diagonal figure includes every listed nonzero channel. The published drift ledgers match their inputs and numerical rows",
         "the generator's own source, parsed; independent recomputation "
-        "from budget.npz and an analytical Brownian integral",
+        "from budget.npz, an analytical Brownian integral and independent OU integrals",
         "exact / displayed precision",
     ),
 }

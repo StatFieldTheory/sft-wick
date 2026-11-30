@@ -31,9 +31,9 @@ cd sft-wick
 pip install -e ".[dev]"
 ```
 
-Dependencies: `numpy`, `scipy`, `networkx`, `matplotlib`, `pandas`, `pyyaml`, `tabulate`, `joblib`. Optional: `pip install "sft-wick[progress]"` adds `tqdm` progress bars (plain stderr lines are printed without it). `pip install "sft-wick[nauty]"` adds `pynauty`, which `compute_moment_numerical` then uses to canonicalise topologies; without it a built-in canonicaliser gives the same classes and the same terms. pynauty is licensed GPLv3+ and has a wheel only for CPython 3.12 on Linux x86_64, so on other platforms pip builds it from source, which needs a C compiler. The `parallel` extra is kept for compatibility with older install commands. For development: `pytest`, `pytest-cov`, `pytest-xdist`.
+Dependencies include `numpy`, `scipy`, `networkx`, `matplotlib`, `pandas`, `pyyaml`, `tabulate`, `joblib`, and `typing_extensions` on Python 3.10–3.12. See [installation](https://sft-wick.readthedocs.io/en/latest/installation.html) for version bounds and extras for JAX, MCP, Arb, SymPy, progress bars, and pynauty. The `parallel` extra remains available for compatibility.
 
-The install also registers a CLI entry point:
+The install registers `sft-wick` for workflows and `sft-wick-mcp` for the optional MCP server. Starting the MCP server requires the `mcp` extra.
 
 ```bash
 sft-wick run config.yaml         # execute a full YAML-configured workflow
@@ -49,7 +49,7 @@ the physics requires Python-level control.
 
 | Layer | Entry point | Use when |
 |---|---|---|
-| **L2: YAML + CLI** ✨ | `sft-wick run config.yaml` | **Default choice.** Reproducible, shareable, diff-able; no Python code at the call site; runs identically on a laptop or a cluster; `--override` lets you scan parameters from the shell. |
+| **L2: YAML + CLI** ✨ | `sft-wick run config.yaml` | **Default choice.** Share YAML inputs, scan parameters with `--override`, and use `sft-wick verify` to compare recorded results across installations. |
 | **L1: Python workflow** | `System`, `Expansion`, `Propagators`, `SweepResult` | You need to script custom pre/post-processing around the sweep, or compose multiple systems programmatically. |
 | **L0: raw symbolic** | `compute_moment`, `Field`, `Vertex`, `Action`, `PropagatorCache`, `DiagramIntegrand` | You need fine-grained control over pairings, canonical forms, or custom simplifications. Research into the symbolic machinery. |
 
@@ -420,7 +420,7 @@ action = Action(vertices=[v])
 obs = [phi('x'), phi('y')]
 result = compute_moment(obs, action, order=1)
 print(result.order(1).to_latex())
-# ∫ dy₀ (-g) [R(x, y₀) C(y, y₀) + R(y, y₀) C(x, y₀) + R(y₀, y₀) C(x, y)]
+# ∫ dy₀ (i g) [R(x, y₀) C(y, y₀) + R(y, y₀) C(x, y₀)]
 ```
 
 ### Multi-Component Four-Point Function
@@ -656,7 +656,8 @@ See `docs/verification/index.rst` for the per-phase test matrix, tolerances, and
 
 | Path | Contents |
 |------|----------|
-| `src/sft_wick/` | Package source: diagram enumeration, propagators, numerical evaluation, drawing, and the `workflow/` high-level API + CLI |
+| `src/sft_wick/` | Wheel contents. `workflow/` provides the model API, YAML, CLI and run records. `_core/` holds internal implementation behind the public imports. `ext/` holds lazy extensions. `ir.py`, `jax/`, `emulator.py`, `uq/` and `mcp/` provide interchange, optional lowering, inference and local tools. |
+| `validation/` | Standalone verification tools in the repository and source distribution, including the NumPy WickIR evaluator at `wickir_eval/` |
 | `examples/` | Worked examples: `demo1/` (Gaussian noise), `demo2/` (non-Gaussian, non-zero κ³), `demo3/` (filtered Poisson shot noise), `demo4/` (compound-Poisson noise asymmetric in points and components), `demo5/` (white noise on every integrator; multiplicative noise at L0 and L1, Itô and Stratonovich), `demo6/` (repeated and static non-local vertices, cubic plus quartic drift), `demo7/` (observables in space, angle and time), `demo8/` (time-dependent coefficients and non-exponential dynamics), `reference/` (`ito_moments.py`, the exact Itô moment hierarchy demos 4-8 are checked against; `hormander_moments.py`, the same hierarchy from the vector fields as written, for demo 5's multiplicative noise; `decaying_drift.py`, the reference behind `tests/test_local_callable_coupling.py`), and tutorial notebooks |
 | `tests/` | pytest suite (eight deductive phases) |
 | `docs/` | Sphinx documentation (ReadTheDocs source) |

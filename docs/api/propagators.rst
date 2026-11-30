@@ -2,7 +2,10 @@
 =========================================================
 
 .. automodule:: sft_wick.propagators
-   :members:
-   :undoc-members:
-   :show-inheritance:
-   :member-order: bysource
+   :no-members:
+
+.. autofunction:: sft_wick.propagators.contract_pair
+
+.. autofunction:: sft_wick.propagators.propagator
+
+.. autofunction:: sft_wick.propagators.r_vanishes

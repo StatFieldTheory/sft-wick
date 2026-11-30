@@ -605,10 +605,9 @@ class LinearOp:
 class DiagonalA(LinearOp):
     """Diagonal linear operator ``A_{ab} = −γ_a δ_{ab}``.
 
-    Two calling conventions for ``gamma``:
-
     **Static** (constant decay rates):
-        ``gamma`` is a length-N sequence of floats.
+        Pass a scalar or 0-D array for one common rate, or a length-N sequence.
+        Pointwise response and covariance require exactly representable binary64 rates.
 
         ``R_{aa}(t_1, t_2) = Θ(t_1 - t_2) · exp(-γ_a (t_1 - t_2))``
 
@@ -631,7 +630,7 @@ class DiagonalA(LinearOp):
         :class:`ExplicitR` with your own R callable.
 
     Args:
-        gamma: length-N sequence OR a callable ``γ(t) -> array(N)``.
+        gamma: Static rate, sequence of rates or callable ``γ(t) -> array(N)``.
         t_max_cache: Upper bound of the Γ-spline grid, **only used
             in the callable case**.  Beyond it the spline would
             extrapolate, so :meth:`System.propagators` refuses a

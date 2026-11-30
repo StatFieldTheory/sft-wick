@@ -4,6 +4,37 @@ These cases compare local release artifacts with the same input and runtime.
 Run the commands from the repository root using an environment with the
 current `sft-wick compare-versions` command.
 
+## Default covariance routing, v0.7.0 to v0.8.0
+
+The [published ledger](../../docs/verification/v080/release_drift.json)
+compares the released v0.7.0 wheel and the v0.8.0 release-candidate wheel. It covers two Demo 1
+orders that use direct exponential-noise covariance, one Gaussian-noise
+variance that uses the new closed form, and six unchanged Brownian controls.
+The independent reference calculation is in `v080/reference.py`. The fixed
+GL8 Demo 1 result tests the effect of changing covariance lookup at fixed
+order, while the reference integrates the order-two coefficient adaptively.
+Use the runtime versions and wheels identified in the JSON to reproduce it.
+The candidate wheel was built with Hatchling 1.33.0 and
+``SOURCE_DATE_EPOCH=1796069259``. The recorded hash identifies those measured
+wheel bytes, including their package metadata.
+
+```sh
+drift_run=$(mktemp -d)
+python tools/drift_corpus/v080/reference.py
+sft-wick compare-versions tools/drift_corpus/v070-v080.yaml \
+  --baseline /path/to/sft_wick-0.7.0-py3-none-any.whl \
+  --candidate /path/to/sft_wick-0.8.0-py3-none-any.whl \
+  --declared tools/drift_corpus/v070-v080-declared.yaml \
+  --references tools/drift_corpus/v070-v080-references.yaml \
+  --gate default-change --json "$drift_run/v070-v080.json"
+python tools/release_ledger.py "$drift_run/v070-v080.json" \
+  --output-dir docs/verification/v080 --check
+```
+
+This numerical gate covers selected rows that both releases can run. New
+inputs with no baseline syntax and deliberate refusals such as a failed
+coarse-table tolerance check have dedicated workflow tests.
+
 ## Pinned external time, v0.6.1 to v0.7.0
 
 Use the released v0.6.1 wheel and a source archive of v0.7.0. The expected

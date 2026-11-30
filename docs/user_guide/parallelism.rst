@@ -28,8 +28,11 @@ Layer                                       YAML knob                      What 
                                                                           long
 ==========================================  ============================  =========================
 
-All four layers use ``joblib.Parallel(backend='loky')``.  Each defaults
-to ``1`` (sequential).  ``-1`` means *all CPU cores*.
+The process backend is ``joblib.Parallel(backend='loky')``. Each layer
+defaults to one job (sequential). ``-1`` uses all available CPU cores.
+On free-threaded Python with the GIL disabled, a supported static sweep can
+opt in to ``sweep.executor: threads``. See the execution options in
+:doc:`workflow` for the model and cache restrictions.
 
 Choosing where to parallelise
 -----------------------------
@@ -54,7 +57,7 @@ cannot itself open another pool.  The library enforces this by raising
 
 .. code-block:: text
 
-    expand.n_jobs > 1   AND   sweep.n_jobs > 1     -> ValueError
+    expand.n_jobs != 1   AND   sweep.n_jobs != 1     -> ValueError
 
 For the L1 × {L2, L3} combination there is **no error** because the
 guard is automatic: when the C-table goes into lazy mode (``r_max`` /
@@ -76,7 +79,7 @@ yields ``N**2`` total threads, leading to lock contention and a slowdown
 *worse* than running serially.
 
 **Always set the following before invoking sft-wick with any
-``n_jobs > 1``:**
+``n_jobs != 1``:**
 
 .. code-block:: bash
 

@@ -28,7 +28,8 @@ resummation, reproducible run records, warm service, and optional MCP.*
   ``sft_wick.jax`` XLA lowering, and ``executor="threads"`` for
   free-threaded Python.
 - **Tabulated propagators, emulator and UQ**: ``TabulatedR`` and
-  ``TabulatedC`` (``linear.type: tabulated`` in YAML),
+  ``TabulatedC`` (``system.linear.type: tabulated`` and
+  ``propagators.c_table`` in YAML, respectively),
   ``MomentPolynomialEmulator`` (``sft_wick.emulator``), and
   ``sft_wick.uq`` (``TruncationModel``, ``PadeTruncationModel``,
   ``ErrorBudget``, ``EstimatorCovariance``, ``fisher``).
@@ -48,10 +49,23 @@ resummation, reproducible run records, warm service, and optional MCP.*
   canonicaliser alongside optional ``sft-wick[nauty]``, count/value
   certificates, calibrated GL/QMC error bars, auto-oracle fuzzer, mutation
   harness, and release drift ledger.
-- **Breaking changes on ``DiagonalA``**: static rates must be exact in
-  binary64, only identical rates lower to a scalar response, and built-in
-  closed-form covariance applies only to the base classes unless subclassed
-  explicitly.
+- **Breaking changes on ``DiagonalA``**: pointwise response and covariance
+  evaluation requires static rates exactly representable in binary64. Only
+  identical rates lower to a scalar response. Subclasses of the supported
+  model specifications can supply their own closed-form covariance.
+- **Breaking changes to the expansion API**: remove ``ito=`` from Python
+  calls and ``expand.ito`` from YAML. The engine uses Itô contractions. For a
+  Stratonovich model, use ``MultiplicativeImpulse(interpretation="stratonovich")``.
+  Use keywords for arguments after ``order`` in ``compute_moment`` and
+  ``compute_moment_numerical`` and after ``operators`` in ``wick_contract``.
+  Remove the former ``coupling_values`` and ``fixed_indices`` inputs to
+  ``compute_moment_numerical``.
+- **Covariance defaults**: a built-in or explicitly vectorised user closed
+  form is evaluated directly when no complete spatial grid is requested. To
+  reproduce older unchecked
+  interpolation, set both ``c_closed_form_only: false`` and ``table_rtol: null``
+  in the YAML ``propagators`` section. See the :doc:`verification/v080/release_drift`
+  for measured changes.
 
 
 Version 0.7.0 (2026-10-29)

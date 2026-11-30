@@ -13,6 +13,7 @@ Requirements
 - `PyYAML <https://pyyaml.org/>`_ >= 6.0
 - `tabulate <https://pypi.org/project/tabulate/>`_ >= 0.9
 - `joblib <https://joblib.readthedocs.io/>`_ >= 1.3
+- ``typing_extensions`` >= 4.9 on Python 3.10–3.12
 
 
 Install from PyPI
@@ -24,8 +25,8 @@ The recommended way to install ``sft-wick`` is from PyPI:
 
    pip install sft-wick
 
-This pulls in all runtime dependencies and registers the ``sft-wick``
-command-line entry point.
+This installs the default dependencies and registers ``sft-wick`` and
+``sft-wick-mcp``. To start the MCP server, install the ``mcp`` extra.
 
 
 Install from Source
@@ -73,7 +74,7 @@ remains lightweight:
 - ``sft-wick[jax]``: JAX/XLA lowering and compiled WickIR Gauss–Legendre
   evaluation (``sft_wick.jax``).
 - ``sft-wick[mcp]``: stdio Model Context Protocol server (``sft-wick-mcp``)
-  layered over the local warm service.
+  using the warm workflow engine in-process.
 - ``sft-wick[arb]``: ball-arithmetic certified moments and Gauss–Legendre
   error envelopes via ``python-flint``.
 - ``sft-wick[cas]``: SymPy conversion for WickIR records.

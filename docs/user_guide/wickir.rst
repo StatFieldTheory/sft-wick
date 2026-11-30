@@ -30,6 +30,16 @@ denote unspecified provenance. Pass the flags used at expansion time to
 document an override. Numerical R and C kernels and coupling values are
 bound by the caller.
 
+Standalone verification
+-----------------------
+
+The source distribution and repository include ``validation/wickir_eval/``,
+an independent implementation that checks WickIR structure and can replay
+supported quadrature records using NumPy. It checks the structural report
+before replay. Grouped or delayed v1.1 records are outside its supported
+scope. The installed wheel supplies the transport API and the numerical
+plans below.
+
 Point-bound Gauss–Legendre plans
 --------------------------------
 

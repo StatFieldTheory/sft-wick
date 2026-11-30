@@ -205,11 +205,11 @@ changes the symbolic output only; integrated numbers always carry the phase.
 .. code-block:: python
 
    # Disable to get raw R propagators:
-   result = compute_moment(obs, action, order=1, response_phase=False)
+   result_raw = compute_moment(obs, action, order=1, response_phase=False)
 
    # Or apply the phase manually:
    from sft_wick import apply_response_phase
-   phased = apply_response_phase(raw_expr)
+   phased = apply_response_phase(result_raw.order(1))
 
 **Diagram-based collection** (``collect_topology=True``): terms whose
 Feynman diagrams are isomorphic (under dummy-variable relabeling and

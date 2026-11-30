@@ -1,7 +1,8 @@
 User Guide
 ==========
 
-Detailed coverage of every feature in **sft-wick**, organised by topic.
+Workflows and numerical methods organised by topic. See :doc:`../api/index`
+for the Python interface.
 
 .. toctree::
    :maxdepth: 2

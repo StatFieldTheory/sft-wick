@@ -1,0 +1,61 @@
+expand:
+  observable:
+  - phi_a(x)
+  - phi_b(y)
+  orders:
+  - 0
+  - 2
+output: []
+propagators:
+  c_closed_form: auto
+  n_grid_t: 60
+  t_max: 100.0
+sweep:
+  component_pairs:
+  - - 0
+    - 0
+  integrate_over: null
+  method: gauss_legendre
+  n_gauss: 8
+  n_jobs: 1
+  orders:
+  - 0
+  - 2
+  positions_grid:
+    x:
+    - 0.0
+    y:
+    - 0.5
+  t_final_grid:
+  - 0.35
+system:
+  field:
+    n_components: 2
+    name: phi
+  linear:
+    gamma:
+    - 1.0
+    - 1.0
+    type: diagonal
+  noise:
+    kappa2:
+      spatial:
+        sigma_x: 1.0
+        type: exponential
+      temporal:
+        lam: 0.05
+        sigma_t: 0.3
+        type: exponential
+      type: separable_translation
+    sigma2: null
+  vertices:
+  - coupling:
+    - - - 0.0
+        - 0.0
+      - - 0.0
+        - 1.0
+    - - - 0.0
+        - 0.5
+      - - 0.5
+        - 0.0
+    name: F

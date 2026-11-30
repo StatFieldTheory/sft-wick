@@ -13,7 +13,7 @@ Four-Point Function with Component Indices
 
 .. code-block:: python
 
-   from sft_wick import Field, Action, compute_moment, reset_uid_counter
+   from sft_wick import Action, Field, Vertex, compute_moment, reset_uid_counter
 
    reset_uid_counter()
    phi = Field('phi', 'physical', n_components=3)

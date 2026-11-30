@@ -143,8 +143,9 @@ def test_wickir_preserves_subnormal_separation_before_device_rounding(backend):
 
     actual, slope = run(physical, width)
     expected, normalized_slope = run(normalized, 1.0)
-    assert actual == pytest.approx(expected, rel=1e-14, abs=0.0)
-    assert slope * width == pytest.approx(normalized_slope, rel=1e-14, abs=0.0)
+    # Compare host scalars so pytest does not access JAX's unsupported .flat.
+    assert float(actual) == pytest.approx(float(expected), rel=1e-14, abs=0.0)
+    assert float(slope * width) == pytest.approx(float(normalized_slope), rel=1e-14, abs=0.0)
 
 
 def test_colored_ou_resonant_variance_is_invariant_to_clock_units(backend):

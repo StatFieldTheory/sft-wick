@@ -242,3 +242,53 @@ def test_release_ledger_uses_the_recorded_inputs_and_values():
                and row["coordinates"]["t_y"] == 0.65)
     qmc["candidate_error_estimate"] = 8.0
     assert tool["render"](ledger) != published
+
+
+def test_v080_release_ledger_covers_changed_covariances_and_controls():
+    import hashlib
+    import json
+    import runpy
+
+    tool = runpy.run_path(str(REPO / "tools/release_ledger.py"))
+    docs = REPO / "docs/verification"
+    old_ledger = json.loads((docs / "release_drift.json").read_text())
+    release_dir = docs / "v080"
+    ledger = json.loads((release_dir / "release_drift.json").read_text())
+    assert tool["render"](ledger) == (release_dir / "release_drift.rst").read_text()
+    assert ledger["ok"] and ledger["gate"] == "default-change"
+    assert (ledger["baseline"]["version"], ledger["candidate"]["version"]) == ("0.7.0", "0.8.0")
+    assert ledger["baseline"]["kind"] == ledger["candidate"]["kind"] == "wheel"
+
+    inputs = REPO / "tools/drift_corpus"
+    required = {"v070-v080.yaml", "v070-v080-declared.yaml", "v070-v080-references.yaml",
+                "v080/reference.py", "v080/demo1-default.yaml", "v080/gaussian-default.yaml",
+                "brownian/gl.yaml", "brownian/qmc.yaml", "brownian/nquad.yaml"}
+    assert ledger["input_sha256"].keys() == required
+    for name, digest in ledger["input_sha256"].items():
+        assert hashlib.sha256((inputs / name).read_bytes()).hexdigest() == digest, name
+
+    reference = runpy.run_path(str(inputs / "v080/reference.py"))
+    demo0, demo2 = reference["demo1_reference"]()
+    changed = {("demo1-default-c", 0): demo0, ("demo1-default-c", 2): demo2,
+               ("gaussian-default-c", 0): reference["gaussian_reference"]()}
+    controls = {(row["case"], row["coordinates"]["t_y"]): row["reference"]["value"]
+                for row in old_ledger["rows"]}
+    assert len(ledger["rows"]) == len(changed) + len(controls)
+    for row in ledger["rows"]:
+        case, coordinates = row["case"], row["coordinates"]
+        if case.startswith("brownian-"):
+            assert row["reference"]["value"] == controls.pop((case, coordinates["t_y"]))
+            assert row["classification"] == "bitwise"
+            assert row["baseline"].hex() == row["candidate"].hex()
+            assert row["baseline_error_estimate"].hex() == row["candidate_error_estimate"].hex()
+        else:
+            expected = changed.pop((case, coordinates["order"]))
+            assert row["reference"]["value"] == pytest.approx(expected, rel=2e-14, abs=0.0)
+            assert row["classification"] == "moved"
+            assert row["reference_verdict"] == "toward reference"
+            declaration = ledger["declarations"][row["declaration"]]
+            assert declaration["case"] == case and declaration["kind"] == "moved"
+            for side in ("baseline", "candidate"):
+                assert row[f"{side}_abs_error"] == abs(row[side] - row["reference"]["value"])
+            assert row["candidate_abs_error"] < row["baseline_abs_error"]
+    assert not changed and not controls

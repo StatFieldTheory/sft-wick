@@ -19,8 +19,8 @@ The two layers cover different things.  The deductive suite checks the
 machinery *per step*; the demos check the output against physics on
 non-trivial problems.
 
-Overview: why deductive tests prove correctness
-------------------------------------------------
+What the deductive suite checks
+-------------------------------
 
 Most scientific software is validated **inductively**: run it on a
 case where the expected answer is known (comparison to simulation, a
@@ -32,8 +32,9 @@ Deductive verification checks each elementary transformation the code
 performs (expanding products, applying Wick's theorem, collapsing
 component-index sums, integrating a diagram numerically) against an
 **independent** reference, *exactly* or within a tolerance set by the
-numerical method.  A pass says that each step does what it should, and
-a later regression in one step surfaces as a specific failing test.
+numerical method.  Each pass supports the transformation on the inputs
+covered by that check. A failing test helps locate a regression in a
+specific step.
 
 The suite has eight phases.  Phases 1–4 cover the symbolic + numerical
 core; Phases 5–8 were added alongside the L1/L2 wrapper layer to cover

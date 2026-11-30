@@ -1,0 +1,39 @@
+# Integrating min(t, t_y) - t_min for t from 0.2 to 1.4 gives
+# (t_y - 0.2)^2 / 2 + (1.4 - t_y) * (t_y - 0.2).
+references:
+- case: brownian-gl
+  where: {t_y: 0.65}
+  value: 0.43875
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: brownian-gl
+  where: {t_y: 1.4}
+  value: 0.72
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: brownian-qmc
+  where: {t_y: 0.65}
+  value: 0.43875
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: brownian-qmc
+  where: {t_y: 1.4}
+  value: 0.72
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: brownian-nquad
+  where: {t_y: 0.65}
+  value: 0.43875
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: brownian-nquad
+  where: {t_y: 1.4}
+  value: 0.72
+  source: Integral of the Brownian covariance from 0.2 to 1.4 at fixed t_y.
+- case: demo1-default-c
+  where: {order: 0}
+  value: 0.001860626686282809
+  source: Independent exponential-noise OU convolution in v080/reference.py, checked by splitting the original two-time quadrature along its diagonal.
+- case: demo1-default-c
+  where: {order: 2}
+  value: 4.53837414171084e-07
+  source: Independent Picard iteration of the two-component Gaussian SDE. Apply Wick's rule to the (1,1), (2,0) and (0,2) coefficient pairings, integrate their explicit two-time covariance and OU response by cusp-split adaptive quadrature in reference.py.
+- case: gaussian-default-c
+  where: {order: 0}
+  value: 0.37318430935590824
+  source: Independent lag quadrature for the zero-initial Gaussian-noise OU variance, in v080/reference.py.

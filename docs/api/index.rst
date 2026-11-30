@@ -1,19 +1,20 @@
 API Reference
 =============
 
-Complete reference for every public class and function in **sft-wick**.
+Public entry points for the workflow, numerical evaluation, inference and
+symbolic expansion.
 
-The top-level package re-exports the user-facing API: every name in
-``sft_wick.workflow.__all__`` and the L0 public types.  Most objects
-listed below are accessible directly from ``sft_wick``:
+The top-level package re-exports the main workflow and L0 types and functions.
+For example:
 
 .. code-block:: python
 
    from sft_wick import Field, Vertex, Action, compute_moment
 
-The remaining helpers are imported from their own module:
-``sft_wick.workflow.config.run_workflow``, and ``hash_spec`` /
-``load_or_compute`` from ``sft_wick.workflow.cache``.
+Import ``ConfigError`` and ``ConfigWarning`` from ``sft_wick.workflow``.
+The examples below give the module path for feature-specific helpers.
+See :doc:`../package_structure` for the relationship between public imports,
+implementation modules and the standalone verification tools.
 
 .. toctree::
    :maxdepth: 2

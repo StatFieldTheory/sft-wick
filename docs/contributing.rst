@@ -153,21 +153,25 @@ Adding a New Expression Type
 Building Documentation
 ----------------------
 
+Install Pandoc through your system package manager. From the repository
+root, install the docs extra and build with warnings treated as errors:
+
 .. code-block:: bash
 
-   cd docs
-   make html
+   python -m pip install -e '.[docs]'
+   python -m sphinx -W --keep-going -b html docs docs/_build/html
 
-The output is in ``docs/_build/html/``.  Open ``index.html`` to review.
+Open ``docs/_build/html/index.html`` to review. The docs extra includes JAX
+to build the corresponding API reference. Read the Docs uses
+``docs/requirements.txt`` with the same dependency.
 
 
 Continuous Integration
 ----------------------
 
-Every push and pull request runs the ``CI`` workflow
-(``.github/workflows/ci.yml``): the full test suite across Python 3.10,
-3.11, and 3.12, plus a packaging check (``python -m build`` followed by
-``twine check --strict`` and a clean-environment install smoke test).
+The ``CI`` workflow (``.github/workflows/ci.yml``) runs on main pushes and
+pull requests. It runs the non-slow tests on Python 3.10, 3.11 and 3.12,
+with a separate heavy job on 3.10, and checks the built wheel and sdist.
 
 
 Making a Release

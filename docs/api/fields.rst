@@ -2,7 +2,12 @@
 ===================================================
 
 .. automodule:: sft_wick.fields
-   :members:
-   :undoc-members:
-   :show-inheritance:
-   :member-order: bysource
+   :no-members:
+
+.. autoclass:: sft_wick.fields.FieldType
+
+.. autoclass:: sft_wick.fields.Field
+
+.. autoclass:: sft_wick.fields.FieldOperator
+
+.. autofunction:: sft_wick.fields.reset_uid_counter

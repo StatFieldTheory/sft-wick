@@ -1,0 +1,13 @@
+cases:
+  - id: brownian-gl
+    config: brownian/gl.yaml
+  - id: brownian-qmc
+    config: brownian/qmc.yaml
+  - id: brownian-nquad
+    config: brownian/nquad.yaml
+  - id: demo1-default-c
+    config: v080/demo1-default.yaml
+    inputs: [v080/reference.py]
+  - id: gaussian-default-c
+    config: v080/gaussian-default.yaml
+    inputs: [v080/reference.py]

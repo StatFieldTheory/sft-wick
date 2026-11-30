@@ -1093,7 +1093,7 @@ class System:
             TypeError: when ``orders`` is missing, or is or holds
                 something other than an integer, and when a flag such as
                 ``certify`` is not a bool, 0 or 1.
-            CertificateError: with ``certify=True``, when a check failed;
+            sft_wick.CertificateError: with ``certify=True``, when a check failed;
                 no cache entry is written.
         """
         from sft_wick._canonical import _type_identity
@@ -1406,9 +1406,9 @@ class System:
                   the interval can come back wrong by any factor.
 
                 - ``'panel_recursion'`` builds the time table as a whole for
-                native nonnegative diagonal damping, supported separable
-                temporal kernels and optional constant white noise. See
-                :meth:`Propagators.build` for its numerical scope.
+                  native nonnegative diagonal damping, supported separable
+                  temporal kernels and optional constant white noise. See
+                  :meth:`Propagators.build` for its numerical scope.
 
                 Ignored when a closed form is in use.  See
                 :doc:`/user_guide/workflow` "Choosing an integrator"
