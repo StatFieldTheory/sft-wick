@@ -1,38 +1,15 @@
 User Guide
 ==========
 
-Workflows and numerical methods organised by topic. See :doc:`../api/index`
-for the Python interface.
+Choose the part of the calculation you want to work on. For a first
+calculation from a YAML file, see :doc:`../quickstart`. For callable
+signatures and import paths, see :doc:`../api/index`.
 
 .. toctree::
-   :maxdepth: 2
-   :caption: Getting productive (L1)
+   :maxdepth: 1
 
-   workflow
-   linear_hawkes
-   campbell
-   quenched_disorder
-   network_components
-   discretization
-   time_variable
-   parallelism
-   resources
-   version_comparison
-   wickir
-   moment_inference
-   truncation
-
-.. toctree::
-   :maxdepth: 2
-   :caption: Building blocks (L0)
-
-   fields
-   vertices_and_actions
-   perturbative_expansion
-   connected_targets
-   gaussian_quadratic
-   ou_white_cumulant
-   expressions
-   simplification
-   diagrams
-   latex_output
+   run_workflows
+   model_systems
+   evaluate_moments
+   infer_parameters
+   symbolic_workflows

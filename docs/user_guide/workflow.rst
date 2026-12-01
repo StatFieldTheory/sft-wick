@@ -228,6 +228,8 @@ the macOS sandbox or a Linux seccomp filter. Linux requires the system
 ``libseccomp.so.2`` library. The operator should trust these modules with local
 filesystem access. Hooks require a working sandbox.
 
+.. _python-workflow-quickstart:
+
 Quick start: L1 (Python)
 ------------------------
 

@@ -22,6 +22,12 @@ BibTeX entry, as exported by arXiv:
          url={https://arxiv.org/abs/2606.19480},
    }
 
+Talk and slides
+---------------
+
+- **Talk video:** `Cassyni seminar recording <https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3>`_
+- **Slides:** `zh-zhang.com/talks/sft-wick/ <https://zh-zhang.com/talks/sft-wick/>`_
+
 Software archive
 ----------------
 
@@ -39,5 +45,7 @@ Links
 - Source code and issue tracker:
   `github.com/StatFieldTheory/sft-wick <https://github.com/StatFieldTheory/sft-wick>`_
 - Paper: `arXiv:2606.19480 <https://arxiv.org/abs/2606.19480>`_
+- Talk video: `Cassyni seminar <https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3>`_
+- Slides: `zh-zhang.com/talks/sft-wick/ <https://zh-zhang.com/talks/sft-wick/>`_
 - Documentation: `sft-wick.readthedocs.io <https://sft-wick.readthedocs.io>`_
 - Package: `PyPI <https://pypi.org/project/sft-wick/>`_

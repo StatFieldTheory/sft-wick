@@ -1,15 +1,11 @@
 Examples
 ========
 
-Worked examples demonstrating the features of **sft-wick**, from simple
-free-theory contractions to higher-order perturbative calculations.
+Follow a worked tutorial to learn the symbolic API, or use a research
+example to reproduce a calculation and compare it with its reference.
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
 
-   zeroth_order
-   first_order
-   multicomponent
-   nonlocal_vertex
-   advanced
-   notebook
+   tutorials
+   research_cases

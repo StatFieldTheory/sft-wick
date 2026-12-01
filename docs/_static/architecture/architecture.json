@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "sft-wick package architecture",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1280,
+      650
+    ],
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "yaml",
+      "type": "frontend",
+      "label": "L2 · YAML + CLI",
+      "sublabel": "sft-wick run",
+      "pos": [
+        45,
+        230
+      ],
+      "size": [
+        178,
+        77
+      ]
+    },
+    {
+      "id": "system",
+      "type": "frontend",
+      "label": "L1 · Python workflow",
+      "sublabel": "System",
+      "pos": [
+        310,
+        230
+      ],
+      "size": [
+        211,
+        77
+      ]
+    },
+    {
+      "id": "expansion",
+      "type": "backend",
+      "label": "L0 · Wick expansion",
+      "sublabel": "Action → DiagramTerm",
+      "pos": [
+        630,
+        230
+      ],
+      "size": [
+        209,
+        77
+      ]
+    },
+    {
+      "id": "propagators",
+      "type": "backend",
+      "label": "L0 · Propagators",
+      "sublabel": "R, C and their cache",
+      "pos": [
+        630,
+        500
+      ],
+      "size": [
+        209,
+        77
+      ]
+    },
+    {
+      "id": "evaluate",
+      "type": "backend",
+      "label": "L0 · Time integration",
+      "sublabel": "Integrate each diagram",
+      "pos": [
+        990,
+        230
+      ],
+      "size": [
+        240,
+        77
+      ]
+    },
+    {
+      "id": "draw",
+      "type": "frontend",
+      "label": "Diagram output",
+      "sublabel": "Plots and LaTeX",
+      "pos": [
+        630,
+        55
+      ],
+      "size": [
+        209,
+        62
+      ]
+    },
+    {
+      "id": "result",
+      "type": "frontend",
+      "label": "L1 · Numerical results",
+      "sublabel": "Result / SweepResult",
+      "pos": [
+        990,
+        500
+      ],
+      "size": [
+        240,
+        77
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "yaml",
+      "to": "system",
+      "label": "builds"
+    },
+    {
+      "from": "system",
+      "to": "expansion",
+      "label": "expand()"
+    },
+    {
+      "from": "system",
+      "to": "propagators",
+      "label": "propagators()"
+    },
+    {
+      "from": "expansion",
+      "to": "evaluate",
+      "label": "diagram terms"
+    },
+    {
+      "from": "propagators",
+      "to": "evaluate",
+      "label": "R and C values"
+    },
+    {
+      "from": "expansion",
+      "to": "draw",
+      "label": "render"
+    },
+    {
+      "from": "evaluate",
+      "to": "result",
+      "label": "moment values",
+      "labelDy": 104
+    }
+  ]
+}

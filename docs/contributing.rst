@@ -163,7 +163,8 @@ root, install the docs extra and build with warnings treated as errors:
 
 Open ``docs/_build/html/index.html`` to review. The docs extra includes JAX
 to build the corresponding API reference. Read the Docs uses
-``docs/requirements.txt`` with the same dependency.
+``docs/requirements.txt``. Keep the documentation dependencies in that file
+and the ``docs`` extra in ``pyproject.toml`` in sync.
 
 
 Continuous Integration

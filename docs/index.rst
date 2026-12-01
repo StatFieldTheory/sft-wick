@@ -1,212 +1,143 @@
-sft-wick: Feynman-Diagram Expansion for Stochastic Field Theories
-=================================================================
+.. _sft-wick-feynman-diagram-expansion-for-stochastic-field-theories:
 
-**sft-wick** automates perturbative calculations for **stochastic (partial)
-differential equations** in the Martin-Siggia-Rose (MSR) response-field
-formalism.  It starts from a Langevin-type field equation: a deterministic
-drift plus noise that may be non-Gaussian and spatially correlated.  From
-that it builds the interaction action, applies Wick's theorem to expand
-arbitrary field moments order by order, and writes every term using just two
-two-point propagators, the correlation function
-:math:`C = \langle\phi\phi\rangle` and the response (Green's) function
-:math:`R = \langle\phi\psi\rangle`.
+sft-wick
+========
 
-.. math::
+.. rst-class:: sft-lead
 
-   \langle \mathcal{O} \rangle_S
-   = \sum_{n=0}^{N} \frac{(-1)^n}{n!}\,
-     \langle \mathcal{O}\, S_{\mathrm{int}}^{\,n} \rangle_{S_0}
+Compute Feynman diagrams and moments for stochastic field equations in the
+Martin–Siggia–Rose formalism.
 
-.. admonition:: Source code, paper and citation
+.. _quick-start-l2-config-file:
+.. _sd-tab-item-0:
+.. _sd-tab-item-0-content:
 
-   - **Source code and issue tracker:**
-     `github.com/StatFieldTheory/sft-wick <https://github.com/StatFieldTheory/sft-wick>`_
-   - **Paper:** Z. Zhang, *sft-wick: A formalism and package for
-     Feynman-diagram expansion and evaluation in stochastic field
-     theories*, `arXiv:2606.19480 <https://arxiv.org/abs/2606.19480>`_.
-     It gives the formalism, the algorithm and the validation in full.
-   - **Citing:** if you use sft-wick, please cite the paper.  The BibTeX
-     entry and the Zenodo software DOI are on :doc:`citing`.
-
-Key Features
-------------
-
-- **Three-layer API**, one abstraction per layer: L0 symbolic / L1
-  workflow (``System``, ``Expansion``, ``Propagators``,
-  ``SweepResult``) / L2 YAML + CLI (``sft-wick run config.yaml``).
-- **No SymPy dependency**: custom lightweight expression tree with exact
-  rational arithmetic via ``fractions.Fraction``.
-- **MSR-optimised contraction**: exploits the constraint
-  :math:`\langle\psi\,\psi\rangle = 0` to skip vanishing pairings entirely.
-- **Feynman diagram generation**: ``networkx``-based graph representation
-  with ``matplotlib`` rendering (correlation :math:`C` as solid blue lines,
-  response :math:`R` as dashed red arrows).
-- **LaTeX output**: every expression renders to publication-ready LaTeX,
-  with configurable propagator names.
-- **Numerical evaluation**: scrambled Sobol QMC with causal simplex mapping,
-  tensor-product Gauss-Legendre, and
-  adaptive quadrature; separable / rotational / general spatial
-  homogeneity modes; optional closed-form C bypass.
-- **Matrix-valued R and off-diagonal C**: every integrator evaluates
-  a dense response, and the C tables hold all :math:`C_{ab}`.
-- **Multiplicative noise**: Itô at L0 and L1, Stratonovich at L1 through
-  its Itô form.
-- **n-point observables**: swept from the L1 API and from YAML, one
-  component index per operator.
-- **Time-dependent linear operator** and **spacetime-dependent
-  non-local couplings** both supported end-to-end through the L1
-  API, alongside **tabulated propagators** (``TabulatedR``, ``TabulatedC``).
-- **WickIR and independent verification**: versioned IR (``sft_wick.ir``)
-  with SymPy export, typed canonicalisation (built-in or optional
-  ``pynauty``), count/value certificates, and an independent second evaluator.
-- **Differentiable inference and uncertainty**: ``System.sensitivity``,
-  ``MomentPolynomial``, ``path_fisher``, Chebyshev ``MomentPolynomialEmulator``,
-  ``sft_wick.uq`` truncation/estimator budgets, and optional ``sft_wick.jax``
-  XLA lowering.
-- **Extended model classes and resummation**: ``Hawkes``, ``Campbell``,
-  ``RandomCoupling`` (quenched disorder), ``NetworkSystem``, coloured
-  multiplicative noise, ``self_energy``/``skeleton`` targets, series
-  diagnostics (``sft_wick.resum``), and TCL resummation.
-- **Reproducible workflows and local services**: ``RunRecord`` &
-  ``sft-wick verify``, Unix-socket warm service (``sft-wick serve``),
-  free-threaded execution (``executor="threads"``), and optional
-  ``sft-wick[mcp]`` server.
-
-Quick Start (L2, config file)
------------------------------
-
-The recommended entry point for any new analysis.  Write a YAML config
-once, run it from the shell, iterate with ``--override`` or edits.  The
-CLI registers automatically on install.  One command writes a small
-config to the current directory and runs it in a few seconds, with a
-progress bar:
+Quick Start
+-----------
 
 .. code-block:: bash
 
+   pip install sft-wick
    sft-wick quickstart
 
-The file it writes (``examples/quickstart.yaml`` in the repository):
+.. container:: sft-start-actions
 
-.. code-block:: yaml
+   .. button-ref:: quickstart
+      :color: primary
 
-   system:
-     field: {name: phi, n_components: 2}
-     linear: {type: diagonal, gamma: [1.0, 1.0]}
-     vertices:
-       - name: F
-         coupling:                              # bare F; MSR factor
-           - [[0.0, 0.0], [0.0, 1.0]]           # applied automatically
-           - [[0.0, 0.5], [0.5, 0.0]]
-     noise:
-       kappa2:
-         type: separable_translation
-         temporal: {type: exponential, lam: 0.05, sigma_t: 0.3}
-         spatial:  {type: exponential, sigma_x: 1.0}
+      First YAML run
 
-   expand:
-     observable: ["phi_a(x)", "phi_b(y)"]
-     orders: [0, 2]
+   .. button-link:: _static/architecture/architecture.html
+      :color: primary
+      :outline:
 
-   propagators:
-     t_max: 5.0
-     n_grid_t: 60
-     c_closed_form: auto      # built-in closed form for this kernel family
+      Explore architecture
 
-   sweep:
-     positions_grid: {x: [0.0], y: [0.0, 0.5, 1.5]}
-     t_final_grid: [1.0, 5.0]
-     component_pairs: [[0, 0], [1, 1]]
-     n_samples: 4096
-     seed: 42
+Package architecture
+--------------------
 
-   output:
-     - {type: table, format: markdown}
+.. container:: sft-architecture-preview
 
-.. code-block:: bash
+   .. image:: /_static/architecture/preview-light.svg
+      :class: only-light
+      :alt: YAML and Python reach System. Wick expansion and propagator lookup feed numerical integration, while diagram terms also feed plots and LaTeX.
 
-   sft-wick run quickstart.yaml
-   sft-wick run quickstart.yaml --override sweep.seed=7
-   sft-wick run quickstart.yaml --dry-run       # validate + cost estimate
-   sft-wick run quickstart.yaml --quiet         # no progress bars
+   .. image:: /_static/architecture/preview-dark.svg
+      :class: only-dark
+      :alt: YAML and Python reach System. Wick expansion and propagator lookup feed numerical integration, while diagram terms also feed plots and LaTeX.
 
-See :doc:`user_guide/workflow` for the complete YAML schema, the
-"Choosing an integrator" decision matrix and the cost drivers, and
-``examples/demo1_config.yaml`` / ``examples/demo2_config.yaml`` for
-the fuller sweeps behind the paper's figures (orders up to 4, a
-non-local :math:`\kappa^{(3)}` vertex with a dynamic coupling).
-``examples/demo3/config_FK.yaml`` (order 2) and
-``examples/demo3/config_F3K.yaml`` (order 4) run the interacting
-channels of the filtered-Poisson (shot) noise demo through the same
-CLI; see :doc:`verification/index` for what each demo establishes.
+YAML and Python both build a ``System``. Wick expansion produces diagrams,
+and numerical evaluation combines them with their propagators to compute
+moments. Read more in :doc:`package_structure`.
 
-Quick Start (L1, Python, for programmatic use)
-----------------------------------------------
+.. _key-features:
+.. _capabilities-at-a-glance:
 
-The same workflow expressed directly in Python.  Use this when
-embedding the pipeline inside a larger script:
+Where to go
+-----------
 
-.. code-block:: python
+.. grid:: 1 2 2 3
+   :gutter: 3
 
-   import numpy as np
-   import sft_wick as sw
+   .. grid-item-card:: User Guide
+      :link: user_guide/index
+      :link-type: doc
 
-   F = np.zeros((2, 2, 2))
-   F[0, 1, 1] = 1.0
-   F[1, 0, 1] = F[1, 1, 0] = 0.5
+      Define a model, run a workflow, and evaluate or inspect the results.
 
-   system = sw.System(
-       field=sw.FieldSpec("phi", n_components=2),
-       linear=sw.DiagonalA(gamma=[1.0, 1.0]),
-       vertices=[sw.LocalVertex("F", coupling=F)],   # bare F
-       noise=sw.GaussianNoise(kappa2=sw.SeparableTranslation(
-           temporal=sw.ExponentialTemporal(lam=0.05, sigma_t=0.3),
-           spatial=sw.ExponentialSpatial(sigma_x=1.0),
-       )),
-   )
+   .. grid-item-card:: Examples
+      :link: examples/index
+      :link-type: doc
 
-   expansion = system.expand(("phi_a(x)", "phi_b(y)"),
-                             orders=[0, 2, 4])
-   props = system.propagators(t_max=15.0, n_grid_t=60)
+      Work through a tutorial or reproduce a research case.
 
-   sweep = expansion.sweep(
-       props,
-       positions_grid={"x": [0.0], "y": [0.0, 0.5, 1.0, 2.5]},
-       t_final_grid=[1.0, 15.0],
-       component_pairs=[(0, 0), (1, 1)],
-   )
+   .. grid-item-card:: Theory
+      :link: theory/index
+      :link-type: doc
 
-   print(sweep.totals())
+      Follow the MSR formalism from Wick contractions to diagrams.
 
-For the L0 symbolic API (fine-grained control over individual
-pairings, canonical forms, custom simplification), see
-:doc:`user_guide/index`.
+   .. grid-item-card:: Reference
+      :link: api/index
+      :link-type: doc
+
+      Look up the YAML configuration, Python APIs, and data formats.
+
+   .. grid-item-card:: Verification
+      :link: verification/index
+      :link-type: doc
+
+      See independent references, benchmark cases, and release comparisons.
+
+   .. grid-item-card:: Project
+      :link: project
+      :link-type: doc
+
+      Find the paper, citation, seminar, and release notes.
+
+.. _quick-start-l1-python-for-programmatic-use:
+.. _sd-tab-item-1:
+.. _sd-tab-item-1-content:
+
+Python workflow
+---------------
+
+Use the :ref:`Python quick start <python-workflow-quickstart>` to define a
+``System`` and run a sweep from a script or notebook.
+
+.. _indices-and-tables:
+
+:ref:`genindex` · :ref:`modindex` · :ref:`search`
 
 .. toctree::
-   :maxdepth: 2
-   :caption: Contents
+   :hidden:
+   :maxdepth: 1
+   :caption: Start here
 
+   quickstart
    installation
    package_structure
-   theory/index
-   getting_started
+
+.. toctree::
+   :hidden:
+   :maxdepth: 4
+   :caption: Learn and use
+
    user_guide/index
    examples/index
-   verification/index
-   verification/oracle
-   verification/diagram_hierarchy
-   verification/mutation
-   verification/parent_gate
-   Release drift 0.7.0 to 0.8.0 <verification/v080/release_drift>
-   Release drift 0.6.1 to 0.7.0 <verification/release_drift>
-   verification/catalog
+   theory/index
+
+.. toctree::
+   :hidden:
+   :maxdepth: 4
+   :caption: Look up and verify
+
    api/index
-   citing
-   contributing
-   changelog
+   verification/index
 
-Indices and Tables
-------------------
+.. toctree::
+   :hidden:
+   :maxdepth: 2
+   :caption: Project resources
 
-* :ref:`genindex`
-* :ref:`modindex`
-* :ref:`search`
+   project

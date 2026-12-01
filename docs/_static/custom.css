@@ -1,0 +1,96 @@
+/* Shared SFT documentation styling on top of Shibuya. */
+
+:root {
+  --sft-accent: #2553c7;
+  --sft-radius: 12px;
+  --sft-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.07);
+}
+
+html.dark {
+  --sft-accent: #7ea6ff;
+  --sft-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+html.dark .only-light,
+html:not(.dark) .only-dark {
+  display: none !important;
+}
+
+.yue .sft-lead {
+  color: var(--sy-c-light);
+  font-size: 1.06rem;
+  line-height: 1.55;
+  margin: 0.7rem 0 1.2rem;
+  max-width: 42rem;
+}
+
+.yue #quick-start > h2,
+.yue #package-architecture > h2 {
+  margin: 1.6rem 0 0.75rem;
+}
+
+.yue #quick-start > .highlight-bash {
+  margin: 0 0 0.8rem;
+}
+
+.sft-start-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.yue .sft-start-actions > p {
+  margin: 0;
+}
+
+.yue .sft-start-actions a.sd-btn {
+  text-decoration: none;
+}
+
+html.dark .sft-start-actions a.sd-btn-primary {
+  color: #101828 !important;
+}
+
+.sft-architecture-preview {
+  border: 1px solid var(--sy-c-border);
+  border-radius: var(--sft-radius);
+  margin: 0.75rem 0;
+  overflow: hidden;
+}
+
+.yue .sft-architecture-preview img {
+  display: block;
+  margin: 0;
+  width: 100%;
+}
+
+.sd-card {
+  border: 1px solid var(--sy-c-border) !important;
+  border-radius: var(--sft-radius) !important;
+  background: var(--sy-c-background) !important;
+  box-shadow: none !important;
+}
+
+.sd-card:hover,
+.sd-card:focus-within {
+  border-color: var(--sft-accent) !important;
+  box-shadow: var(--sft-shadow) !important;
+}
+
+.sd-card .sd-card-title {
+  color: var(--sy-c-heading);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.sd-card .sd-card-text {
+  color: var(--sy-c-light);
+  font-size: 0.91rem;
+}
+
+article .math-wrapper,
+article div.math {
+  overflow-x: auto;
+  padding: 0.15rem 0;
+}

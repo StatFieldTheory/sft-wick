@@ -58,7 +58,7 @@ To include development dependencies (``pytest``, ``pytest-cov``, ``pytest-xdist`
 
    pip install -e ".[dev]"
 
-To include documentation-building dependencies (Sphinx, Furo, etc.):
+To include documentation-building dependencies (Sphinx, Shibuya, and sphinx-design):
 
 .. code-block:: bash
 

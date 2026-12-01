@@ -1,9 +1,51 @@
 Package structure
 =================
 
-Start with :doc:`user_guide/workflow` for YAML and the ``System`` API.
-Both paths build the same model specifications and lower them to the symbolic
-and numerical engine. The :doc:`api/index` gives import paths and signatures.
+The YAML CLI and the Python workflow both use a
+:class:`~sft_wick.workflow.system.System` to specify the model. Run the
+:doc:`quickstart` to see the CLI in action or read the
+:doc:`user_guide/workflow` for the Python interface.
+
+From model to results
+---------------------
+
+.. only:: html
+
+   `Open the interactive architecture diagram <_static/architecture/architecture.html>`_
+
+   .. image:: _static/architecture/preview-light.svg
+      :class: only-light
+      :alt: YAML or Python specifies a System. Wick expansion produces diagrams, and time integration combines the diagrams with their propagators to compute moments.
+      :width: 100%
+
+   .. image:: _static/architecture/preview-dark.svg
+      :class: only-dark
+      :alt: YAML or Python specifies a System. Wick expansion produces diagrams, and time integration combines the diagrams with their propagators to compute moments.
+      :width: 100%
+
+..
+   The diagram source is _static/architecture/architecture.json. From the
+   repository root, regenerate the viewer with Archify 2.17 and the mobile
+   toolbar style:
+   python tools/render_docs_architecture.py /path/to/archify
+   Export the SVG once in each color mode for preview-light.svg and
+   preview-dark.svg.
+
+1. :meth:`~sft_wick.workflow.system.System.expand` builds the interaction
+   action and applies Wick's theorem to produce the diagram terms. You can
+   use the terms to draw :doc:`Feynman diagrams <user_guide/diagrams>` or
+   :doc:`export LaTeX <user_guide/latex_output>`.
+2. :meth:`~sft_wick.workflow.system.System.propagators` prepares the response
+   :math:`R` and correlation :math:`C` used by the numerical evaluator.
+3. :meth:`~sft_wick.workflow.expansion.Expansion.evaluate` computes moments
+   at one point in the parameter grid. :meth:`~sft_wick.workflow.expansion.Expansion.sweep`
+   repeats the evaluation over a grid of positions, times and component
+   combinations. The results retain the individual diagram contributions.
+
+Modules and public imports
+--------------------------
+
+See the :doc:`api/index` for import paths and signatures.
 
 .. list-table::
    :header-rows: 1

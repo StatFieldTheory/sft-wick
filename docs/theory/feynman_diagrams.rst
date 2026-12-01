@@ -11,6 +11,22 @@ diagram**, a graph that encodes the topology of the contraction.
 Elements of a Diagram
 ---------------------
 
+.. only:: html
+
+   .. image:: /_static/diagrams/propagator-example-light.svg
+      :class: only-light
+      :alt: A square interaction vertex with a solid correlation loop and two dashed response arrows connecting to external fields.
+      :width: 480px
+
+   .. image:: /_static/diagrams/propagator-example-dark.svg
+      :class: only-dark
+      :alt: A square interaction vertex with a solid correlation loop and two dashed response arrows connecting to external fields.
+      :width: 480px
+
+In this first-order contribution to a two-point moment, the solid blue loop
+is a correlation :math:`C`. The dashed red arrows are responses :math:`R`
+from the interaction vertex to the two external fields.
+
 .. list-table::
    :header-rows: 1
    :widths: 15 25 60

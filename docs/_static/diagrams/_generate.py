@@ -12,6 +12,7 @@ appearance.
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import matplotlib
@@ -104,6 +105,39 @@ def build_order2_diagrams():
             unique.append(fd)
             multiplicities.append(1)
     return unique, multiplicities
+
+
+def render_propagator_example(fd) -> list[Path]:
+    """Render the same contraction on light and dark documentation pages."""
+    base = default_style()
+    paths = []
+    palettes = (
+        ("light", "#192334", "#2553c7", "#c93b2b"),
+        ("dark", "#e6edf7", "#7ea6ff", "#ff8474"),
+    )
+    for theme, foreground, correlation, response in palettes:
+        style = base.with_overrides(
+            propagators={
+                "C": replace(base.propagators["C"], color=correlation),
+                "R": replace(base.propagators["R"], color=response),
+            },
+            external_node=replace(base.external_node, color=foreground),
+            vertex_node=replace(base.vertex_node, color=foreground),
+            external_label=replace(base.external_label, bbox=False),
+            vertex_label=replace(base.vertex_label, bbox=False, offset_pt=34.0),
+            rcparams={"text.color": foreground},
+            show_legend=False,
+            title_fontsize=0,
+        )
+        ax = DiagramRenderer(figsize=(5.4, 1.8), style=style).draw(fd)
+        path = OUT / f"propagator-example-{theme}.svg"
+        with matplotlib.rc_context({"svg.hashsalt": "sft-wick"}):
+            ax.figure.savefig(
+                path, transparent=True, bbox_inches="tight", metadata={"Date": None},
+            )
+        plt.close(ax.figure)
+        paths.append(path)
+    return paths
 
 
 # ----------------------------------------------------------------------
@@ -234,6 +268,7 @@ def main() -> int:
           f"(multiplicities: {mults_o2})")
     pub2, gray2 = render_order2_grid(diagrams_o2, mults_o2)
     paths = [
+        *render_propagator_example(fd),
         render_presets(fd),
         render_custom_labels(fd),
         render_manual_positions(fd),

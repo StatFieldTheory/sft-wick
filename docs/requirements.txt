@@ -1,6 +1,7 @@
 sphinx>=7.0
-furo>=2024.1
+shibuya>=2025.1
 sphinx-copybutton>=0.5
+sphinx-design>=0.5
 nbsphinx>=0.9
 ipykernel
 jax>=0.5.3

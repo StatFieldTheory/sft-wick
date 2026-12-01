@@ -53,6 +53,7 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx.ext.autosummary",
     "sphinx_copybutton",
+    "sphinx_design",
     "nbsphinx",
 ]
 
@@ -97,45 +98,25 @@ intersphinx_mapping = {
 
 # -- Options for HTML output -------------------------------------------------
 
-html_theme = "furo"
+html_theme = "shibuya"
 html_title = f"sft-wick {release}"
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_favicon = "_static/logo.svg"
 
 html_theme_options = {
-    "light_logo": "logo-light.svg",
-    "dark_logo": "logo-dark.svg",
-    "source_repository": "https://github.com/StatFieldTheory/sft-wick",
-    "source_branch": "main",
-    "source_directory": "docs/",
-    "navigation_with_keys": True,
-    "top_of_page_buttons": ["view", "edit"],
-    "light_css_variables": {
-        "color-brand-primary": "#0f5b78",
-        "color-brand-content": "#0f5b78",
-        "color-admonition-background": "rgba(15, 91, 120, 0.05)",
-    },
-    "dark_css_variables": {
-        "color-brand-primary": "#5eb8d9",
-        "color-brand-content": "#5eb8d9",
-        "color-admonition-background": "rgba(94, 184, 217, 0.08)",
-    },
-    "footer_icons": [
-        {
-            "name": "GitHub",
-            "url": "https://github.com/StatFieldTheory/sft-wick",
-            "html": (
-                '<svg stroke="currentColor" fill="currentColor" stroke-width="0" '
-                'viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 '
-                '2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 '
-                '1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 '
-                '0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 '
-                '0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 '
-                '0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 '
-                '8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg>'
-            ),
-            "class": "",
-        },
+    "light_logo": "_static/logo-light.svg",
+    "dark_logo": "_static/logo-dark.svg",
+    "accent_color": "blue",
+    "globaltoc_expand_depth": 0,
+    "github_url": "https://github.com/StatFieldTheory/sft-wick",
+    "readthedocs_url": "https://sft-wick.readthedocs.io",
+    "nav_links": [
+        {"title": "Start here", "url": "quickstart"},
+        {"title": "User guide", "url": "user_guide/index"},
+        {"title": "Examples", "url": "examples/index"},
+        {"title": "Reference", "url": "api/index"},
+        {"title": "Verification", "url": "verification/index"},
     ],
 }
 

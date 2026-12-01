@@ -19,6 +19,14 @@ The two layers cover different things.  The deductive suite checks the
 machinery *per step*; the demos check the output against physics on
 non-trivial problems.
 
+.. toctree::
+   :maxdepth: 1
+
+   reference_checks
+   benchmarks
+   coverage_audits
+   release_comparisons
+
 What the deductive suite checks
 -------------------------------
 
@@ -302,6 +310,8 @@ regime; no test suite can make that claim.  They do establish:
 - Symbolic and numerical layers are decoupled: Phase 1 does not
   depend on Phase 2 passing and vice versa, so a numerical bug
   cannot mask a symbolic bug or vice versa.
+
+.. _verification-demos:
 
 End-to-end validation: the demos
 ---------------------------------

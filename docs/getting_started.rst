@@ -1,9 +1,12 @@
-Getting Started
-===============
+.. _getting-started:
+
+Symbolic walkthrough
+====================
 
 This tutorial walks through a complete perturbative calculation from
 scratch: how to define fields, build an interaction action, compute
 moments, inspect Feynman diagrams, and export results to LaTeX.
+For a first calculation from a YAML file, see :doc:`quickstart`.
 
 
 Step 1: Install and Import
@@ -11,7 +14,7 @@ Step 1: Install and Import
 
 .. code-block:: bash
 
-   pip install -e ".[dev]"
+   python -m pip install sft-wick
 
 .. code-block:: python
 
