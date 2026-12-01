@@ -100,8 +100,11 @@ intersphinx_mapping = {
 html_theme = "furo"
 html_title = f"sft-wick {release}"
 html_static_path = ["_static"]
+html_favicon = "_static/logo.svg"
 
 html_theme_options = {
+    "light_logo": "logo-light.svg",
+    "dark_logo": "logo-dark.svg",
     "source_repository": "https://github.com/StatFieldTheory/sft-wick",
     "source_branch": "main",
     "source_directory": "docs/",

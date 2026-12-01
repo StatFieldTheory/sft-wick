@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="sft-wick">
+  <style>
+    .c-stroke { stroke: #2553c7; }
+    .c-fill { fill: #2553c7; }
+    .r-stroke { stroke: #c93b2b; }
+    .r-fill { fill: #c93b2b; }
+    @media (prefers-color-scheme: dark) {
+      .c-stroke { stroke: #7ea6ff; }
+      .c-fill { fill: #7ea6ff; }
+      .r-stroke { stroke: #ff8474; }
+      .r-fill { fill: #ff8474; }
+    }
+  </style>
+  <path class="c-stroke" d="M 10 43 C 10 11, 39 11, 39 43" fill="none" stroke-width="3.8" stroke-linecap="round"/>
+  <path class="r-stroke" d="M 25 43 C 25 12, 51.2 12, 53.3 32.8" fill="none" stroke-width="3.8" stroke-linecap="round" stroke-dasharray="5.4 4.6" stroke-dashoffset="1.2"/>
+  <path class="r-fill" d="M 53.9 38.8 L 48.0 30.4 L 53.1 32.2 L 57.7 29.4 Z"/>
+  <circle class="c-fill" cx="10" cy="43" r="3.7"/>
+  <circle class="c-fill" cx="39" cy="43" r="3.7"/>
+  <circle class="r-fill" cx="25" cy="43" r="3.7"/>
+  <circle class="r-fill" cx="54" cy="43" r="3.7"/>
+</svg>

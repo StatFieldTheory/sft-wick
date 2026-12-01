@@ -1,4 +1,10 @@
-# sft-wick
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/_static/logo-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/_static/logo-wordmark-light.svg">
+    <img alt="sft-wick" src="docs/_static/logo-wordmark-light.svg" height="56">
+  </picture>
+</p>
 
 [![PyPI](https://img.shields.io/pypi/v/sft-wick)](https://pypi.org/project/sft-wick/)
 [![Python versions](https://img.shields.io/pypi/pyversions/sft-wick)](https://pypi.org/project/sft-wick/)
