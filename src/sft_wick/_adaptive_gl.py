@@ -279,9 +279,8 @@ class AutoGaussLegendre:
                 error = 2.0 * delta + roundoff
                 shrinking = delta <= 0.5 * abs(middle[1] - coarse[1]) + roundoff
                 if value == middle[1] == coarse[1] == 0.0 and not arithmetic.norm:
-                    tensor = self.__dict__.get("coupling_array")
-                    zero_tensor = self.dynamic_coupling is None and tensor is not None and not np.any(tensor)
-                    if not zero_tensor and arithmetic.count and not ShiftedDomain(
+                    from .ext._zero_coefficient import coefficient_vanishes
+                    if not coefficient_vanishes(self) and arithmetic.count and not ShiftedDomain(
                         self.spatial, reversed(self.spatial.time_integration_vars), swept,
                         fixed_times, lambda_f, ceiling, self._admit_times(cache, t_min),
                     ).bounds().empty:

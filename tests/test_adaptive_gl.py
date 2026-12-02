@@ -82,6 +82,117 @@ def test_all_zero_samples_do_not_resolve_a_nonzero_covariance():
         _rank_one_covariance(1.0, rate=1e14)
 
 
+_START, _END = 0.4, 2.0
+_NARROW, _EVERYWHERE = (1.3, 1.3003), (0.0, 3.0)
+
+
+def _banded(coupling, band):
+    """phi' = -rate phi + F phi phi + noise.  C is nonzero in ``band`` and at the end."""
+    import sft_wick as sw
+
+    n = len(coupling)
+    rates, shape = 0.5 + 0.1 * np.arange(n), np.eye(n) + 0.2
+
+    def covariance(_x, t, _y, s):
+        on_t, on_s = (((band[0] < u) & (u < band[1])) | (u == _END)
+                      for u in (np.asarray(t), np.asarray(s)))
+        return (on_t & on_s)[..., None, None] * shape
+
+    covariance.has_diagonal_kink = False
+    noise = build_system(load_workflow_config(CONFIG).system).noise
+    system = sw.System(sw.FieldSpec("phi", n), sw.DiagonalA(list(rates)), noise,
+                       vertices=[sw.LocalVertex("F", coupling)], t_min=_START)
+    props = system.propagators(_END, c_closed_form=covariance, c_closed_form_only=True,
+                               c_closed_form_vectorized=True, diag_C=False, progress=False)
+    return system, props, rates, shape
+
+
+def _banded_pair(coupling, band):
+    """Order-2 <phi_a phi_0>, a the last component: system, propagators, expansion, reference.
+
+    The reference is second-order perturbation theory of the equation of
+    motion with SciPy time integrals.  Component 0 must not be driven.
+    """
+    from scipy.integrate import dblquad
+
+    system, props, rates, shape = _banded(coupling, band)
+    expansion = system.expand(("phi_a(x)", "phi_b(y)"), orders=[2], diag_R=True, diag_C=False,
+                              progress=False)
+    moments = sum(np.einsum(rule, coupling, shape, shape[0])
+                  for rule in ("imn,mn,k->ik", "imn,mk,n->ik", "imn,nk,m->ik"))
+    strengths = np.sum((coupling[-1] + coupling[-1].T) * moments, axis=1)
+    lo, hi = max(band[0], _START), min(band[1], _END)
+    reference = sum(
+        strengths[i] * dblquad(lambda s, t: np.exp(-rates[-1]*(_END-t) - rates[i]*(t-s)),
+                               lo, hi, lo, lambda t: t, epsabs=0.0, epsrel=1e-11)[0]
+        for i in np.flatnonzero(strengths)
+    )
+    return system, props, expansion, reference
+
+
+def _driven_coupling(kind, n):
+    coupling, half = np.zeros((n, n, n)), n // 2
+    if kind != "zero-tensor":
+        # The first half drives the second, so F[a,i,j] F[i,k,l] = 0.
+        coupling[half:, :half, :half] = np.random.default_rng(1).uniform(
+            0.2, 1.0, (n - half, half, half))
+    if kind == "one-link":
+        # F[a,1,j] F[1,0,0] is nonzero, and its permutation F[a,j,1] F[1,0,0] is 0.
+        coupling[1, 0, 0] = 0.5
+        coupling[half:, :, 1] = 0.0
+    return coupling
+
+
+@pytest.fixture
+def contracted(monkeypatch):
+    """Contract every factorized call; building the dense coefficient fails."""
+    import sft_wick._dense_contraction as dense
+    import sft_wick._factorized_coupling as factorized
+
+    def build(*_args):
+        pytest.fail("the dense coefficient was built")
+
+    monkeypatch.setattr(dense, "backend_is_cheaper", lambda backend, ordered: True)
+    monkeypatch.setattr(factorized, "_materialize", build)
+
+
+@pytest.mark.parametrize("counted", [True, False], ids=["counted", "lower-bound"])
+@pytest.mark.parametrize("n", [4, 17])
+@pytest.mark.parametrize("kind", ["zero-tensor", "vanishing-product", "one-link"])
+def test_only_a_proved_zero_coefficient_excuses_all_zero_samples(
+    kind, n, counted, contracted, monkeypatch
+):
+    from dataclasses import replace
+
+    if not counted:  # A count of 0 nonzero entries can be a lower bound.
+        monkeypatch.setattr("sft_wick._factorized_coupling.coefficient_pattern",
+                            lambda *_args: (0, None))
+    coupling = _driven_coupling(kind, n)
+
+    def evaluate(props, expansion, n_gauss):
+        return expansion.evaluate(props, positions={"x": 0.0, "y": 0.0}, t_final=_END,
+                                  component_pair=(n - 1, 0), method="gauss_legendre",
+                                  n_gauss=n_gauss, contraction_backend="factorized")
+
+    _, props, expansion, value = _banded_pair(coupling, _EVERYWHERE)
+    assert evaluate(props, expansion, 16).total == pytest.approx(value, rel=1e-10, abs=0.0)
+    _, props, expansion, value = _banded_pair(coupling, _NARROW)
+    assert (value > 1e-9) == (value != 0.0) == (kind == "one-link")
+    # The zero blocks do not depend on n, so small ordered coefficients decide.
+    small, _, terms, _ = _banded_pair(_driven_coupling(kind, 4), _NARROW)
+    nonzero = [np.any(term.build_integrand(small.build_coupling_values(), {"a": 3, "b": 0})
+                      .coupling_array) for term in terms.diagrams(2)]
+    assert any(nonzero) == (kind == "one-link")
+    for k, refused in enumerate(nonzero):
+        one = replace(expansion, dts_by_order={2: expansion.diagrams(2)[k:k+1]})
+        if refused:
+            with pytest.raises(ValueError, match="sampled only zeros"):
+                evaluate(props, one, "auto")
+        else:
+            result = evaluate(props, one, "auto")
+            assert result.total == result.error == 0.0
+
+
 def test_auto_sweep_retains_diagram_orders_and_sums_absolute_errors():
     cfg = load_workflow_config(CONFIG, overrides={
         "sweep.method": "gauss_legendre", "sweep.n_gauss": "auto", "sweep.gl_tol": 1e-4,

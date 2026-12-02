@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed: `n_gauss="auto"` with the factorized backend returned 0 for an unresolved integrand
+
+With `method="gauss_legendre"`, `n_gauss="auto"` and
+`contraction_backend="factorized"`, a diagram could return `0.0` with error
+`0.0` when every quadrature node missed the support of the integrand. The
+automatic rule read the zero placeholder that a factorized diagram holds before
+its coefficient is built as a zero coefficient. In one example with 160
+components and the default contraction budget, the value is 3.999. The rule now
+returns 0 for such samples only when the coupling factors prove that the
+coefficient is zero. Otherwise it raises the same `ValueError` as the `ordered`
+and `einsum` backends. The check does not build the coefficient. If it needs
+more memory than `contraction_max_bytes` or more than about 2e9 operations, the
+rule raises. Version 0.8.0 is affected.
+
 ## 0.8.0 — 2026-11-30
 
 ### Added: reproducible run records, warm service and optional MCP server

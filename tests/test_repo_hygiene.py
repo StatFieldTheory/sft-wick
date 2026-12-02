@@ -562,7 +562,7 @@ EXT_MODULES = frozenset("""
     jax._wickir_gl jax._wickir_gl_positions
     uq uq.estimators uq.fisher uq.truncation
     diagrams drawing drawing_tikz render_style render_layout render_labels latex
-    resum _opt ext.resum ext._scalar_quartic ext.graded_gl workflow.version_compare
+    resum _opt ext.resum ext._scalar_quartic ext.graded_gl ext._zero_coefficient workflow.version_compare
     workflow.record workflow._record_sources workflow._resource_worker workflow.reference_check
     workflow._describe workflow.serve mcp mcp.__main__ mcp._linux_sandbox mcp._modules mcp._tools
     ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit ext.wickir_gl
@@ -578,6 +578,7 @@ LAZY_ADAPTERS = {
     ("workflow.system", "System.iter_diagrams", "ext.diagram_iteration"),
     ("workflow.system", "System.iter_batches", "ext.diagram_iteration"),
     ("_eval_guards", "_qmc_std_error", "ext._sampling"),
+    ("_adaptive_gl", "AutoGaussLegendre.integrate_moment_gauss_legendre", "ext._zero_coefficient"),
     ("workflow.system", "System.sensitivity", "sensitivity"),
     ("workflow.system", "System.describe", "workflow._describe"),
     ("workflow.system", "System.to_latex", "workflow._describe"),

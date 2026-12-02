@@ -469,8 +469,10 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     "tests/test_adaptive_gl.py": (
         "Integrators",
         "per-diagram node selection, time rescaling, resolution of interior and "
-        "boundary structure, work limits and opt-in rate grading across kink partitions",
-        "analytic covariance integrals and an independent long-time Itô hierarchy",
+        "boundary structure, work limits and opt-in rate grading across kink partitions; "
+        "all-zero samples of a factorized coefficient",
+        "analytic covariance integrals, an independent long-time Itô hierarchy and "
+        "second-order perturbation theory with SciPy time integrals",
         "actual error within the estimate and the requested relative tolerance",
     ),
     "tests/test_undeclared_kinks.py": (
