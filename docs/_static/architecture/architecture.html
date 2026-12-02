@@ -4973,7 +4973,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       svg [data-node-id], svg [data-edge-from], svg [data-detail], svg [data-detail-anchor], svg [data-legend-hit], svg { transition: none !important; }
     }
   </style>
-<style id="sft-wick-mobile-toolbar">
+<style id="sft-wick-responsive-viewer">
+  .sft-wick-viewer { display: flow-root; }
+  html[data-sft-wick-opening] .sft-wick-viewer { opacity: 0; pointer-events: none; }
+  .diagram-container.is-pannable { touch-action: none; }
+  @media screen and (min-width: 1024px) {
+    html:not([data-embed="true"]) {
+      scrollbar-gutter: stable;
+      overflow-y: scroll;
+    }
+  }
+  html[data-present="true"]:not([data-embed="true"]) body {
+    height: auto;
+    overflow: visible;
+  }
+  @media (max-width: 1023px) {
+    html:not([data-embed="true"]):not([data-present="true"]) .diagram-container {
+      padding-bottom: 0.75rem;
+    }
+    html:not([data-embed="true"]):not([data-present="true"]) .diagram-container > svg {
+      width: min(100%, var(--sft-wick-svg-fit-width, 100%));
+      min-width: 0;
+      margin-inline: auto;
+    }
+    html:not([data-embed="true"]):not([data-present="true"]) .diagram-nav {
+      position: relative;
+      inset: auto;
+      width: fit-content;
+      max-width: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      margin: 0.75rem 0 0 auto;
+    }
+  }
+  @media (max-width: 440px) {
+    html:not([data-embed="true"]):not([data-present="true"]) .diagram-nav {
+      display: grid;
+      width: 100%;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.35rem), 1fr));
+    }
+  }
   @media (max-width: 720px) {
     .toolbar {
       inset: auto;
@@ -4988,9 +5027,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       position: absolute;
       inset: calc(100% + 0.5rem) 0 auto;
     }
-    html[data-present="true"]:not([data-embed="true"]) body {
+    html[data-present="true"]:not([data-embed="true"]) .sft-wick-viewer {
       display: flex;
       flex-direction: column;
+      height: calc(100dvh - 1rem);
     }
     html[data-present="true"]:not([data-embed="true"]) .toolbar {
       position: relative;
@@ -5008,8 +5048,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
   }
 </style>
+<script>
+(() => {
+  const root = document.documentElement;
+  if (!matchMedia('screen and (min-width: 1024px)').matches ||
+      root.dataset.present === 'true' || root.dataset.embed === 'true') return;
+  root.setAttribute('data-sft-wick-opening', '');
+  const ready = 'sft-wick-viewer-ready';
+  function reveal() {
+    clearTimeout(fallback);
+    document.removeEventListener(ready, reveal);
+    document.querySelector('.sft-wick-viewer')?.removeAttribute('inert');
+    root.removeAttribute('data-sft-wick-opening');
+  }
+  const fallback = setTimeout(reveal, 1500);
+  document.addEventListener(ready, reveal);
+})();
+</script>
 </head>
 <body>
+  <div class="sft-wick-viewer">
+  <script>
+    if (document.documentElement.hasAttribute('data-sft-wick-opening')) {
+      document.currentScript.parentElement.inert = true;
+    }
+  </script>
   <!-- Toolbar: theme, live visual style, trace motion, presentation stage, and export.
        Motion appears only for trace-enabled artifacts and has no shortcut;
        Keyboard: T toggles theme, S cycles style, F toggles the stage, E opens export. -->
@@ -5518,8 +5581,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
   </div>
 
+  </div>
+
   <script>
     var Archify = {};
+    // WebKit can hold document.fonts.ready until async page scripts finish.
+    // Wait only for the bundled font subsets used by the viewer.
+    Archify.viewerFontsReady = document.fonts
+      ? document.fonts.load('600 16px "JetBrains Mono"',
+          document.querySelector('.sft-wick-viewer').textContent).catch(function () {})
+      : Promise.resolve();
+
     var archifyI18nData = (function () {
       var node = document.getElementById('archify-i18n-data');
       try { return JSON.parse(node ? node.textContent : '{}'); }
@@ -10918,10 +10990,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     Archify.waitForStableLayout = function (options) {
       options = options || {};
       var maximumFrames = Math.max(1, Number(options.maximumFrames) || 240);
-      var fontsReady = document.fonts && document.fonts.ready
-        ? document.fonts.ready.catch(function () {})
-        : Promise.resolve();
-      return fontsReady.then(function () {
+      return Archify.viewerFontsReady.then(function () {
         if (typeof options.schedule === 'function') options.schedule();
         return new Promise(function (resolve, reject) {
           var previous = '';
@@ -10964,6 +11033,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       var header = shell && shell.querySelector('.header');
       var guided = shell && shell.querySelector('.guided-views');
       var cards = shell && shell.querySelector('.cards');
+      var toolbar = document.querySelector('.toolbar');
+      var nav = diagram && diagram.querySelector('.diagram-nav');
       var viewBox = svg && svg.viewBox && svg.viewBox.baseVal;
       var ratio = viewBox && viewBox.height > 0 ? viewBox.width / viewBox.height : 0;
       var frame = 0;
@@ -10976,7 +11047,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       var SAFE_BOTTOM_GAP = 12;
 
       if (diagram && ratio >= WIDE_RATIO) {
-        diagram.setAttribute('data-wide-diagram', 'true');
         html.setAttribute('data-diagram-shape', 'wide');
       }
 
@@ -11011,7 +11081,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var bodyStyle = window.getComputedStyle(body);
         var diagramStyle = window.getComputedStyle(diagram);
         return {
-          bodyX: number(bodyStyle.paddingLeft) + number(bodyStyle.paddingRight),
           bodyY: number(bodyStyle.paddingTop) + number(bodyStyle.paddingBottom),
           diagramX: number(diagramStyle.paddingLeft) + number(diagramStyle.paddingRight) +
             number(diagramStyle.borderLeftWidth) + number(diagramStyle.borderRightWidth),
@@ -11032,10 +11101,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         settleFrame = requestAnimationFrame(function () {
           settleFrame = 0;
           if (!eligible() || !lastWidth) return;
-          var overflow = Math.max(
-            document.documentElement.scrollHeight,
-            document.body.scrollHeight
-          ) - window.innerHeight;
+          var overflow = shell.getBoundingClientRect().height +
+            chromeMetrics().bodyY - window.innerHeight;
           if (overflow > 1 && lastWidth > minWidth) {
             applyWidth(Math.max(minWidth, lastWidth - overflow * ratio - 4));
             html.setAttribute('data-reader-overflow', 'reduced');
@@ -11046,14 +11113,34 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           }
         });
       }
+      function flowHeight(element) {
+        if (!visible(element)) return 0;
+        var position = window.getComputedStyle(element).position;
+        return position === 'absolute' || position === 'fixed' ? 0 : outerHeight(element);
+      }
+      function fitNarrowReader() {
+        if (!shell || !svg || window.innerWidth >= MIN_DESKTOP_WIDTH ||
+            html.getAttribute('data-embed') === 'true' ||
+            html.getAttribute('data-present') === 'true' || window.matchMedia('print').matches) {
+          html.style.removeProperty('--sft-wick-svg-fit-width');
+          return;
+        }
+        var chrome = chromeMetrics();
+        var fixed = chrome.bodyY + chrome.diagramY + SAFE_BOTTOM_GAP + outerHeight(header) +
+          outerHeight(guided) + outerHeight(cards) + flowHeight(toolbar) + flowHeight(nav);
+        // The viewport can scroll on a short screen with large viewer controls.
+        var svgHeight = Math.max(120, window.innerHeight - fixed);
+        html.style.setProperty('--sft-wick-svg-fit-width', Math.floor(svgHeight * ratio) + 'px');
+      }
       function measure() {
         frame = 0;
+        fitNarrowReader();
         if (!eligible()) {
           clear();
           return null;
         }
         var chrome = chromeMetrics();
-        var viewportCap = Math.max(0, window.innerWidth - chrome.bodyX);
+        var viewportCap = shell.parentElement.clientWidth;
         var minWidth = Math.min(MIN_READER_WIDTH, viewportCap);
         var maxWidth = Math.min(MAX_READER_WIDTH, viewportCap);
         var fixedHeight = chrome.bodyY + chrome.diagramY + SAFE_BOTTOM_GAP +
@@ -11081,10 +11168,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           lastWidth,
           html.getAttribute('data-reader-layout') || '',
           html.getAttribute('data-reader-overflow') || '',
-          Math.ceil(document.documentElement.scrollWidth),
-          Math.ceil(document.documentElement.scrollHeight),
-          Math.ceil(document.body.scrollWidth),
-          Math.ceil(document.body.scrollHeight),
+          shell ? shell.parentElement.clientWidth : 0,
           Math.round(shellRect.width * 100) / 100,
           Math.round(shellRect.height * 100) / 100,
           Math.round(diagramRect.width * 100) / 100,
@@ -11102,10 +11186,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       window.addEventListener('resize', schedule, { passive: true });
       window.addEventListener('load', schedule, { once: true });
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule).catch(function () {});
+      Archify.viewerFontsReady.then(schedule);
       if (typeof ResizeObserver === 'function') {
         var resizeObserver = new ResizeObserver(schedule);
-        [header, guided, cards].forEach(function (element) { if (element) resizeObserver.observe(element); });
+        [header, guided, cards, toolbar, nav].forEach(function (element) { if (element) resizeObserver.observe(element); });
       }
       if (typeof MutationObserver === 'function') {
         var contentObserver = new MutationObserver(schedule);
@@ -11406,7 +11490,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       window.addEventListener('load', schedule, { once: true });
       window.addEventListener('beforeprint', schedule);
       window.addEventListener('afterprint', reprobe);
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(reprobe).catch(function () {});
+      Archify.viewerFontsReady.then(reprobe);
       if (typeof ResizeObserver === 'function') {
         var resizeObserver = new ResizeObserver(schedule);
         [nav, svg, legend].forEach(function (element) { if (element) resizeObserver.observe(element); });
@@ -11851,7 +11935,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       }
       function reveal(ids, options) {
         options = options || {};
-        if (window.innerWidth > 720) return frameDesktop(ids, options);
+        if (window.innerWidth > 720 || !container.hasAttribute('data-wide-diagram')) {
+          return frameDesktop(ids, options);
+        }
         stopCameraMotion('replaced', false);
         state.scale = 1;
         state.x = 0;
@@ -14125,7 +14211,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         syncLegendBridge();
         layoutLegendBridge();
         try {
-          if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutLegendBridge);
+          Archify.viewerFontsReady.then(layoutLegendBridge);
         } catch (_) {}
         return true;
       }
@@ -14918,5 +15004,114 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       }
     });
   </script>
+<script>
+(() => {
+  if (!document.documentElement.hasAttribute('data-sft-wick-opening')) return;
+  const reveal = () => document.dispatchEvent(new Event('sft-wick-viewer-ready'));
+  Promise.all([Archify.readerLayout.whenStable(), Archify.viewerChromeLayout.whenStable()])
+    .then(reveal, reveal);
+})();
+</script>
+<script>
+// Keep the native Read the Docs version menu in the page's layout.
+(() => {
+  if (!document.head.querySelector('meta[name="readthedocs-project-slug"]')) return;
+
+  const tag = "readthedocs-flyout";
+
+  async function attach(flyout) {
+    await customElements.whenDefined(tag);
+    await flyout.updateComplete;
+    const shadow = flyout.shadowRoot;
+    const header = shadow?.querySelector(".container > header");
+    const panel = shadow?.querySelector(".container > main");
+    if (!header || !panel || shadow.querySelector("style[data-sft-wick-flyout]")) return;
+
+    // Addons exposes palette and font variables, but its floating layout lives
+    // inside the shadow tree.
+    const style = document.createElement("style");
+    style.dataset.sftWickFlyout = "";
+    style.textContent = `
+      :host {
+        display: block;
+        inline-size: fit-content;
+        max-inline-size: calc(100% - 1rem);
+        margin: 0.75rem auto;
+      }
+      :host > .container {
+        box-sizing: border-box;
+        position: static;
+        max-inline-size: 100%;
+        max-block-size: none;
+        overflow: visible;
+        overflow-wrap: anywhere;
+      }
+      :host > .container > header {
+        position: static;
+      }
+      :host > .container > header:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+      @media print {
+        :host { display: none; }
+      }
+    `;
+    shadow.append(style);
+
+    // Addons currently uses a header with a click handler as its disclosure.
+    // Keep native buttons intact when Addons provides its own keyboard UI.
+    const nativeToggle = header.querySelector("button") || header;
+    if (nativeToggle === header && !header.hasAttribute("role")) {
+      header.setAttribute("role", "button");
+      header.tabIndex = 0;
+      header.setAttribute("aria-label", "Documentation version menu");
+      header.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) header.click();
+      });
+    }
+    panel.id ||= "sft-wick-version-menu";
+    nativeToggle.setAttribute("aria-controls", panel.id);
+    shadow.addEventListener("keydown", event => {
+      if (event.defaultPrevented || event.key !== "Escape" || panel.classList.contains("closed")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      nativeToggle.click();
+      nativeToggle.focus({preventScroll: true});
+    });
+    function syncExpanded() {
+      const expanded = !panel.classList.contains("closed");
+      const wasExpanded = nativeToggle.getAttribute("aria-expanded");
+      nativeToggle.setAttribute("aria-expanded", String(expanded));
+      if (expanded && wasExpanded === "false") {
+        flyout.scrollIntoView({block: "nearest", behavior: "instant"});
+      }
+    }
+    syncExpanded();
+    new MutationObserver(syncExpanded).observe(panel, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+
+  function findAndAttach() {
+    const flyout = document.querySelector(tag);
+    if (!flyout) return false;
+    attach(flyout).catch(error => {
+      console.warn("Could not place the Read the Docs version menu.", error);
+    });
+    return true;
+  }
+
+  if (findAndAttach()) return;
+  const observer = new MutationObserver(() => {
+    if (findAndAttach()) observer.disconnect();
+  });
+  observer.observe(document.body, {childList: true, subtree: true});
+})();
+</script>
 </body>
 </html>

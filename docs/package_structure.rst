@@ -25,8 +25,8 @@ From model to results
 
 ..
    The diagram source is _static/architecture/architecture.json. From the
-   repository root, regenerate the viewer with Archify 2.17 and the mobile
-   toolbar style:
+   repository root, regenerate the viewer with Archify 2.17.0-dev.1 to include
+   the responsive layout, first-frame reveal, and Read the Docs version menu:
    python tools/render_docs_architecture.py /path/to/archify
    Export the SVG once in each color mode for preview-light.svg and
    preview-dark.svg.
