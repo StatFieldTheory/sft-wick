@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 — 2026-12-03
 
 ### Added: time weights and read-outs of external legs (`functionals`)
 

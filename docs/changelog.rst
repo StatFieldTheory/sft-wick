@@ -10,6 +10,28 @@ Changelog
    differ, the Markdown file is correct.
 
 
+Version 0.8.1 (2026-12-03)
+--------------------------
+
+*Time weights and read-outs of external legs, and two fixes for automatic
+Gauss-Legendre rules that returned 0 for an unresolved integrand.*
+
+- **Time weights and read-outs** (``functionals``): ``Expansion.evaluate`` and
+  ``Expansion.sweep`` accept ``functionals={point: ExternalFunctional(...)}``.
+  A ``TimeWeight`` integrates one external leg over its own time with a weight
+  on its support, and a ``Readout`` replaces a component index by real
+  coefficients. YAML accepts the same block as ``sweep.functionals``. A
+  configuration without ``functionals`` keeps its digests.
+- **Fixed, factorized backend**: ``n_gauss="auto"`` with
+  ``contraction_backend="factorized"`` could return ``0.0`` with error ``0.0``
+  when every node missed the support of the integrand. It now returns 0 only
+  when the coupling factors prove a zero coefficient and raises otherwise.
+- **Fixed, sensitivities**: ``System.sensitivity`` with ``n_gauss="auto"``
+  could return a gradient of ``0.0`` in the same situation on its exact path
+  (an extreme coupling entry, nearly coincident native rates, or a component
+  sum that cancels in binary64). It now decides from the original factors.
+
+
 Version 0.8.0 (2026-11-30)
 --------------------------
 
