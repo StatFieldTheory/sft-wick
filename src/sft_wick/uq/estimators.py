@@ -45,7 +45,9 @@ class MomentEstimator:
     Each sample supplies one position per component. Leg ``i`` is evaluated
     at ``t + lags[i]``, where ``t`` is in the common window. The time weight
     multiplies the normalized uniform measure, or the point mass when the
-    endpoints coincide. Supply weights normalized as desired.
+    endpoints coincide. Supply weights normalized as desired. To weight each
+    external leg over its own time without normalization, pass ``functionals``
+    with :class:`~sft_wick.workflow.TimeWeight` to ``Expansion.evaluate``.
     """
 
     components: tuple[int, ...]
@@ -158,8 +160,9 @@ def estimator_covariance(expansion, left, right, propagators, *, order=None, n_t
     orders = tuple(range(maximum + 1))
     n_time = _positive_integer(n_time, "n_time")
     if set(evaluation) & {"positions", "t_final", "orders", "external_times", "component_pair",
-                          "integrate_over", "vertex_types"}:
-        raise TypeError("positions, times, diagram orders and component bindings come from the estimators")
+                          "integrate_over", "vertex_types", "functionals"}:
+        raise TypeError("positions, times, diagram orders and component bindings come from the "
+                        "estimators, and functionals are not supported")
     evaluation.setdefault("method", "gauss_legendre")
     for spec in (left, right):
         if max(spec.components) >= phi.n_components:

@@ -479,6 +479,278 @@ Both ``Expansion.evaluate`` and ``Expansion.sweep`` accept an
     Explicit subset of external-point names to integrate; the rest
     are fixed at ``t_final``.
 
+To weight an external time, or to replace a component index by a linear
+combination of components, use ``functionals`` (next section) instead.
+
+.. _external-functionals:
+
+Weighted legs and read-outs: ``functionals``
+--------------------------------------------
+
+``Expansion.evaluate`` and ``Expansion.sweep`` accept
+``functionals={point: ExternalFunctional(...)}``.  Each entry replaces one
+external leg by a :class:`~sft_wick.workflow.TimeWeight`, a
+:class:`~sft_wick.workflow.Readout`, or both.  The value is
+
+.. math::
+
+   \sum_{a_1, \dots, a_n} \prod_{i} c_i[a_i]
+   \int \prod_{i \in W} w_i(t_i)\, \mathrm{d}t_i\,
+   \langle \varphi_{a_1}(x_1, t_1) \cdots \varphi_{a_n}(x_n, t_n) \rangle,
+
+where :math:`W` is the set of legs with a time weight and :math:`c_i` are
+the read-out coefficients.  Each weighted leg has its own time, integrated
+over its support within ``[t_min, t_final]``, and the weight is not
+normalised.  A leg without a time weight stays at its time in
+``external_times``, or at ``t_final``.  With read-outs, every operator has
+one, the sum runs over all component tuples, and the result has no
+component columns.  Without read-outs there is no sum: the component
+arguments choose one tuple, as before.
+
+:class:`~sft_wick.uq.MomentEstimator` uses its ``time_weight`` differently:
+the weight is evaluated at one window time ``t``, leg ``i`` sits at
+``t + lags[i]``, and the integral over ``t`` is divided by the window length,
+or is the value at ``t`` when the window's endpoints coincide.
+
+With ``system`` from `Quick start: L1 (Python)`_:
+
+.. code-block:: python
+
+   from sft_wick.workflow import ExternalFunctional, Readout, TimeWeight
+
+   def tent(t):                      # t: absolute times inside the support
+       return np.minimum(t - 0.4, 2.0 - t)
+
+   functionals = {
+       "x": ExternalFunctional(
+           time_weight=TimeWeight(tent, support=(0.4, 2.0),
+                                  breakpoints=(1.2,), t_final="any"),
+           readout=Readout((1.0, 0.5)),
+       ),
+       "y": ExternalFunctional(readout=Readout((0.3, 1.0))),
+   }
+
+   expansion = system.expand(("phi_a(x)", "phi_b(y)"), orders=[0, 2])
+   props = system.propagators(t_max=2.0, n_grid_t=40)
+   sweep = expansion.sweep(
+       props,
+       positions_grid={"x": [0.0], "y": [0.0, 0.5]},
+       t_final_grid=[1.5, 2.0],
+       functionals=functionals,
+       method="gauss_legendre", n_gauss=8, gl_error=True,
+   )
+   print(sweep.totals())             # columns x, y, t_final, order, value, ...
+   print(sweep.readout)              # {'x': (1.0, 0.5), 'y': (0.3, 1.0)}
+
+Each diagram gives one row, and ``value`` is its read-out.  ``Result``
+from ``Expansion.evaluate`` has ``component_pair=()`` and the same
+``readout`` field.  ``TimeWeight()`` is the weight 1:
+``functionals={"x": ExternalFunctional(time_weight=TimeWeight())}`` gives
+the values of ``integrate_over=["x"]``.
+
+The weight function
+~~~~~~~~~~~~~~~~~~~
+
+The function receives a new one-dimensional ``float64`` array of absolute
+times inside the support.  It returns an array of the same shape with
+finite real values; booleans, complex values, object arrays, another shape,
+NaN and Inf raise.  Each value must depend on its own time alone, since the
+number and the sizes of the calls are not specified.  With ``n_jobs > 1``
+the function must pickle with cloudpickle.  Split a complex weight into its
+real and imaginary parts and run each as its own weight.  A constant weight
+is a number, ``TimeWeight(0.5)``.
+
+Support and breakpoints
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``support=(start, stop)`` takes two finite numbers with ``start < stop``.
+Outside it the weight is 0 and is not called.  A weighted leg of a system
+with ``t_min = -inf`` needs a support.
+
+``breakpoints`` are the times at which the weight jumps or has a kink.
+Gauss-Legendre and ``nquad`` cut the leg's time there and at the ends of
+the support; QMC does not cut.  Breakpoints change the accuracy, not the
+quantity.  A piece between two cuts that differ by rounding only (at most 8
+rounding steps and 1e-12 of the time's range, such as 0.3 and 0.1 + 0.2) is
+left out.  A wider piece that is still too narrow to resolve makes
+``n_gauss="auto"`` raise, and with delayed vertices also fixed
+Gauss-Legendre and ``nquad``.  This happens when a cut is computed on the
+scale of the window (``t_final - 98.9`` against 1.1), or when the causal
+range of a time is short.  Write the cut on its own scale.  Without delayed
+vertices a fixed node count also avoids the error.
+
+QMC samples the whole window, and the support does not move the samples.
+With a support much narrower than the window few samples fall inside it,
+and with none the result is 0 with error 0.  Use Gauss-Legendre for a
+narrow support.
+
+End times
+~~~~~~~~~
+
+The package cannot tell whether a weight function depends on ``t_final``;
+a lensing kernel depends on the distance of the source.  ``t_final`` of
+``TimeWeight`` says which end times the function is written for:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - ``t_final``
+     - Rule
+   * - ``None`` (default)
+     - A call with one end time only.  A sweep with several values of
+       ``t_final_grid`` raises and asks for this field.
+   * - a number
+     - That end time only, compared exactly.  Any other value in the grid
+       raises.
+   * - ``"any"``
+     - The same function at every end time.
+
+A constant weight ignores the field.  The sweep checks every ``t_final``
+before it integrates any grid point or calls a weight.
+
+Rules
+~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Case
+     - Result
+   * - ``integrate_over`` given as well
+     - Raises.  Write a uniform weight as ``TimeWeight()``.
+   * - A key that is not a point of the observable
+     - Raises and lists the points.
+   * - Two operators at one point
+     - Raises at every order: the two legs would share one time.
+   * - A weighted leg also in ``external_times`` (``external_times_grid``
+       of a sweep)
+     - Raises.
+   * - Read-outs on some operators only
+     - Raises.  To select one component, write a unit vector.
+   * - Read-outs with ``component_pair``, ``component_pairs`` or
+       ``component_tuples``
+     - Raises.
+   * - Read-outs and two operators with one component letter
+       (``phi_a(x)``, ``phi_a(y)``)
+     - Raises, since a shared letter is one index.  A field with one
+       component is exempt.
+   * - Coefficients
+     - One per component, finite and real; booleans raise.
+
+A weighted leg whose domain is empty, a read-out whose coefficients are all
+zero, or the constant weight 0 gives exactly 0.  Each diagram then has
+``value`` 0 and ``error`` 0, ``error_kind`` is ``exact_zero`` where the rows
+have that column, and no weight, R, C or coupling is evaluated.  A weight function that is zero everywhere
+cannot be known in advance: fixed Gauss-Legendre and QMC return 0, and
+``n_gauss="auto"`` raises its usual error.
+
+Errors and methods
+~~~~~~~~~~~~~~~~~~
+
+The read-out and the weights multiply each sample before the integrator
+sums it, so ``error`` is the error of the read-out value: the batch error of
+QMC, the standard error over ``qmc_replicas``, the difference to four more
+nodes under ``gl_error=True``, and SciPy's estimate under ``nquad``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 25 25
+
+   * - Path
+     - Time weights only
+     - With read-outs
+   * - fixed-node Gauss-Legendre, ``gl_error=True``
+     - yes
+     - yes
+   * - ``qmc_vectorized``, ``qmc_scalar``, ``qmc``, ``qmc_replicas``,
+       ``qmc_heavy_tail``
+     - yes
+     - yes
+   * - ``nquad``
+     - yes, as without weights
+     - yes, as without weights
+   * - ``contraction_backend`` (all three), loky ``n_jobs``,
+       ``reuse_integrands``
+     - yes
+     - yes
+   * - ``n_gauss="auto"``
+     - yes, within the limits below
+     - raises
+   * - ``gl_error="enhanced"``, ``method="exact"``, ``RateGradedGL``,
+       ``executor="threads"``
+     - raises
+     - raises
+
+``n_gauss="auto"`` with read-outs raises because the component tuples can
+cancel, and its rounding budget does not cover that sum.  With time weights
+it checks its answer on a full grid within a budget of 24 million nodes, so
+four weighted or integrated times at once exceed it (an order-2 diagram
+with both legs of a two-point observable weighted) and raise.  Breakpoints
+on two legs exceed it at about 90 pieces, and in three dimensions one
+breakpoint can.  A looser ``gl_tol`` does not help; use a fixed node count.
+
+Each evaluation builds the coefficients of all its diagrams and component
+tuples in one process before it integrates them, so the diagram-level
+``n_jobs`` (``evaluate_n_jobs`` of a sweep, ``expand.n_jobs`` in YAML) does
+not speed up that step.  With ``reuse_integrands`` the sweep builds them
+once, in the calling process.  For a dense model at order 4 the build can
+take minutes.
+
+``System.sensitivity`` and ``Expansion.covariance`` refuse ``functionals``.
+``sft_wick.ext.certified``, the WickIR evaluator, the JAX lowering and
+``MomentPolynomial.from_system`` have no such argument.
+``MomentPolynomial.from_result`` accepts a ``Result`` evaluated with
+``functionals``.  Its ``provenance`` records the read-out but not the time
+weights, so pass those in its ``provenance`` argument.
+
+In YAML
+~~~~~~~
+
+The same sweep in a config file, with ``tent`` in ``window.py`` beside it:
+
+.. code-block:: yaml
+
+   sweep:
+     positions_grid: {x: [0.0], y: [0.0, 0.5]}
+     t_final_grid: [1.5, 2.0]
+     method: gauss_legendre
+     n_gauss: 8
+     gl_error: true
+     functionals:
+       x:
+         time_weight:
+           weight_module: ./window.py   # or weight: 0.5
+           weight_attr: tent            # default 'weight'
+           support: [0.4, 2.0]
+           breakpoints: [1.2]
+           t_final: any                 # a number, any, or omitted
+         readout: [1.0, 0.5]
+       y:
+         readout: [0.3, 1.0]
+
+The keys map onto the Python types one for one.  ``weight_module`` follows
+the rules of ``gamma_module``: the path is relative to the YAML file, and
+the module is registered for cloudpickle.  ``time_weight: {}`` is the weight
+1; ``time_weight: null`` and ``readout: null`` raise, because YAML reads an
+empty ``time_weight:`` as null.  With read-outs leave out
+``component_tuples``; without them give it as before.  Errors name the full
+path, such as ``sweep.functionals.x.time_weight.breakpoints[1]``.
+``--override`` reaches every key under ``sweep.functionals``, one list
+entry at a time (``sweep.functionals.x.readout[1]=0.2``).
+
+``--dry-run`` reports the number of component tuples a read-out sums, and
+under ``gauss_legendre`` with breakpoints the number of Gauss-Legendre
+pieces at the benchmark point with and without them.  A run record
+snapshots ``weight_module`` like the other module hooks.  The WickIR digest
+holds the weighted legs but not the weights or coefficients, so the
+configuration digest is what tells a weighted run from an unweighted one.
+``sft-wick verify`` replays such records.  ``sft-wick serve`` refuses
+``weight_module`` as it refuses every module hook.  ``sft-wick
+reference-check`` and the MCP ``simulate`` tool report a workflow with
+``functionals`` as unverified, and the MCP ``expand`` tool refuses it.
+
 Time-dependent linear operator
 ------------------------------
 
@@ -1400,6 +1672,19 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      integrate_over:   null            # null | all | one point name (x) | a list
                                        # ([x, y]); a name the observable does not
                                        # use raises when the file is loaded
+     # functionals:                    # per-leg time weights and read-outs; excludes
+     #   x:                            # integrate_over, a weighted point in
+     #     time_weight:                # external_times_grid (drop x: [4.0] above),
+     #       weight_module: ./w.py     # and with read-outs the component_tuples (see
+     #                                 # "Weighted legs and read-outs" above).  Or
+     #                                 # weight: 1.0
+     #       weight_attr: weight       # default 'weight'
+     #       support: [0.5, 4.0]       # optional; the weight is 0 outside it
+     #       breakpoints: [2.0]        # optional; jumps and kinks of the weight
+     #       t_final: any              # a number, any, or omitted (one t_final)
+     #     readout: [1.0, 0.0]         # one coefficient per component; then
+     #   y:                            # every point needs one
+     #     readout: [0.0, 1.0]
 
      method:           qmc_vectorized  # 'qmc_vectorized' | 'qmc' | 'qmc_scalar'
                                        # | 'gauss_legendre' | 'nquad' | 'exact'
@@ -1912,7 +2197,7 @@ Section reference: ``sweep``
    * - ``component_tuples``
      - ``list[list[int]]``
      - **required**
-     - One component index per observable operator: ``[[0, 0], [1, 1]]`` for a 2-point observable, ``[[0, 1, 1]]`` for a 3-point one.  Each tuple is a further Cartesian axis and fills the result's component columns ``a``, ``b``, ``c``, ...  ``component_pairs`` is the older name of the same axis; give one or the other.  See :ref:`n-point-sweeps`
+     - One component index per observable operator: ``[[0, 0], [1, 1]]`` for a 2-point observable, ``[[0, 1, 1]]`` for a 3-point one.  Each tuple is a further Cartesian axis and fills the result's component columns ``a``, ``b``, ``c``, ...  ``component_pairs`` is the older name of the same axis; give one or the other.  Leave both out when ``functionals`` has read-outs.  See :ref:`n-point-sweeps`
    * - ``orders``
      - ``int``, ``list[int]`` or ``null``
      - ``null``
@@ -1925,6 +2210,10 @@ Section reference: ``sweep``
      - ``null`` / ``"all"`` / ``str`` / ``list[str]``
      - ``null``
      - External-time integration: ``null`` = fixed at ``t_final``, ``"all"`` = integrate every external, list = explicit subset.  One string other than ``all`` is one point name, so ``integrate_over: x`` and ``--override sweep.integrate_over=x`` integrate the time of ``x``.  This reading is YAML's: at L1, write ``integrate_over=["x"]``, since ``Expansion.evaluate`` refuses a string other than ``"all"``.  A name ``expand.observable`` does not use is refused when the file is loaded
+   * - ``functionals``
+     - ``dict[str, dict]`` or ``null``
+     - ``null``
+     - One entry per external point, with ``time_weight`` (``weight`` or ``weight_module`` and ``weight_attr``, ``support``, ``breakpoints``, ``t_final``), ``readout`` (one coefficient per component), or both.  Excludes ``integrate_over``; with read-outs on every point, ``component_tuples`` and ``component_pairs`` are left out and the result has no component columns.  See :ref:`external-functionals`
    * - ``method``
      - ``str``
      - ``"qmc_vectorized"``

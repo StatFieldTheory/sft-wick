@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **10535 tests** in 217 files (parametrised
+The suite has **11121 tests** in 224 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3213 tests in 84 files.*
+*3734 tests in 89 files.*
 
 .. list-table::
    :header-rows: 1
@@ -695,6 +695,13 @@ Integrators
      - 1e-13 relative; explicit refusal
      - 20
      - 1
+   * - ``test_external_functionals.py``
+     - time weights with read-outs of external legs: Gauss-Legendre with breakpoints, supports and gl_error, nquad, scalar and vectorized QMC, n_gauss auto, chunked Gauss-Legendre and the three contraction backends; legs at fixed times, a response leg, callable couplings, order 4, exact zeros; refusal of unsupported integrators
+     - an independent moment hierarchy with one added state per leg (tests/_weighted_reference.py, built on examples/reference/ito_moments.py)
+     - independent code
+     - 1e-10 (GL; 1e-12 across a declared breakpoint) / 1e-9 (nquad) / QMC error below 4e-5 to 2e-2 relative, value within 5 errors / n_gauss auto within its error, below 2e-6; exact zeros
+     - 103
+     - 0
    * - ``test_factorized_coupling.py``
      - original static monomial snapshots, lazy true ndarray materialization, sign-agreeing and long sums, sums with opposite signs declined, underflow ranges, runtime layouts and refusals, budget failures, pickle boundaries
      - ordered DiagramTerm component evaluation; Fraction sum over monomials
@@ -884,6 +891,13 @@ Integrators
      - 1e-12
      - 90
      - 7
+   * - ``test_readouts.py``
+     - read-outs of external legs: unit read-outs, sums of component pairs, fixed legs, chunked couplings, workers, an embedded scalar field, zero, extreme and overflowing coefficients, result fields and refusals
+     - the same evaluation through component_pair, summed with math.fsum
+     - self consistency
+     - exact for unit read-outs and workers; 1e-12 relative for sums of component pairs and chunked couplings; 1e-14 for fixed legs, an embedded field and extreme coefficients; exact zeros
+     - 37
+     - 0
    * - ``test_scalar_kernel_grid.py``
      - two pinned times on an irregular grid for the response and noise channels
      - separately implemented ordered GL integrals using the supplied amputated diagrams and weights
@@ -924,7 +938,7 @@ Integrators
      - analytic scalar first-order moment and config input provenance
      - exact analytic
      - 1e-13 relative for the moment; exact file paths and validation checks
-     - 3
+     - 4
      - 0
    * - ``test_time_variable_recipe.py``
      - the change of integration variable of the user guide: one system in t and the same system in u (t = u + 0.4 u², t_min = 0.3, two components, no index symmetry); C from κ² and white σ² with a time-dependent DiagonalA rate, cubic and quartic local vertices, raw, equal_time and already_R_contracted κ³, fixed and integrated externals; each rule with one factor of J wrong is detected; the Einstein-de Sitter lensing toy in λ and in χ
@@ -933,6 +947,13 @@ Integrators
      - 1e-10
      - 23
      - 2
+   * - ``test_time_weights.py``
+     - the TimeWeight, Readout and ExternalFunctional types and their refusals; time weights without read-outs on Gauss-Legendre, nquad and QMC; the times a weight receives; workers, chunked callable couplings, contraction backends and budgets; node counts, zeros and the rounding budget of n_gauss auto
+     - the moment hierarchy of tests/_weighted_reference.py; integrate_over for a weight of one; an outer quadrature of separate evaluations for a delayed vertex
+     - independent code
+     - 1e-10 (GL) / 1e-9 (nquad) / QMC error below 2e-2 relative, value within 5 errors; exact equality with integrate_over for a weight of one; exact refusals
+     - 196
+     - 0
    * - ``test_trusted_cache_delegates.py``
      - package cache methods trusted by identity whose delegates a subclass overrides: a SpectralPropagatorCache _c_matrix writing into its positions, at orders 0 and 2 on gauss_legendre, qmc_vectorized and qmc_scalar, an nquad sweep and without a table; _assemble_C, _lazy_lookup and _closed_form_at_batch_diag returning one buffer, with and without the lookup bank and in integrate_two_point_qmc; an override in front of _C_value_direct writing into its positions; direct C_value and C_at_batch calls with a writing or buffered _c_matrix, _lazy_lookup or _closed_form_at_batch_diag
      - closed-form spectral C of a two-node density; the erf and Gauss-Legendre C of test_custom_cache_aliasing; the same subclass without the write or the buffer; the plain cache
@@ -1017,6 +1038,20 @@ Integrators
      - 0 (bitwise)
      - 73
      - 5
+   * - ``test_weight_cuts.py``
+     - breakpoints, supports and exact zeros of time weights: convergence across a declared breakpoint, cuts that differ by rounding, hundreds of breakpoints, delayed vertices, samples outside a support, exact zeros that evaluate nothing
+     - the moment hierarchy of tests/_weighted_reference.py; an outer quadrature of separate evaluations for delayed vertices
+     - independent code
+     - 1e-12 to 1e-9 (GL, nquad) / n_gauss auto within its error, below 2e-6 / QMC error below 2e-2 (1e-1 on the scalar path) relative, value within 5 errors; exact zeros and call counts
+     - 166
+     - 0
+   * - ``test_weighted_reference.py``
+     - the reference of the weighted-leg tests (tests/_weighted_reference.py)
+     - covariance equations solved with SciPy's DOP853, and the package's unweighted integration paths
+     - independent code
+     - 1e-11 relative
+     - 18
+     - 0
    * - ``test_wickir_eval.py``
      - cross-implementation WickIR v1 second evaluator: three-way parity against sft_wick GL and independent Ito hierarchy, iso_C/equal-time/nonlocal/absorbed-R features, v1.1 rejection, four mutation witnesses, and refusal parity with production to_ir
      - independent Ito moment hierarchy (validation/hierarchy.py) and sft_wick GL
@@ -1056,7 +1091,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2897 tests in 56 files.*
+*2962 tests in 58 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1153,6 +1188,13 @@ Workflow and YAML
      - 1e-12 relative / 1e-14 absolute complete results; exact metadata
      - 39
      - 3
+   * - ``test_functionals_workflow.py``
+     - sweep.functionals in YAML: the run against the Python sweep, refusals with their codes and dotted paths, --override and the JSON schema, --dry-run, run records, the WickIR digest, MCP and serve
+     - the same sweep through the L1 API
+     - self consistency
+     - exact row equality; error codes and paths
+     - 36
+     - 0
    * - ``test_generated_docs_in_sync.py``
      - every committed file that a script writes (demo 2's error budget, table 1 and its order-1 diagrams, demo 3's diagram README) still holds the text its generator would write; demo 2's interpretation quotes the current quadrature errors and residual statistics; its diagonal figure includes every listed nonzero channel. The published drift ledgers match their inputs and numerical rows
      - the generator's own source, parsed; independent recomputation from budget.npz, an analytical Brownian integral and independent OU integrals
@@ -1391,6 +1433,13 @@ Workflow and YAML
      - exact decisions; test boundaries at the 4.5e-16 relative budget
      - 30
      - 1
+   * - ``test_weighted_sweep.py``
+     - Expansion.sweep with functionals: a weight of one and unit read-outs against integrate_over and component tuples, parallel and reused sweeps, prepared coefficients, exact zeros at some grid points, checks before the grid
+     - the same sweep with integrate_over in place of a weight of one, or with component tuples in place of unit read-outs; the serial sweep; Expansion.evaluate at each grid point
+     - self consistency
+     - exact row equality
+     - 27
+     - 0
    * - ``test_workflow.py``
      - System / Expansion / Propagators / SweepResult surface; end-to-end vs the raw API; two-time sweeps; ordered, selective and batched diagrams; signed drift, noise and initial conditions in the system description
      - raw L0 pipeline (validate_phase5); closed forms; full expansion and causal response pairings
@@ -1403,7 +1452,7 @@ Workflow and YAML
      - the parsed config; an edited copy of the file; a real subprocess for the exit status; an independent moment hierarchy and analytic formulas
      - independent code
      - exact for validation and replay; 1e-14 absolute for the analytic checks
-     - 187
+     - 189
      - 0
    * - ``test_workflow_config.py``
      - YAML → System lowering, run_workflow, overrides, dt, parallel layers, closed-form-only path, explicit R, callable modules and by-value hook transport to an existing worker pool
@@ -1794,11 +1843,11 @@ Where a file holds checks of several kinds:
    * - exact analytic
      - 119
    * - independent code
-     - 46
+     - 50
    * - simulation
      - 0
    * - self consistency
-     - 21
+     - 24
    * - none
      - 31
 

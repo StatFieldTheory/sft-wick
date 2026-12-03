@@ -142,6 +142,21 @@ def test_run_record_replays_resolved_quickstart_and_checks_integrity(tmp_path, c
         assert "SHA-256 mismatch" in capsys.readouterr().err
 
 
+def test_run_record_identity_without_functionals_is_unchanged(tmp_path):
+    """The digests of releases before sweep.functionals: a record they wrote
+    verifies only while the resolved config and both digests stay equal."""
+    destination = tmp_path / "run.json"
+    assert main(["run", str(QUICKSTART), "-q", "-o", "sweep.n_samples=64",
+                 "-o", "output[0].type=record", "-o", f"output[0].path={destination}"]) == 0
+    record = json.loads(destination.read_text())
+    assert "functionals" not in record["configuration"]["resolved"]["sweep"]
+    assert (record["config_sha256"], record["wickir_sha256"], record["propagator_sha256"]) == (
+        "59e1914e7a006a8e802717e84c60812ed389cd825274dbbb38244697deda4e27",
+        "fd7e9584dd0d995a9f573ff4444e2acaba551a517727c73a1b4922da857f525b",
+        "9582fade6de4f59809bd9a505d25121ccd40ba8cbc9a05c7fd4e206f6972f2ad",
+    )
+
+
 def test_run_record_rejects_unreplayable_inputs_before_execution(tmp_path, monkeypatch, capsys):
     def cannot_load(*args, **kwargs):
         pytest.fail("external input must not be loaded for a record")
@@ -271,7 +286,7 @@ def oracle_pin(tmp_path):
     return ["--oracle-sdist", str(archive), "--oracle-sha256", hashlib.sha256(archive.read_bytes()).hexdigest()]
 
 
-def _reference_record(tmp_path, *, coefficient=False, temporal="exponential"):
+def _reference_record(tmp_path, *, coefficient=False, temporal="exponential", functionals=None):
     doc = {
         "system": {
             "linear": {"type": "diagonal", "gamma": 0.0 if coefficient else 0.4},
@@ -302,6 +317,8 @@ def _reference_record(tmp_path, *, coefficient=False, temporal="exponential"):
         doc["expand"] = {"observable": ["phi(x)"], "orders": [1]}
         doc["sweep"]["positions_grid"].pop("y")
         doc["sweep"]["component_tuples"] = [[0]]
+    if functionals is not None:
+        doc["sweep"].update(functionals=functionals, gl_error=True)
     assert main(["run", str(_write(tmp_path, doc)), "-q"]) == 0
     return tmp_path / "record.json"
 
@@ -355,6 +372,17 @@ def test_run_record_reference_is_unverified_without_supported_oracle(tmp_path, c
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "unverified"
     assert "requires an exponential temporal kernel" in report["reason"]
+
+
+def test_run_record_reference_is_unverified_with_functionals(tmp_path, capsys, oracle_pin):
+    """The oracle knows fixed-time legs only; a weighted leg must not be
+    compared with its unweighted moment."""
+    record = _reference_record(tmp_path, functionals={"x": {"time_weight": {}}})
+    capsys.readouterr()
+    assert main(["reference-check", str(record), *oracle_pin]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "unverified"
+    assert "sweep.functionals" in report["reason"]
 
 
 def _misspelt(where: tuple, old: str, new: str) -> dict:

@@ -327,6 +327,9 @@ def reference_check(record_path, *, oracle_sdist=None, oracle_sha256=None, oracl
         return dict(report, reason="the workflow uses Python source hooks")
     configuration = record.configuration["resolved"]
     try:
+        # Records written before sweep.functionals have no such key.
+        if configuration["sweep"].get("functionals") is not None:
+            raise _Unsupported("the oracle mapping does not support sweep.functionals")
         model = _model_from_record(configuration)
         requests, coordinate_keys = _requests(record, configuration)
         with TemporaryDirectory(prefix="sft-wick-reference-") as directory:

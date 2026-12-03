@@ -93,6 +93,18 @@ Expansion
    :show-inheritance:
    :member-order: bysource
 
+Weighted legs and read-outs
+---------------------------
+
+The ``functionals`` argument of ``Expansion.evaluate`` and
+``Expansion.sweep``; see :ref:`external-functionals`.
+
+.. autoclass:: sft_wick.workflow.ExternalFunctional
+
+.. autoclass:: sft_wick.workflow.TimeWeight
+
+.. autoclass:: sft_wick.workflow.Readout
+
 Propagators
 -----------
 

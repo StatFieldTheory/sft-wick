@@ -60,7 +60,9 @@ Sampling covariance and Fisher information
 possibly lagged field products. Each sample gives the positions in
 component order. The time window defines a normalized uniform average
 or a point mass when its endpoints coincide. An optional ``time_weight``
-multiplies that measure.
+multiplies that measure at the window time ``t``, and leg ``i`` is at
+``t + lags[i]``. To weight each external leg over its own time, see
+:ref:`external-functionals`.
 
 .. code-block:: python
 

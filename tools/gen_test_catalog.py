@@ -1067,6 +1067,75 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "raw-κ³ evaluation of the same diagram",
         "1e-12",
     ),
+    "tests/test_external_functionals.py": (
+        "Integrators",
+        "time weights with read-outs of external legs: Gauss-Legendre with breakpoints, "
+        "supports and gl_error, nquad, scalar and vectorized QMC, n_gauss auto, chunked "
+        "Gauss-Legendre and the three contraction backends; legs at fixed times, a response "
+        "leg, callable couplings, order 4, exact zeros; refusal of unsupported integrators",
+        "an independent moment hierarchy with one added state per leg "
+        "(tests/_weighted_reference.py, built on examples/reference/ito_moments.py)",
+        "1e-10 (GL; 1e-12 across a declared breakpoint) / 1e-9 (nquad) / QMC error below "
+        "4e-5 to 2e-2 relative, value within 5 errors / n_gauss auto within its error, below "
+        "2e-6; exact zeros",
+    ),
+    "tests/test_time_weights.py": (
+        "Integrators",
+        "the TimeWeight, Readout and ExternalFunctional types and their refusals; time weights "
+        "without read-outs on Gauss-Legendre, nquad and QMC; the times a weight receives; "
+        "workers, chunked callable couplings, contraction backends and budgets; node counts, "
+        "zeros and the rounding budget of n_gauss auto",
+        "the moment hierarchy of tests/_weighted_reference.py; integrate_over for a weight of "
+        "one; an outer quadrature of separate evaluations for a delayed vertex",
+        "1e-10 (GL) / 1e-9 (nquad) / QMC error below 2e-2 relative, value within 5 errors; "
+        "exact equality with integrate_over for a weight of one; exact refusals",
+    ),
+    "tests/test_weight_cuts.py": (
+        "Integrators",
+        "breakpoints, supports and exact zeros of time weights: convergence across a declared "
+        "breakpoint, cuts that differ by rounding, hundreds of breakpoints, delayed vertices, "
+        "samples outside a support, exact zeros that evaluate nothing",
+        "the moment hierarchy of tests/_weighted_reference.py; an outer quadrature of separate "
+        "evaluations for delayed vertices",
+        "1e-12 to 1e-9 (GL, nquad) / n_gauss auto within its error, below 2e-6 / QMC error "
+        "below 2e-2 (1e-1 on the scalar path) relative, value within 5 errors; exact zeros "
+        "and call counts",
+    ),
+    "tests/test_readouts.py": (
+        "Integrators",
+        "read-outs of external legs: unit read-outs, sums of component pairs, fixed legs, "
+        "chunked couplings, workers, an embedded scalar field, zero, extreme and overflowing "
+        "coefficients, result fields and refusals",
+        "the same evaluation through component_pair, summed with math.fsum",
+        "exact for unit read-outs and workers; 1e-12 relative for sums of component pairs "
+        "and chunked couplings; 1e-14 for fixed legs, an embedded field and extreme "
+        "coefficients; exact zeros",
+    ),
+    "tests/test_weighted_reference.py": (
+        "Integrators",
+        "the reference of the weighted-leg tests (tests/_weighted_reference.py)",
+        "covariance equations solved with SciPy's DOP853, and the package's unweighted "
+        "integration paths",
+        "1e-11 relative",
+    ),
+    "tests/test_weighted_sweep.py": (
+        "Workflow and YAML",
+        "Expansion.sweep with functionals: a weight of one and unit read-outs against "
+        "integrate_over and component tuples, parallel and reused sweeps, prepared "
+        "coefficients, exact zeros at some grid points, checks before the grid",
+        "the same sweep with integrate_over in place of a weight of one, or with component "
+        "tuples in place of unit read-outs; the serial sweep; Expansion.evaluate at each grid "
+        "point",
+        "exact row equality",
+    ),
+    "tests/test_functionals_workflow.py": (
+        "Workflow and YAML",
+        "sweep.functionals in YAML: the run against the Python sweep, refusals with their "
+        "codes and dotted paths, --override and the JSON schema, --dry-run, run records, the "
+        "WickIR digest, MCP and serve",
+        "the same sweep through the L1 API",
+        "exact row equality; error codes and paths",
+    ),
     "tests/test_demo2_kernels.py": (
         "Integrators",
         "demo2's hand-written R-contracted κ³ / κ⁴ kernels, the raw-vs-"
@@ -2169,6 +2238,13 @@ REFERENCE_KIND: dict[str, str] = {
     "tests/test_moment_emulator.py": "exact_analytic",
     "tests/test_truncation_uq.py": "exact_analytic",
     "tests/test_R_contracted_vertex.py": "exact_analytic",
+    "tests/test_external_functionals.py": "independent_code",
+    "tests/test_time_weights.py": "independent_code",
+    "tests/test_weight_cuts.py": "independent_code",
+    "tests/test_readouts.py": "self_consistency",
+    "tests/test_weighted_reference.py": "independent_code",
+    "tests/test_weighted_sweep.py": "self_consistency",
+    "tests/test_functionals_workflow.py": "self_consistency",
     "tests/test_amputation.py": "exact_analytic",
     "tests/test_ambiguous_user_names.py": "self_consistency",
     "tests/test_batch_reduction_reuse.py": "independent_code",

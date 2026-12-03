@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### Added: time weights and read-outs of external legs (`functionals`)
+
+`Expansion.evaluate` and `Expansion.sweep` accept
+`functionals={point: ExternalFunctional(time_weight=..., readout=...)}`, and
+YAML accepts the same block as `sweep.functionals`.
+
+- A `TimeWeight` integrates one external leg over its own time with a weight
+  `w(t)`, on its `support` within `[t_min, t_final]`, without normalisation.
+  `breakpoints` cut Gauss-Legendre and `nquad` where the weight jumps or has a
+  kink. A weight function used at several end times in one sweep must
+  declare `t_final="any"`; a number allows that one end time only.
+- A `Readout` on every operator replaces its component index by real
+  coefficients. The value is `sum_a prod_i c_i[a_i] G_a`, with one row per
+  diagram and no component columns.
+- Weights and coefficients multiply each sample before the integrator sums
+  it, so the reported error is the error of the combined value.
+- An empty domain of a weighted leg, an all-zero read-out and the constant
+  weight 0 give an exact 0 without evaluating a weight, R, C or coupling.
+- In YAML a weight function comes from `weight_module`. `--dry-run` reports
+  the number of component tuples of the read-outs and the Gauss-Legendre
+  pieces that breakpoints add, and run records include the weight module.
+
+In one call, `functionals` cannot be combined with `integrate_over` (write a
+uniform weight as `TimeWeight()`), and read-outs cannot be combined with
+`component_pair`, `component_pairs` or `component_tuples`. Both keep working
+without `functionals`. `functionals` is refused with `method="exact"`, `RateGradedGL`,
+`gl_error="enhanced"` and `executor="threads"`, and `n_gauss="auto"` is
+refused with read-outs. `System.sensitivity`, `Expansion.covariance` and the
+MCP `expand` tool refuse it. `sft-wick reference-check` and the MCP
+`simulate` tool report it as unverified. A configuration without
+`functionals` keeps its `config_sha256`, `wickir_sha256` and
+`propagator_sha256`. See "Weighted legs and read-outs" in the workflow guide.
+
 ### Fixed: `n_gauss="auto"` with the factorized backend returned 0 for an unresolved integrand
 
 With `method="gauss_legendre"`, `n_gauss="auto"` and

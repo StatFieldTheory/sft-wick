@@ -23,6 +23,9 @@ def unverified(**result):
 def _expansion(cfg, system):
     from sft_wick.ir import to_ir
 
+    if cfg.sweep.functionals is not None:
+        raise ValueError("expand exports WickIR without the time weights and read-outs of "
+                         "sweep.functionals")
     expansion = system.expand(**expand_kwargs(cfg), progress=False)
     _, _, iso_r, iso_c = expansion._line_diagonals
     context = dict(target=cfg.expand.target, iso_R=iso_r, iso_C=iso_c,
@@ -52,6 +55,8 @@ def _simulate(cfg, *, t_final, steps=256, paths=4096, seed=0):
     """Euler–Maruyama for a scalar, single-site linear additive model."""
     import numpy as np
 
+    if cfg.sweep.functionals is not None:
+        raise _Unsupported("simulation does not support sweep.functionals")
     if cfg.sweep.integrate_over or cfg.sweep.external_times_grid:
         raise _Unsupported("simulation supports equal-time observables only")
     model = _model_from_record(cfg._record_input["resolved"])
@@ -112,7 +117,10 @@ def execute(operation, cfg, options=None):
             from sft_wick.workflow.estimate import estimate_cost
 
             cost = estimate_cost(cfg)
-            return unverified(cost={**asdict(cost), "est_table_s": cost.est_table_s,
+            # The fields of sweep.functionals appear only when it sets them.
+            fields = {key: value for key, value in asdict(cost).items()
+                      if value is not None or key not in ("n_readout_tuples", "gl_leaves")}
+            return unverified(cost={**fields, "est_table_s": cost.est_table_s,
                                     "est_sweep_serial_s": cost.est_sweep_serial_s,
                                     "est_total_serial_s": cost.est_total_serial_s})
         if operation == "expand":

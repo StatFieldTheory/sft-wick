@@ -575,6 +575,8 @@ def _maybe_warn_blas_oversubscription(cfg) -> None:
 
 
 def _print_summary(cfg) -> None:
+    from .schema import _functionals_layout, _plain
+
     s = cfg.system
     options = []
     if s.initial_state is not None:
@@ -627,9 +629,10 @@ def _print_summary(cfg) -> None:
             if sw.external_times_grid
             else ""
         )
-        + f"component_tuples={sw.component_tuples}, "
-        f"integrate_over={sw.integrate_over!r}, "
-        f"method={sw.method!r}{method_detail}"
+        + ("" if sw.component_tuples is None else f"component_tuples={sw.component_tuples}, ")
+        + (f"integrate_over={sw.integrate_over!r}, " if sw.functionals is None
+           else f"functionals={_plain(_functionals_layout(sw.functionals))}, ")
+        + f"method={sw.method!r}{method_detail}"
     )
     for o in cfg.output:
         print(f"[sft-wick] output: type={o.type}, path={o.path}")

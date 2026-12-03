@@ -41,6 +41,7 @@ from sft_wick.expressions import IntegralOver, Product, Sum, SumOverIndex, Symbo
 from sft_wick.perturbation import _collect_symbol_names
 
 from ._messages import shown
+from .functionals import ExternalFunctional, leg_readouts, leg_weights, sweep_functionals
 
 
 SWEEP_EXECUTORS = ("loky", "threads")
@@ -171,7 +172,7 @@ def _guard_external_times(expansion, settings, integrate_over, t_min, label):
         f"needs a '{field.name}' point later than its response point.  Pin "
         f"the response point earlier, or a '{field.name}' point later, through "
         f"`external_times_grid` (sweep) or `external_times` (evaluate), or "
-        f"name a held response point in `integrate_over` to sweep it.",
+        f"sweep a held response point (`integrate_over`, or a TimeWeight in `functionals`).",
         UserWarning,
         stacklevel=3,
     )
@@ -667,6 +668,7 @@ class Expansion(ExpansionDrawing):
         orders: int | Iterable[int] | None = None,
         vertex_types: str | Iterable[str] | None = None,
         integrate_over: Any = None,
+        functionals: Mapping[str, ExternalFunctional] | None = None,
         method: str = "qmc_vectorized",
         n_samples: int = 2**13,
         seed: int | None = 42,
@@ -724,7 +726,8 @@ class Expansion(ExpansionDrawing):
                 tuple of the wrong length, or with an index outside
                 ``0..N-1``, raises ``ValueError``, and so does a tuple
                 that gives two operators sharing one component letter
-                (``<phi_a(x) phi_a(y)>``) two different indices.
+                (``<phi_a(x) phi_a(y)>``) two different indices.  It must
+                be ``None`` with read-outs.
             orders: subset of the expansion's orders, as one integer or a
                 list of them; ``None`` uses all.  An order the expansion
                 does not hold, an empty list, and a boolean, string or
@@ -760,6 +763,20 @@ class Expansion(ExpansionDrawing):
                   ``{"x"}`` for a source integrated along the line
                   of sight × a detector field at ``t_final``.
 
+            functionals: ``{point: ExternalFunctional}``.  A leg with a
+                :class:`~sft_wick.workflow.TimeWeight` is integrated over its
+                own time with that weight, and every other leg stays at its
+                fixed time.  It replaces ``integrate_over``.  With a
+                :class:`~sft_wick.workflow.Readout` on every operator, one
+                coefficient per component, the value is
+                ``sum_a prod_i c_i[a_i] G_a``; operators may then not share a
+                component letter when the field has several components, and
+                the result has ``component_pair=()`` and ``readout`` set.
+                ``method='exact'``, ``RateGradedGL`` and
+                ``gl_error='enhanced'`` are refused, and ``n_gauss='auto'``
+                with read-outs.  The calling process builds the coefficients
+                of all diagrams and component tuples first, so ``n_jobs``
+                does not speed up that step.
             method: Time integrator. Vectorized QMC is the default for high
                 dimensions. Gauss-Legendre integrates smooth, low-dimensional
                 pieces between time-coincidence planes. Adaptive nquad is
@@ -834,6 +851,27 @@ class Expansion(ExpansionDrawing):
         )
         # The guard reads it before the integrators do.
         integrate_over = _read_integrate_over_once(integrate_over)
+        weights = readouts = children = None
+        if functionals is not None:
+            from ..ext._weighted_legs import PreparedChildren
+
+            points = [point for _, _, point in self.observable_repr]
+            if type(_prepared) is PreparedChildren:  # only a sweep makes it
+                if any(self.dts_by_order[o][i] is not dt for o, i, _, dt in _prepared.tasks):
+                    raise ValueError("Expansion.evaluate: the prepared integrands belong to "
+                                     "another expansion.")
+                children = _prepared
+            weights = leg_weights(
+                functionals, points, "Expansion.evaluate", t_min=float(self.system.t_min),
+                t_final=t_final, integrate_over=integrate_over, external_times=external_times,
+                method=method, n_gauss=n_gauss, gl_error=gl_error,
+                prepared=None if children else _prepared,
+            )
+            readouts = leg_readouts(
+                functionals, points, [letter for _, letter, _ in self.observable_repr],
+                self.system._observable_components, component_pair, "Expansion.evaluate",
+            )
+            integrate_over = tuple(weights)
 
         # Collect tasks (diagram_term + metadata) up-front, in stable order,
         # then dispatch the whole batch to ``integrate_diagrams`` which handles
@@ -922,6 +960,16 @@ class Expansion(ExpansionDrawing):
 
         if isinstance(n_gauss, _AutoGL):
             gl_error = "auto"
+        integrands = None if _prepared is None else _prepared.integrands
+        exact_zero = weights is not None and (
+            readouts == () or any(leg.is_zero for leg in weights.values()))
+        if weights is not None:
+            from ..ext._weighted_legs import weighted_integrands
+
+            integrands = weighted_integrands(
+                diagram_terms, coupling_values, fi, weights,
+                contraction_backend, contraction_max_bytes, readouts, children,
+            )
         _total, details = integrate_diagrams(
             diagram_terms,
             coupling_values=coupling_values,
@@ -939,7 +987,7 @@ class Expansion(ExpansionDrawing):
             n_gauss=n_gauss,
             external_times=external_times,
             progress_tick=_progress_tick,
-            _prepared_integrands=None if _prepared is None else _prepared.integrands,
+            _prepared_integrands=integrands,
             gl_chunk_size=gl_chunk_size,
             **replica_options,
             **({"_gl_error": gl_error} if gl_error else {}),
@@ -981,6 +1029,8 @@ class Expansion(ExpansionDrawing):
                 )
                 if integrated.diagnostics is not None:
                     qmc_diagnostics[(order, i)] = integrated.diagnostics._asdict()
+            if exact_zero:
+                val, err = 0.0, 0.0  # whatever the integrator made of no samples
             row = _diagram_row(order, i, vtype, n_cross_C, val, err)
             if qmc_replicas is not None:
                 row["error_kind"] = "heavy_tail" if integrated.heavy_tail else "rqmc"
@@ -992,6 +1042,8 @@ class Expansion(ExpansionDrawing):
                 row["gl_delta"] = estimate.delta
             elif gl_error:
                 row["error_kind"] = "gl_delta"
+            if exact_zero and "error_kind" in row:
+                row["error_kind"] = "exact_zero"
             per_diagram.append(row)
             per_order[order] += val
             per_vtype[vtype] += val
@@ -1004,7 +1056,7 @@ class Expansion(ExpansionDrawing):
             per_diagram=per_diagram,
             positions=dict(positions),
             t_final=t_final,
-            component_pair=tuple(component_pair),
+            component_pair=() if readouts is not None else tuple(component_pair),
             n_samples=n_samples,
             seed=seed,
             qmc_replicas=qmc_replicas,
@@ -1018,6 +1070,9 @@ class Expansion(ExpansionDrawing):
                 tuple((row, detail[1]) for row, detail in zip(per_diagram, details))
                 if gl_error else ()
             ),
+            readout=None if readouts is None else {
+                point: functionals[point].readout.coefficients for point in points
+            },
         )
 
     def sweep(
@@ -1032,6 +1087,7 @@ class Expansion(ExpansionDrawing):
         orders: int | Iterable[int] | None = None,
         vertex_types: str | Iterable[str] | None = None,
         integrate_over: Any = None,
+        functionals: Mapping[str, ExternalFunctional] | None = None,
         method: str = "qmc_vectorized",
         n_samples: int = 2**13,
         seed: int | None = 42,
@@ -1102,6 +1158,15 @@ class Expansion(ExpansionDrawing):
                 per grid point with ``value`` 0 and null diagram columns
                 (under the connected target, every selected order no
                 selected diagram reaches).
+            functionals: as in :meth:`evaluate`, checked once for the whole
+                grid.  A weight function needs ``TimeWeight(t_final='any')``
+                when the grid has several ``t_final``; a number allows that
+                one end time only.
+                With read-outs there is no component axis:
+                ``component_pairs`` and ``component_tuples`` must be None,
+                the rows have no component columns, and the result has
+                ``component_keys=()`` and ``readout`` set.
+                ``executor='threads'`` is refused.
             n_jobs: parallelise over Cartesian-product grid points
                 (``positions × t_final × external times × component
                 tuples``).
@@ -1184,6 +1249,7 @@ class Expansion(ExpansionDrawing):
                 vertex_types=vertex_types,
                 # The guard and every grid point read it.
                 integrate_over=_read_integrate_over_once(integrate_over),
+                **({} if functionals is None else {"functionals": functionals}),
                 method=method,
                 n_samples=n_samples,
                 seed=seed,
@@ -1228,11 +1294,15 @@ class Expansion(ExpansionDrawing):
         contraction_backend: str = "ordered",
         contraction_max_bytes: int = DEFAULT_CONTRACTION_MAX_BYTES,
         executor: str = "loky",
+        functionals=None,
     ):
         from sft_wick.evaluate import _execution_options, _propagator_scope
 
         if executor not in SWEEP_EXECUTORS:
             raise ValueError(f"sweep executor must be 'loky' or 'threads'; got {shown(executor)}")
+        if functionals is not None and executor == "threads":
+            raise NotImplementedError("Expansion.sweep: functionals does not support "
+                                      "executor='threads'.")
         if executor == "threads":
             _check_threaded_sweep(self.system, propagators, propagator_cache_bytes)
 
@@ -1257,6 +1327,7 @@ class Expansion(ExpansionDrawing):
                 orders=orders,
                 vertex_types=vertex_types,
                 integrate_over=integrate_over,
+                **({} if functionals is None else {"functionals": functionals}),
                 method=method,
                 n_samples=n_samples,
                 seed=seed,
@@ -1299,6 +1370,7 @@ class Expansion(ExpansionDrawing):
         _lookup_cache=None,
         _execution=None,
         executor="loky",
+        functionals=None,
     ):
         from .result import SweepResult
         from sft_wick.evaluate import (
@@ -1367,6 +1439,20 @@ class Expansion(ExpansionDrawing):
             _check_axis(f"positions_grid[{shown(k)}]", v)
         for k, v in zip(et_keys, et_values):
             _check_axis(f"external_times_grid[{shown(k)}]", v)
+        legs = readouts = None
+        zero = False
+        if functionals is not None:
+            points = [point for _, _, point in self.observable_repr]
+            legs, readouts, zero = sweep_functionals(
+                functionals, points, [letter for _, letter, _ in self.observable_repr],
+                self.system._observable_components, t_final_grid=t_final_grid,
+                component_pairs=component_pairs, component_tuples=component_tuples,
+                label="Expansion.sweep", t_min=float(self.system.t_min),
+                integrate_over=integrate_over, external_times=external_times_grid,
+                method=method, n_gauss=n_gauss, gl_error=gl_error,
+            )
+            if readouts is not None:
+                comp_tuples, comp_cols = [None], ()
 
         _check_sweep_columns(
             pos_keys, et_keys, comp_cols, qmc_replicas=qmc_replicas,
@@ -1411,7 +1497,7 @@ class Expansion(ExpansionDrawing):
         _guard_external_times(
             self,
             _time_settings(t_final_grid, external_times_grid),
-            integrate_over,
+            integrate_over if legs is None else legs,
             float(self.system.t_min),
             "Expansion.sweep",
         )
@@ -1471,7 +1557,9 @@ class Expansion(ExpansionDrawing):
                     }
                 ),
             )
-            if reuse_integrands or threaded
+            if (reuse_integrands or threaded) and functionals is None
+            else self._prepare_weighted_sweep(tasks, comp_tuples, readouts, _execution)
+            if reuse_integrands and not zero
             else {}
         )
 
@@ -1495,6 +1583,7 @@ class Expansion(ExpansionDrawing):
                 n_gauss=n_gauss,
                 _progress_tick=tick,
                 _prepared=prepared.get(comp),
+                **({} if functionals is None else {"functionals": functionals}),
                 _guard_response=False,
                 _guard_diagonal=False,
                 gl_chunk_size=gl_chunk_size,
@@ -1566,7 +1655,7 @@ class Expansion(ExpansionDrawing):
                 k: _hashable_position(v) for k, v in positions.items()
             }
             # One column per observable operator, named by position.
-            comp_fields = dict(zip(comp_cols, comp))
+            comp_fields = dict(zip(comp_cols, comp or ()))
             point_rows = list(res.per_diagram)
             present_orders = {row["order"] for row in point_rows}
             # Grid/order placeholders record exact zero coefficients; null
@@ -1616,6 +1705,9 @@ class Expansion(ExpansionDrawing):
             _vertex_degrees={
                 (order, diagram_index): _vertex_degree(diagram.coupling_sum, self._vertex_aliases)
                 for order, diagram_index, _, diagram in tasks
+            },
+            readout=None if readouts is None else {
+                point: functionals[point].readout.coefficients for point in points
             },
         )
 
@@ -1752,6 +1844,22 @@ class Expansion(ExpansionDrawing):
             )
             prepared[comp] = _PreparedSweepPoint(tasks, cv, integrands, cross_counts)
         return prepared
+
+    def _prepare_weighted_sweep(self, tasks, component_tuples, readouts, execution):
+        """The children of the static diagrams, once per component tuple or read-out."""
+        from ..ext._weighted_legs import PreparedChildren
+
+        cv = self.system.build_coupling_values()
+        dynamic = {name for name, value in cv.items() if callable(value)}
+        static = [not (_collect_symbol_names(dt.coupling_sum) & dynamic) for *_, dt in tasks]
+        counts = tuple(count_cross_group_c(dt) for *_, dt in tasks)
+        execution = execution or {}
+        return {comp: PreparedChildren.build(
+            tasks, cv, counts, static,
+            ((_component_indices(comp, self.observable_repr), ()),) if readouts is None
+            else readouts, execution.get("contraction_backend", "ordered"),
+            execution.get("contraction_max_bytes", DEFAULT_CONTRACTION_MAX_BYTES),
+        ) for comp in component_tuples}
 
     def _original_vertex_names(self, names) -> set[str]:
         aliases = self._vertex_aliases

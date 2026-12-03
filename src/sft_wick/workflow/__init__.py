@@ -37,6 +37,7 @@ Example::
 
 from .config import ConfigError, ConfigWarning
 from .expansion import Expansion
+from .functionals import ExternalFunctional, Readout, TimeWeight
 from .propagators import Propagators, propagators_from_cache
 from .r_contracted import build_R_contracted_callable
 from .result import Result, SweepResult
@@ -84,6 +85,7 @@ __all__ = [
     "DampedCosineTemporal",
     "DiagonalA",
     "Expansion",
+    "ExternalFunctional",
     "ExplicitR",
     "ExponentialSpatial",
     "ExponentialTemporal",
@@ -108,6 +110,7 @@ __all__ = [
     "PronyMemory",
     "embed_system",
     "Propagators",
+    "Readout",
     "Result",
     "SeparableRotation",
     "SeparableTranslation",
@@ -116,4 +119,5 @@ __all__ = [
     "TabulatedC",
     "SweepResult",
     "System",
+    "TimeWeight",
 ]

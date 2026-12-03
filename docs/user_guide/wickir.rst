@@ -281,7 +281,9 @@ the adjusted values.
 
 External times default to ``t_final`` and allow per-point overrides.
 ``integrate_over`` lists swept external labels, with ``"all"`` for every
-external point and null for none. The integration interval starts at
+external point and null for none.  A sweep with ``functionals`` records its
+time-weighted legs here; the weights and read-out coefficients are not part
+of WickIR. The integration interval starts at
 ``t_min``. ``swept_external_ceiling`` sets the upper bound for swept
 external times to ``t_final``. ``integration_ceiling`` gives the global
 upper bound for internal times as the latest of ``t_final`` and the pinned

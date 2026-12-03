@@ -144,8 +144,9 @@ def _config(configuration, overrides):
 
 
 def _describe_workflow(cfg, system):
-    from .schema import _plain
+    from .schema import _functionals_layout, _plain
 
+    functionals = cfg.sweep.functionals
     return {
         "system": system.describe(),
         "latex": system.to_latex(),
@@ -158,6 +159,7 @@ def _describe_workflow(cfg, system):
             "component_tuples": cfg.sweep.component_tuples,
             "integrate_over": cfg.sweep.integrate_over,
             "external_times_grid": cfg.sweep.external_times_grid,
+            **({} if functionals is None else {"functionals": _functionals_layout(functionals)}),
         }),
     }
 

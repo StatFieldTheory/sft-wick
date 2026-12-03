@@ -276,6 +276,8 @@ def sensitivity(system, observable, params, *, orders, propagators, positions, t
         raise ValueError("params must map nonempty parameter names to directions")
     if "vertex_types" in evaluate_options:
         raise ValueError("sensitivity selects marked vertices itself")
+    if evaluate_options.get("functionals") is not None:
+        raise ValueError("sensitivity does not support functionals")
     check_covariance(system.n_components, propagators)
     requested = _order_selection(orders, "System.sensitivity: orders", required=True)
     if requested is None:

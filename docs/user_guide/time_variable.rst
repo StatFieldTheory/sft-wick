@@ -173,4 +173,6 @@ The ``χ`` system of TV4, written from its ``λ`` system.  With
 ``C_of_chi`` is C as a function of ``χ`` and ``chi_s`` the comoving distance
 of the source.  The cubic vertex keeps ``F = −1``.  The observable
 ``Φ = ∫ φ dλ`` is ``∫ φ~ dχ``, so ``integrate_over="all"`` with
-``t_final=chi_s`` evaluates it unchanged.
+``t_final=chi_s`` evaluates it unchanged.  For a weighted line of sight,
+``∫ W(χ) φ~ dχ``, give ``W`` to that leg as a ``TimeWeight``; see
+:ref:`external-functionals`.

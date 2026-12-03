@@ -890,14 +890,21 @@ def test_YC10_every_sweep_key_is_accepted_and_read(tmp_path):
     assert _SWEEP_KEYS == fields | {"component_tuples"}
     required = {"positions_grid", "t_final_grid", "component_tuples",
                 "component_pairs"}
+    from sft_wick.workflow import ExternalFunctional, TimeWeight
+
     fixed_gl = {"method": "gauss_legendre", "n_gauss": 6, "gl_error": True}
     auto_gl = {"method": "gauss_legendre", "n_gauss": "auto", "gl_tol": 1e-5}
-    assert set(_SWEEP_VALUES) | fixed_gl.keys() | auto_gl.keys() == _SWEEP_KEYS - required
+    # Its own set: functionals refuses integrate_over and the threads executor.
+    functionals = {"functionals": {"x": {"time_weight": {"support": [0.4, 1.2]}}}}
+    loaded_functionals = {
+        "x": ExternalFunctional(time_weight=TimeWeight(support=(0.4, 1.2)))}
+    sets = (_SWEEP_VALUES, fixed_gl, auto_gl, functionals)
+    assert set().union(*sets) == _SWEEP_KEYS - required
 
     path = tmp_path / "c.yaml"
     default = SweepConfig(positions_grid={}, t_final_grid=[],
                           component_pairs=[])
-    for values in (_SWEEP_VALUES, fixed_gl, auto_gl):
+    for values in sets:
         cfg = _base_config()
         cfg["sweep"]["component_pairs"] = cfg["sweep"].pop("component_tuples")
         cfg["sweep"].update(values)
@@ -906,7 +913,8 @@ def test_YC10_every_sweep_key_is_accepted_and_read(tmp_path):
         assert loaded.component_tuples == [(0, 0), (0, 1), (1, 1)]
         for key, value in values.items():
             assert getattr(default, key) != value, key
-            assert getattr(loaded, key) == value, key
+            expected = loaded_functionals if key == "functionals" else value
+            assert getattr(loaded, key) == expected, key
 
 
 # ---------------------------------------------------------------------------
@@ -964,9 +972,13 @@ def test_YC11_allowed_keys_are_the_config_fields():
 
 
 #: Keys the annotated example gives only as a commented line, because each
-#: excludes a key the example sets (``dt`` excludes ``n_grid_t``, and
-#: ``component_pairs`` is the older name of ``component_tuples``).
-_EXAMPLE_ALTERNATES = {("propagators",): {"dt"}, ("sweep",): {"component_pairs"}}
+#: excludes a key the example sets (``dt`` excludes ``n_grid_t``,
+#: ``component_pairs`` is the older name of ``component_tuples``, and
+#: ``functionals`` with read-outs excludes ``component_tuples``).
+_EXAMPLE_ALTERNATES = {
+    ("propagators",): {"dt"},
+    ("sweep",): {"component_pairs", "functionals"},
+}
 
 
 def test_YC11_the_reference_example_uses_only_accepted_keys(tmp_path):

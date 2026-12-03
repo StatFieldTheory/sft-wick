@@ -565,10 +565,13 @@ EXT_MODULES = frozenset("""
     resum _opt ext.resum ext._scalar_quartic ext.graded_gl ext._zero_coefficient workflow.version_compare
     workflow.record workflow._record_sources workflow._resource_worker workflow.reference_check
     workflow._describe workflow.serve mcp mcp.__main__ mcp._linux_sandbox mcp._modules mcp._tools
-    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit ext.wickir_gl
+    ext ext._scalar_kernel_grid ext.self_energy ext.amputation _quenched ext.kernel_targets ext.kernel_count ext.qmc ext.diagram_iteration ext._free_pairings ext.multiplicity ext._sampling ext.panel_recursion ext.treewidth ext.diagram_ode ext.carma ext._carma_fit ext.wickir_gl ext._weighted_legs
 """.split())
 LAZY_ADAPTERS = {
     ("workflow.expansion", "Expansion.covariance", "uq.estimators"),
+    ("workflow.expansion", "Expansion.evaluate", "ext._weighted_legs"),
+    ("workflow.expansion", "Expansion._prepare_weighted_sweep", "ext._weighted_legs"),
+    ("workflow.estimate", "_breakpoint_leaves", "ext._weighted_legs"),
     ("workflow.expansion", "Expansion.self_energy", "ext.self_energy"),
     ("workflow.expansion", "Expansion.amputated_terms", "ext.amputation"),
     ("_connected", "kernel_incidence_for", "ext.kernel_targets"),
@@ -627,7 +630,15 @@ FILE_IMPORTS = {
 # lines. Warm dispatch adds 34 lookup, 21 cache and 5 propagator lines.
 # The subprocess-only resource worker (117 lines) moves outside the core.
 # Warm request-local, byte-bounded covariance time factors add 88 lookup lines.
-CORE_MAX_LINES = 48723
+# Time weights and read-outs of external legs add 299 lines of types and request
+# checks, 108 in expansion (evaluate and sweep), 4 workflow exports and 10 in
+# result (the kind of an automatic result and the read-outs). The weighted
+# integrand lives in ext.
+# Their YAML key sweep.functionals adds 247 lines of parsing and checks with a
+# path per key in config, 48 in the dry-run estimate (read-out tuples and
+# Gauss-Legendre leaves), 34 in schema, 4 in run checks, 3 in the CLI summary
+# and 2 in resources.
+CORE_MAX_LINES = 49481
 
 
 def _package_sources(root=None):

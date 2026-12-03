@@ -24,8 +24,10 @@ def runs_scalar_loop(method: str) -> bool:
 
 
 def grid_points(sweep) -> int:
-    """The Cartesian grid points of a :class:`SweepConfig`."""
-    axes = [*sweep.positions_grid.values(), sweep.t_final_grid, sweep.component_tuples]
+    """The Cartesian grid points of a :class:`SweepConfig`.  Read-outs
+    replace the component axis by one point."""
+    comps = sweep.component_tuples
+    axes = [*sweep.positions_grid.values(), sweep.t_final_grid, [None] if comps is None else comps]
     axes += (sweep.external_times_grid or {}).values()
     return math.prod(len(axis) for axis in axes)
 

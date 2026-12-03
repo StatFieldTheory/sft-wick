@@ -223,6 +223,7 @@ class MomentPolynomial:
             n_samples=result.n_samples,
             seed=result.seed,
             evaluation=provenance,
+            **({} if result.readout is None else {"readout": result.readout}),
         )
         return cls._make(parameters, reference, result.by_order, sums, meta)
 

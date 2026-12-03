@@ -74,7 +74,7 @@ def prepare_replay_config(data, module_names=None):
         for key, value in item.items():
             if not isinstance(key, str):
                 raise ValueError("recorded configuration keys must be strings")
-            if scope != "grid" and value is not None:
+            if scope not in ("grid", "points") and value is not None:
                 if key in ("path", "cache_path", "coupling_path"):
                     raise ValueError(f"recorded workflows require inline data and no file cache ({key})")
                 if key == "module" or key.endswith("_module"):
@@ -86,6 +86,10 @@ def prepare_replay_config(data, module_names=None):
                 child_scope = "sweep"
             elif scope == "sweep" and key in _GRIDS:
                 child_scope = "grid"
+            elif scope == "sweep" and key == "functionals":
+                # Point names, which may read like file keys; below them the
+                # checks apply, so a weight_module enters the manifest.
+                child_scope = "points"
             items.append((value, child_scope))
     try:
         # Copy the YAML tree without reordering its axes.
@@ -190,6 +194,7 @@ def _omit_neutral_defaults(resolved):
     for section, key, default in (
         ("propagators", "c_table", None),
         ("sweep", "executor", "loky"),
+        ("sweep", "functionals", None),
     ):
         values = result.get(section)
         if isinstance(values, dict) and key in values and values[key] == default:
@@ -290,7 +295,7 @@ def _diagram_digest(cfg, expansion):
     _, _, iso_r, iso_c = expansion._line_diagonals
     arguments = dict(target=cfg.expand.target, iso_R=iso_r, iso_C=iso_c,
                      t_min=cfg.system.t_min, n_components=cfg.system.n_components,
-                     integrate_over=cfg.sweep.integrate_over)
+                     integrate_over=cfg.sweep.swept_legs)
     ordered = [
         [order, [ir_digest(to_ir(term, **arguments)) for term in expansion.diagrams(order)]]
         for order in expansion.orders

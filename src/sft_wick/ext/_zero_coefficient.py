@@ -22,7 +22,15 @@ def coefficient_vanishes(integrand: Any) -> bool:
     coefficient.  The factors are examined instead, and the coefficient is
     not built.  ``snapshot.nonzero == 0`` alone is no proof, because the
     count can be a lower bound.  ``False`` means nonzero or not proved.
+
+    An integrand that carries the coefficient of another names it with
+    ``_coefficient_source()``, and that one is examined; ``None`` there
+    means not proved.
     """
+    source = getattr(type(integrand), "_coefficient_source", None)
+    if source is not None:
+        inner = source(integrand)
+        return inner is not None and coefficient_vanishes(inner)
     array, snapshot = factorized_state(integrand)
     if integrand.dynamic_coupling is not None or array is None:
         return False

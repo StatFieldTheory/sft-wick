@@ -118,3 +118,18 @@ def test_tabulation_horizon_and_destinations_are_checked_before_the_run(tmp_path
     assert exc.value.path == "sweep.external_times_grid.y"
     cfg = load_workflow_config(path, {"sweep.external_times_grid.x": [0.0]})
     check_before_run(cfg)
+
+
+def test_a_time_weighted_leg_counts_as_integrated(tmp_path):
+    """A leg sweep.functionals weights is integrated from t_min, as one in
+    integrate_over is, and TabulatedR reads no time below 0."""
+    path, raw, _ = _config(tmp_path)
+    grid = np.array([-1.0, 0.0, 1.0, 2.0])
+    np.savez(path.parent / "c.npz", t_grid=grid, values=np.minimum.outer(grid + 1, grid + 1))
+    raw["system"]["t_min"] = -1.0
+    raw["expand"] = {"observable": ["phi(x)", "psi(y)"], "orders": [0]}
+    path.write_text(yaml.safe_dump(raw))
+    check_before_run(load_workflow_config(path))
+    weighted = {"sweep.functionals.x.time_weight.weight": 1.0}
+    with pytest.raises(ConfigError, match="nonnegative times"):
+        check_before_run(load_workflow_config(path, weighted))

@@ -36,7 +36,7 @@ import zipfile
 import zlib
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from dataclasses import fields as _dc_fields
 from pathlib import Path
 from typing import Any, Literal
@@ -203,11 +203,24 @@ class SweepConfig:
     gl_error: bool | Literal["enhanced"] = False
     gl_tol: float | None = None
     executor: Literal["loky", "threads"] = "loky"
+    #: ``{point: ExternalFunctional}`` from ``sweep.functionals``, in the
+    #: order of the observable's points.  With read-outs the component axis
+    #: is ``None``.
+    functionals: dict | None = None
 
     @property
     def component_tuples(self) -> list:
         """The component axis (one index per observable operator)."""
         return self.component_pairs
+
+    @property
+    def swept_legs(self) -> Any:
+        """The legs integrated over time: ``integrate_over``, or the points
+        that ``functionals`` gives a time weight (``None`` for none)."""
+        if self.functionals is None:
+            return self.integrate_over
+        legs = tuple(p for p, f in self.functionals.items() if f.time_weight is not None)
+        return legs or None
 
 
 @dataclass(frozen=True)
@@ -271,8 +284,8 @@ class ConfigError(_ConfigMessage, ValueError):
     ``unknown_key``
         A key the block does not read, in the file or in an override.
     ``unknown_point``
-        A ``sweep.positions_grid`` name that ``expand.observable`` does not
-        use.
+        A ``sweep.positions_grid``, ``sweep.external_times_grid`` or
+        ``sweep.functionals`` name that ``expand.observable`` does not use.
     ``duplicate_key``
         A key written twice in one mapping of the file.
     ``invalid_value``
@@ -963,6 +976,7 @@ _SWEEP_KEYS = frozenset(
         "external_times_grid",
         "component_tuples",
         "component_pairs",
+        "functionals",
     }
 )
 
@@ -1296,6 +1310,46 @@ def _check_integrate_over(expand_cfg, sweep_cfg) -> None:
         )
 
 
+def _functionals_by_point(expand_cfg, sweep_cfg):
+    """``sweep_cfg`` with ``sweep.functionals`` in the order of the
+    observable's points, once each names one operator's point and either
+    every operator or none has a read-out.
+
+    The order is the multiplication order of the weights, so a record whose
+    keys were sorted replays the same numbers.
+    """
+    from .system import _OBS_PATTERN
+
+    functionals = sweep_cfg.functionals
+    if functionals is None:
+        return sweep_cfg
+    points = [_OBS_PATTERN.match(s).group("spatial") for s in expand_cfg.observable]
+    unknown = [p for p in functionals if p not in points]
+    if unknown:
+        raise ConfigError(
+            "unknown_point", f"sweep.functionals.{unknown[0]}",
+            f"names a point expand.observable does not name; its points are "
+            f"{sorted(set(points))}", _nearest(unknown[0], set(points)),
+        )
+    shared = sorted({p for p in points if points.count(p) > 1})
+    if shared:
+        raise ConfigError(
+            "invalid_value", "expand.observable",
+            f"puts several operators at {shared}; sweep.functionals gives each "
+            f"operator its own time and needs one point per operator",
+        )
+    read = [p for p in points if p in functionals and functionals[p].readout is not None]
+    missing = [p for p in points if p not in read]
+    if read and missing:
+        raise ConfigError(
+            "invalid_value", f"sweep.functionals.{missing[0]}",
+            f"needs a readout, since {read[0]} has one; a unit vector selects "
+            f"one component",
+        )
+    ordered = {p: functionals[p] for p in points if p in functionals}
+    return replace(sweep_cfg, functionals=ordered)
+
+
 def _integrate_over_selection(raw: Any):
     """``sweep.integrate_over``: ``None``, ``"all"``, or a list of point
     names.  One other string is one point name, as one string is one
@@ -1359,6 +1413,19 @@ def _position(value: Any, where: str):
     return entries if isinstance(value, list) else value
 
 
+def _refuse_point_name(key: Any, where: str, example: str) -> None:
+    """A key of the mapping at ``where`` names a point, so it is a string."""
+    if not isinstance(key, str):
+        raise ConfigError(
+            "invalid_value",
+            _join(where, key),
+            f"the point name is a {type(key).__name__}, not a string.  "
+            f"YAML reads an unquoted 1, 2.5, on, off, yes, no, true, false "
+            f"or null as a number, a boolean or null; quote the name as "
+            f"expand.observable spells it, e.g. '1': {example}",
+        )
+
+
 def _parse_point_grid(raw: Any, where: str, read=_position) -> dict:
     """``positions_grid`` / ``external_times_grid``: a mapping from point
     names (strings) to lists of values, each read with ``read(value, path)``."""
@@ -1371,15 +1438,7 @@ def _parse_point_grid(raw: Any, where: str, read=_position) -> dict:
         )
     out = {}
     for key, values in raw.items():
-        if not isinstance(key, str):
-            raise ConfigError(
-                "invalid_value",
-                _join(where, key),
-                f"the point name is a {type(key).__name__}, not a string.  "
-                f"YAML reads an unquoted 1, 2.5, on, off, yes, no, true, false "
-                f"or null as a number, a boolean or null; quote the name as "
-                f"expand.observable spells it, e.g. '1': [0.0]",
-            )
+        _refuse_point_name(key, where, "[0.0]")
         axis = f"{where}.{key}"
         out[key] = [
             read(value, f"{axis}[{i}]")
@@ -1455,7 +1514,7 @@ def _parse_workflow_data(data, base_dir, _source_files, record):
         default_dt = _number(default_dt, "propagators.dt")
 
     with _refused_at("sweep"):
-        sweep_cfg = _parse_sweep(sweep_d)
+        sweep_cfg = _parse_sweep(sweep_d, base_dir)
     with _refused_at("system"):
         system_cfg = _parse_system(
             system_d, base_dir, default_dt=default_dt, t_max=props_d.get("t_max")
@@ -1464,6 +1523,7 @@ def _parse_workflow_data(data, base_dir, _source_files, record):
         expand_cfg = _parse_expand(expand_d)
     _check_position_labels(expand_cfg, sweep_cfg)
     _check_integrate_over(expand_cfg, sweep_cfg)
+    sweep_cfg = _functionals_by_point(expand_cfg, sweep_cfg)
     with _refused_at("propagators"):
         props_cfg = _parse_propagators(props_d, base_dir, system_cfg.t_min)
     output_cfgs = []
@@ -2854,7 +2914,140 @@ def _check_execution_keys(d: dict) -> None:
             raise
 
 
-def _parse_sweep(d: dict) -> SweepConfig:
+#: The keys of a ``sweep.functionals`` entry, and of its ``time_weight``.
+_FUNCTIONAL_KEYS = ("time_weight", "readout")
+_TIME_WEIGHT_KEYS = ("weight", "weight_module", "weight_attr", "support", "breakpoints", "t_final")
+
+
+def _numbers_at(value: Any, where: str, usage: str) -> tuple:
+    """A YAML list of numbers, an entry refused at ``where[i]``.  A set is
+    refused: it has no order, and a read-out's order picks the components."""
+    if isinstance(value, collections.abc.Set):
+        raise ConfigError("invalid_value", where, usage)
+    return tuple(
+        _number(v, f"{where}[{i}]") for i, v in enumerate(_as_list(value, where, usage))
+    )
+
+
+def _parse_time_weight(block: Any, base_dir: Path, where: str):
+    """A ``time_weight`` block as a :class:`~.functionals.TimeWeight`."""
+    from .functionals import TimeWeight
+
+    if not isinstance(block, collections.abc.Mapping):
+        raise ConfigError(
+            "invalid_value", where,
+            f"must be a mapping of weight or weight_module, support, breakpoints and "
+            f"t_final, or {{}} for the weight 1; got {shown(block)}",
+        )
+    _reject_unknown_keys(block, _TIME_WEIGHT_KEYS, where)
+    if "weight" in block and "weight_module" in block:
+        raise ConfigError("invalid_value", f"{where}.weight_module",
+                          "provide exactly one of {'weight', 'weight_module'}")
+    if "weight_module" in block:
+        weight = _load_named(block, base_dir, where, "weight_module", "weight_attr", "weight")
+    elif "weight_attr" in block:
+        raise ConfigError("invalid_value", f"{where}.weight_attr", "'weight_attr' names the "
+                          "callable in 'weight_module' and does nothing with 'weight'")
+    else:
+        weight = _number(block.get("weight", 1.0), f"{where}.weight")
+    support = block.get("support")
+    if support is not None:
+        support = _numbers_at(support, f"{where}.support",
+                              f"must be two times [start, stop]; got {shown(support)}")
+    cuts = block.get("breakpoints")
+    cuts = () if cuts is None else _numbers_at(
+        cuts, f"{where}.breakpoints", f"must be a list of times, e.g. [1.1]; got {shown(cuts)}")
+    t_final = block.get("t_final")
+    if t_final is not None and not (isinstance(t_final, str) and t_final == "any"):
+        try:
+            t_final = _number(t_final, f"{where}.t_final")
+        except ConfigError:
+            raise ConfigError("invalid_value", f"{where}.t_final", f"must be a number, any "
+                              f"or null; got {shown(t_final)}") from None
+    with _refused_at(f"{where}.support"):
+        return TimeWeight(weight, support=support, breakpoints=cuts, t_final=t_final)
+
+
+def _parse_functionals(raw: Any, base_dir: Path) -> dict | None:
+    """``sweep.functionals``: ``{point: ExternalFunctional}``, or ``None``.
+
+    An entry's ``time_weight`` or ``readout`` may be left out, not set to
+    null: ``time_weight:`` with nothing after it would fix the leg at
+    ``t_final`` where ``{}`` integrates it.
+    """
+    from .functionals import ExternalFunctional, Readout
+
+    if raw is None:
+        return None
+    where = "sweep.functionals"
+    if not isinstance(raw, collections.abc.Mapping) or not raw:
+        raise ConfigError(
+            "invalid_value", where,
+            f"must be a mapping from point names to a time_weight, a readout or both, "
+            f"e.g. {{x: {{time_weight: {{}}}}}}; got {shown(raw)}",
+        )
+    out = {}
+    for point, entry in raw.items():
+        _refuse_point_name(point, where, "{time_weight: {}}")
+        here = f"{where}.{point}"
+        if not isinstance(entry, collections.abc.Mapping):
+            raise ConfigError("invalid_value", here, f"must be a mapping with a time_weight, "
+                              f"a readout or both; got {shown(entry)}")
+        _reject_unknown_keys(entry, _FUNCTIONAL_KEYS, here)
+        for key in _FUNCTIONAL_KEYS:
+            if key in entry and entry[key] is None:
+                raise ConfigError("invalid_value", f"{here}.{key}", "is null; leave the key "
+                                  "out, or write time_weight: {} for the weight 1")
+        weight = entry.get("time_weight")
+        if weight is not None:
+            weight = _parse_time_weight(weight, base_dir, f"{here}.time_weight")
+        readout = entry.get("readout")
+        if readout is not None:
+            usage = f"must be a list of coefficients, one per component; got {shown(readout)}"
+            with _refused_at(f"{here}.readout"):
+                readout = Readout(_numbers_at(readout, f"{here}.readout", usage))
+        with _refused_at(here):
+            out[point] = ExternalFunctional(time_weight=weight, readout=readout)
+    return out
+
+
+def _has_readouts(sweep_cfg) -> bool:
+    return sweep_cfg.functionals is not None and any(
+        f.readout is not None for f in sweep_cfg.functionals.values())
+
+
+def _check_sweep_functionals(sw: SweepConfig) -> None:
+    """The rules of ``sweep.functionals`` that the sweep block decides, each
+    at the key it names; :meth:`Expansion.sweep` makes the same checks."""
+    refused = (
+        ("integrate_over", "chooses the integrated legs, so leave integrate_over out; "
+         "time_weight: {} integrates a leg uniformly") if sw.integrate_over is not None
+        else ("method", "does not support method 'exact'") if sw.method == "exact"
+        else ("gl_error", "does not support gl_error 'enhanced'") if sw.gl_error == "enhanced"
+        else ("n_gauss", "does not support n_gauss 'auto' with read-outs")
+        if sw.n_gauss == "auto" and _has_readouts(sw)
+        else ("executor", "does not support executor 'threads'") if sw.executor == "threads"
+        else None
+    )
+    if refused:
+        raise ConfigError("invalid_value", f"sweep.{refused[0]}", f"sweep.functionals {refused[1]}")
+    for point, functional in sw.functionals.items():
+        weight = functional.time_weight
+        if weight is None:
+            continue
+        where = f"sweep.functionals.{point}.time_weight"
+        if not callable(weight.weight) or weight.t_final == "any":
+            continue
+        if weight.t_final is None and len(sw.t_final_grid) > 1:
+            raise ConfigError("invalid_value", f"{where}.t_final", "is needed: a weight "
+                              "function used at several end times must declare any")
+        other = [t for t in sw.t_final_grid if weight.t_final not in (None, float(t))]
+        if other:
+            raise ConfigError("invalid_value", f"{where}.t_final", f"declares the weight for "
+                              f"{shown(weight.t_final)}, not for the end time {shown(other[0])}")
+
+
+def _parse_sweep(d: dict, base_dir: Path = Path()) -> SweepConfig:
     from sft_wick.evaluate import (
         _validate_gl_chunk_size,
         _validate_qmc_coupling_chunk_size,
@@ -2895,7 +3088,15 @@ def _parse_sweep(d: dict) -> SweepConfig:
         vertex_types = _vertex_type_selection(
             d.get("vertex_types"), "sweep.vertex_types"
         )
-    cps = _parse_component_axis(d)
+    functionals = _parse_functionals(d.get("functionals"), base_dir)
+    given = [k for k in ("component_tuples", "component_pairs") if d.get(k) is not None]
+    if functionals is None or not any(f.readout is not None for f in functionals.values()):
+        cps = _parse_component_axis(d)
+    elif given:
+        raise ConfigError("invalid_value", f"sweep.{given[0]}", "sweep.functionals sets the "
+                          "components with read-outs; leave this key out")
+    else:
+        cps = None
     seed = d.get("seed", SweepConfig.seed)
     method = text_of(d.get("method", SweepConfig.method))
     if method not in INTEGRATION_METHODS:
@@ -2950,7 +3151,7 @@ def _parse_sweep(d: dict) -> SweepConfig:
             "invalid_value", "sweep.executor",
             f"must be one of {_or_list(SWEEP_EXECUTORS)}; got {shown(executor)}",
         )
-    return SweepConfig(
+    sweep = SweepConfig(
         propagator_cache_bytes=d.get("propagator_cache_bytes"),
         propagator_cache_contract=d.get("propagator_cache_contract"),
         contraction_backend=d.get(
@@ -2981,7 +3182,11 @@ def _parse_sweep(d: dict) -> SweepConfig:
         qmc_replicas=qmc_replicas,
         qmc_heavy_tail=qmc_heavy_tail,
         gl_error=gl_error,
+        functionals=functionals,
     )
+    if functionals is not None:
+        _check_sweep_functionals(sweep)
+    return sweep
 
 
 def _seed(value: Any, qmc: bool) -> int:
@@ -3608,18 +3813,23 @@ def check_before_run(cfg: WorkflowConfig, system=None):
     with _refused_at("system"):
         system = build_system(cfg.system) if system is None else system
     with _refused_at("expand.observable"):
-        _parse_observable(
+        _, observable = _parse_observable(
             cfg.expand.observable, system, max(cfg.expand.orders, default=0)
         )
         columns = component_columns(len(cfg.expand.observable))
-    with _refused_at("sweep.component_tuples"):
-        _resolve_component_tuples(
-            None,
-            cfg.sweep.component_tuples,
-            tuple(cfg.expand.observable),
-            system._observable_components,
-            "sweep.component_tuples",
-        )
+    if _has_readouts(cfg.sweep):
+        # Read-outs replace the component axis, and the rows have no column
+        # of it; _resolve_component_tuples would read None as all zeros.
+        columns = ()
+    else:
+        with _refused_at("sweep.component_tuples"):
+            _resolve_component_tuples(
+                None,
+                cfg.sweep.component_tuples,
+                tuple(cfg.expand.observable),
+                system._observable_components,
+                "sweep.component_tuples",
+            )
     result_error = "auto" if cfg.sweep.n_gauss == "auto" else cfg.sweep.gl_error
     with _refused_at("sweep.positions_grid"):
         _check_sweep_columns(
@@ -3649,7 +3859,43 @@ def check_before_run(cfg: WorkflowConfig, system=None):
         )
     _check_spatial_grid(cfg, system)
     check_run_refusals(cfg, system)
+    if cfg.sweep.functionals is not None:
+        _check_functionals(cfg, system, observable)
     return system
+
+
+def _check_functionals(cfg: WorkflowConfig, system, observable) -> tuple:
+    """The rules of ``sweep.functionals`` that the system decides, then the
+    checks :meth:`Expansion.sweep` makes before its grid.  Returns the
+    weighted legs, the read-out tuples and whether every point is 0
+    (:func:`~.functionals.sweep_functionals`)."""
+    from .functionals import sweep_functionals
+
+    sw, n = cfg.sweep, system._observable_components
+    letters = [letter for _, letter, _ in observable]
+    shared = sorted({letter for letter in letters if letter and letters.count(letter) > 1})
+    if shared and n > 1 and _has_readouts(sw):
+        raise ConfigError("invalid_value", "expand.observable", f"shares the component letter "
+                          f"{shared}, which the read-outs of sweep.functionals cannot sum "
+                          f"separately; give each operator its own letter")
+    for point, functional in sw.functionals.items():
+        size = None if functional.readout is None else len(functional.readout.coefficients)
+        if size not in (None, n):
+            raise ConfigError("invalid_value", f"sweep.functionals.{point}.readout",
+                              f"needs {n} coefficients, one per component; got {size}")
+    try:
+        with _refused_at("sweep.functionals"):
+            return sweep_functionals(
+                sw.functionals, [point for _, _, point in observable], letters, n,
+                t_final_grid=sw.t_final_grid, component_pairs=None,
+                component_tuples=sw.component_tuples, label="sweep",
+                t_min=float(system.t_min), integrate_over=sw.integrate_over,
+                external_times=sw.external_times_grid, method=sw.method,
+                n_gauss=resolve_gl_order(sw.n_gauss, sw.method, sw.gl_tol, report_orders=True),
+                gl_error=sw.gl_error,
+            )
+    except NotImplementedError as exc:  # the parse refuses each case at its key
+        raise ConfigError("invalid_value", "sweep.functionals", str(exc)) from None
 
 
 #: The spatial grid keys of ``propagators`` each homogeneity reads; the keys
@@ -3783,6 +4029,7 @@ def evaluate_kwargs(cfg: WorkflowConfig) -> dict:
             sw.contraction_max_bytes,
         ),
         integrate_over=sw.integrate_over,
+        **({} if sw.functionals is None else {"functionals": sw.functionals}),
         method=sw.method,
         seed=sw.seed,
         n_gauss=sw.n_gauss,

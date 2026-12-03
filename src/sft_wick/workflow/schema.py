@@ -538,9 +538,28 @@ def _sweep() -> _Block:
     keys["component_tuples"] = _Key(
         _null(_COMPONENT_TUPLES),
         doc="Component indices, one per observable operator; required, or "
-        "give component_pairs.",
+        "give component_pairs, unless sweep.functionals has read-outs.",
     )
+    keys["functionals"] = _Key(_MapOf(_functional()), nullable=True, default=None, doc=(
+        "Per point of the observable, a time weight that integrates the leg "
+        "over its own time, a read-out of its components, or both."))
     return _Block(keys)
+
+
+def _functional() -> _Block:
+    weight = {
+        "weight": _Key(_NUMBER, doc="A constant weight, default 1; or give weight_module."),
+        "weight_module": _Key(_STRING, doc="Path to a .py file exporting the weight w(t)."),
+        "weight_attr": _Key(_STRING, doc="Default 'weight' with weight_module."),
+        "support": _Key(_null({**_NUMBERS, "minItems": 2, "maxItems": 2}), default=None),
+        "breakpoints": _Key(_null(_NUMBERS), default=[]),
+        "t_final": _Key(_null({"anyOf": [_NUMBER, {"const": "any"}]}), default=None),
+    }
+    parts = {
+        "time_weight": _Key(_table_block(cf._TIME_WEIGHT_KEYS, weight)),
+        "readout": _Key({**_NUMBERS, "minItems": 1}, doc="One coefficient per component."),
+    }
+    return _table_block(cf._FUNCTIONAL_KEYS, parts)
 
 
 def _output() -> _Block:
@@ -808,6 +827,19 @@ def _field_values(obj) -> dict:
     return {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)}
 
 
+def _functionals_layout(functionals) -> dict:
+    """``sweep.functionals`` laid out as YAML, with the parts each point
+    sets; a ``weight_module`` is the callable loaded from it."""
+    out = {}
+    for point, functional in functionals.items():
+        out[point] = {}
+        if functional.time_weight is not None:
+            out[point]["time_weight"] = _field_values(functional.time_weight)
+        if functional.readout is not None:
+            out[point]["readout"] = functional.readout.coefficients
+    return out
+
+
 def resolved_config(cfg, *, normalize=_plain) -> dict:
     """``cfg`` laid out as a YAML file, with the value the run uses for
     every key: defaults filled in, derived values shown (``n_grid_t`` from
@@ -850,6 +882,8 @@ def resolved_config(cfg, *, normalize=_plain) -> dict:
         system["embedding"] = _with_defaults(system_keys["embedding"].node, s.embedding)
     sweep = {}
     for name, value in _field_values(cfg.sweep).items():
+        if name == "functionals" and value is not None:
+            value = _functionals_layout(value)
         sweep["component_tuples" if name == "component_pairs" else name] = value
     expand = _field_values(cfg.expand)
     expand["diag_C"] = cf.effective_expand_diag_C(cfg)

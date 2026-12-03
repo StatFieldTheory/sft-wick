@@ -168,11 +168,12 @@ class Result:
             was performed.
         t_final: the external-time upper bound used.
         component_pair: observable's component indices (e.g. ``(1,
-            1)``).
+            1)``), or ``()`` with read-outs.
         n_samples, seed: integrator settings (for reproducibility).
         qmc_diagnostics: Sample concentration metrics indexed by
             ``(order, diagram_idx)`` when ``qmc_heavy_tail`` was requested.
         error_budget: Optional attached numerical and truncation estimates.
+        readout: ``{point: coefficients}`` of the read-outs, or None.
     """
 
     total: float
@@ -192,6 +193,7 @@ class Result:
         default=(), repr=False,
     )
     error_budget: ErrorBudget | None = field(default=None, repr=False)
+    readout: dict | None = None
 
     def __repr__(self) -> str:
         return (
@@ -199,7 +201,8 @@ class Result:
             f"by_order={_fmt_dict(self.by_order)}, "
             f"by_vertex_type={_fmt_dict(self.by_vertex_type)}, "
             f"positions={self.positions}, t_final={self.t_final}, "
-            f"component_pair={self.component_pair})"
+            f"component_pair={self.component_pair}"
+            + ("" if self.readout is None else f", readout={self.readout}") + ")"
         )
 
     def to_dict(self) -> dict:
@@ -237,6 +240,8 @@ class Result:
                 )
         if self.error_budget is not None:
             result["error_budget"] = asdict(self.error_budget)
+        if self.readout is not None:
+            result["readout"] = dict(self.readout)
         return result
 
     @property
@@ -246,7 +251,8 @@ class Result:
     def _group_error(self, rows):
         if self.gl_error == "auto":
             rows = tuple(rows)
-            return fsum(row["error"] for row, _ in rows), "gl_auto" if rows else "exact_zero"
+            active = any(row["error_kind"] == "gl_auto" for row, _ in rows)
+            return fsum(row["error"] for row, _ in rows), "gl_auto" if active else "exact_zero"
         if self.gl_error == "enhanced":
             rows = tuple(rows)
             return _enhanced_gl_error(rows).error, "gl_estimate" if rows else "exact_zero"
@@ -295,7 +301,8 @@ class SweepResult:
 
     - the sweep coordinate fields (``x``, ``y``, ..., ``t_final``, and one
       component column per observable operator: ``a``, ``b`` for a
-      2-point observable, ``a``, ``b``, ``c`` for a 3-point one),
+      2-point observable, ``a``, ``b``, ``c`` for a 3-point one; none
+      with read-outs),
     - the diagram coordinate fields (``order``, ``diagram_idx``,
       ``vertex_type``, ``n_cross_C``),
     - the integrand output (``value``, ``error``).
@@ -330,6 +337,8 @@ class SweepResult:
     # columns. IDs are unique within a perturbative order, not across them.
     _vertex_degrees: dict | None = field(default=None, repr=False, compare=False)
     _error_budgets: tuple[tuple[tuple, ErrorBudget], ...] = field(default=(), repr=False)
+    #: ``{point: coefficients}`` of the read-outs, or None.
+    readout: dict | None = field(default=None, repr=False)
 
     @property
     def error_budgets(self) -> dict[tuple, ErrorBudget]:
@@ -357,8 +366,9 @@ class SweepResult:
         """Sum across diagrams at each sweep point, grouped by
         ``order`` and sweep coordinates.  Returns a DataFrame with
         one row per (positions, t_final, components, order) and a
-        ``value`` column; the components are ``a, b`` for a 2-point
-        observable and ``a, b, c, ...`` for longer ones.
+        ``value`` column; the components are ``component_keys``: ``a, b``
+        for a 2-point observable, ``a, b, c, ...`` for longer ones, and
+        none with read-outs.
         """
         group_cols = self._point_columns() + ["order"]
         totals = self._totals(group_cols)

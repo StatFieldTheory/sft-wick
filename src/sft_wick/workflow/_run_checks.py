@@ -313,8 +313,11 @@ def _check_pinned_points(cfg: WorkflowConfig) -> None:
     """A point cannot be pinned at a time and integrated over time."""
     sweep = cfg.sweep
     pinned = set(sweep.external_times_grid or ())
-    names = sweep.integrate_over
+    names = sweep.swept_legs
     clash = sorted(pinned if names == "all" else pinned & set(names or ()))
+    if clash and sweep.functionals is not None:
+        raise ConfigError("invalid_value", f"sweep.external_times_grid.{clash[0]}", f"pins a "
+                          f"point that sweep.functionals.{clash[0]}.time_weight integrates")
     if clash:
         raise ConfigError(
             "invalid_value",
@@ -469,7 +472,8 @@ def _sweep_columns(cfg: WorkflowConfig) -> tuple:
         *sweep.positions_grid,
         "t_final",
         *(f"t_{p}" for p in sweep.external_times_grid or ()),
-        *component_columns(len(cfg.expand.observable)),
+        # Read-outs replace the component axis.
+        *(() if sweep.component_tuples is None else component_columns(len(cfg.expand.observable))),
         *_DIAGRAM_COLUMNS,
         *(("error_kind",) if sweep.qmc_replicas is not None or sweep.gl_error or sweep.n_gauss == "auto" else ()),
         *(("n_gauss_used", "n_gauss_checked") if sweep.n_gauss == "auto" else ()),
@@ -770,7 +774,7 @@ def _check_rate_times(cfg: WorkflowConfig, system) -> None:
         return
     if type(lin) is TabulatedR:
         if system.t_min < 0 and (
-            cfg.sweep.integrate_over or _request_reads_R(system, _selected_orders(cfg), set())
+            cfg.sweep.swept_legs or _request_reads_R(system, _selected_orders(cfg), set())
         ):
             raise ConfigError("invalid_value", "system.t_min", "integration with TabulatedR needs nonnegative times")
         if system._has_initial_mean and system.t_min <= 0:
@@ -801,7 +805,7 @@ def _check_order_zero_response_start(cfg, system):
     final = cfg.sweep.t_final_grid
     if not any(0 in axis for axis in itertools.chain(pinned.values(), (final,))):
         return
-    integrated = cfg.sweep.integrate_over
+    integrated = cfg.sweep.swept_legs
     for term in _order_zero_terms(cfg, system):
         for line in term.propagators:
             if line.kind != "R":

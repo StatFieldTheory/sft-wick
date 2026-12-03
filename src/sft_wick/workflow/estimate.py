@@ -18,6 +18,7 @@ runs in the dry run too when the table is a full grid.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 import itertools
 import time
 from dataclasses import dataclass, field
@@ -51,6 +52,11 @@ class CostEstimate:
     t_diagram_per_order: dict[int, float]
     sweep_n_jobs: int = 1
     notes: tuple[str, ...] = field(default_factory=tuple)
+    #: Read-out component tuples summed in each diagram evaluation.
+    n_readout_tuples: int | None = None
+    #: Gauss-Legendre leaves at the benchmark point, with and without the
+    #: breakpoints of ``sweep.functionals``.
+    gl_leaves: tuple[int, int] | None = None
 
     @property
     def est_table_s(self) -> float:
@@ -97,6 +103,12 @@ class CostEstimate:
                 f"[sft-wick]   C {units}: {self.n_c_calls} x "
                 f"{1e3 * self.t_c_call:.1f} ms = {self.est_table_s:.0f} s"
             )
+        if self.n_readout_tuples is not None:
+            lines.append(f"[sft-wick]   read-outs: {self.n_readout_tuples} component tuples "
+                         f"in each diagram evaluation, included in its time")
+        if self.gl_leaves is not None:
+            lines.append(f"[sft-wick]   Gauss-Legendre leaves at the benchmark point: "
+                         f"{self.gl_leaves[0]} ({self.gl_leaves[1]} without breakpoints)")
         per = ", ".join(
             f"order {o}: {1e3 * t:.1f} ms" for o, t in self.t_diagram_per_order.items()
         )
@@ -211,6 +223,7 @@ def _few_nodes(kwargs: dict) -> dict:
 def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     from ._run_checks import check_after_expansion
     from .config import (
+        _check_functionals,
         _load_c_closed_form,
         build_system,
         evaluate_kwargs,
@@ -235,9 +248,13 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     }
     # The component axis, checked against the observable exactly as the
     # sweep will check it, so a dry run reports a wrong tuple length.
+    # Read-outs replace it.
     from .expansion import _resolve_component_tuples
 
-    comps = _resolve_component_tuples(
+    readouts, zero = None, False
+    if sw.functionals is not None:
+        _, readouts, zero = _check_functionals(cfg, system, expansion.observable_repr)
+    comps = [None] if readouts is not None else _resolve_component_tuples(
         None,
         sw.component_tuples,
         expansion.observable_repr,
@@ -258,7 +275,7 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     _guard_external_times(
         expansion,
         _time_settings(sw.t_final_grid, sw.external_times_grid),
-        sw.integrate_over,
+        sw.swept_legs,
         float(system.t_min),
         "Expansion.sweep",
     )
@@ -284,6 +301,8 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     notes: list[str] = []
     if sw.n_gauss == "auto":
         notes.append("automatic GL refines each diagram separately; timings sample the largest final time")
+    if zero:
+        notes.append("sweep.functionals makes every grid point an exact zero")
     cache = props.cache
     if pc.table_rtol is not None and not cache._closed_form_only:
         notes.append(
@@ -384,21 +403,21 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
     )
     t_diag: dict[int, float] = {}
 
-    def _evaluate(o, n):
+    def _evaluate(o, n, **options):
         return expansion.evaluate(
             bench_props,
             positions=pos,
             t_final=t_f,
             external_times=et,
             component_pair=comps[0],
-            orders=[o],
-            vertex_types=None if vt is None else labels_at[o],
+            orders=[o] if o is not None else list(orders),
+            vertex_types=None if vt is None or o is None else labels_at[o],
             n_samples=n,
             # One benchmark setting: _estimate warns and reads the noise
             # for the whole grid.
             _guard_response=False,
             _guard_diagonal=False,
-            **evaluate_kwargs(cfg),
+            **dict(evaluate_kwargs(cfg), **options),
         )
 
     # Warm up on the cheapest order: the first evaluation at a separation
@@ -430,4 +449,33 @@ def _estimate(cfg, bench_seconds, report_preflight) -> CostEstimate:
         t_diagram_per_order=t_diag,
         sweep_n_jobs=int(sw.n_jobs),
         notes=tuple(notes),
+        n_readout_tuples=None if readouts is None else len(readouts),
+        gl_leaves=None if zero or not tasks else _breakpoint_leaves(
+            cfg, expansion, tasks, comps[0], readouts, partial(_evaluate, None, 1)),
     )
+
+
+def _breakpoint_leaves(cfg, expansion, tasks, comp, readouts, evaluate):
+    """The Gauss-Legendre leaves of the benchmark point with and without the
+    breakpoints of ``sweep.functionals``.  One node per dimension, since the
+    cuts do not depend on the rule, and the children are built once for both,
+    as ``reuse_integrands`` builds them."""
+    from dataclasses import replace
+
+    from sft_wick.ext._weighted_legs import count_gl_leaves
+
+    from .config import evaluate_kwargs
+
+    functionals = cfg.sweep.functionals or {}
+    if cfg.sweep.method != "gauss_legendre" or not any(
+            f.time_weight is not None and f.time_weight.breakpoints for f in functionals.values()):
+        return None
+    bare = {p: f if f.time_weight is None else replace(
+        f, time_weight=replace(f.time_weight, breakpoints=())) for p, f in functionals.items()}
+    prepared = expansion._prepare_weighted_sweep(tasks, [comp], readouts, evaluate_kwargs(cfg))
+
+    def count(given):
+        return count_gl_leaves(lambda: evaluate(
+            n_gauss=1, functionals=given, gl_error=False, gl_tol=None, _prepared=prepared[comp]))
+
+    return count(functionals), count(bare)
