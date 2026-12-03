@@ -25,12 +25,18 @@ def coefficient_vanishes(integrand: Any) -> bool:
 
     An integrand that carries the coefficient of another names it with
     ``_coefficient_source()``, and that one is examined; ``None`` there
-    means not proved.
+    means not proved.  An integrand whose coupling array may stand in for
+    factors it keeps itself decides with ``_coefficient_vanishes()``;
+    ``None`` there leaves the coupling array to the rules below.
     """
     source = getattr(type(integrand), "_coefficient_source", None)
     if source is not None:
         inner = source(integrand)
         return inner is not None and coefficient_vanishes(inner)
+    own = getattr(type(integrand), "_coefficient_vanishes", None)
+    verdict = None if own is None else own(integrand)
+    if verdict is not None:
+        return verdict
     array, snapshot = factorized_state(integrand)
     if integrand.dynamic_coupling is not None or array is None:
         return False

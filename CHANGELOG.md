@@ -49,6 +49,26 @@ and `einsum` backends. The check does not build the coefficient. If it needs
 more memory than `contraction_max_bytes` or more than about 2e9 operations, the
 rule raises. Version 0.8.0 is affected.
 
+### Fixed: `System.sensitivity` with `n_gauss="auto"` returned 0 for an unresolved integrand
+
+With `method="gauss_legendre"` and `n_gauss="auto"`, `System.sensitivity` could
+return a gradient of `0.0` when every quadrature node missed the support of the
+integrand. This happened on its exact path, which it takes when a coupling entry
+lies outside `[2**-256, 2**256]` (narrower at higher orders), when two native
+rates nearly coincide, or when a component sum inside a coefficient cancels in
+binary64. On that path a marked integral keeps its original factors, and its
+coupling array is a zero placeholder or the rounded sum. The automatic rule
+read that array as the coefficient. In three examples
+with a narrow covariance band the derivatives are 1.2e-7 (nearly equal rates),
+9.6e-108 (couplings scaled by 1e-100) and 1.2e-25 (a sum 1/2 + 2**-61 - 1/2).
+The rule now decides from the original factors and returns 0 only when every
+coefficient vanishes. Otherwise it raises the same `ValueError` as the ordinary
+path. Products that are 0 at every assignment are found from the 0/1 patterns
+of the factors, at the cost of the coefficient array that the ordinary path
+builds. The remaining coefficients are summed exactly until one is nonzero, so
+only a coefficient that cancels to 0 needs an exact sum at every component
+assignment. Version 0.8.0 is affected.
+
 ## 0.8.0 — 2026-11-30
 
 ### Added: reproducible run records, warm service and optional MCP server

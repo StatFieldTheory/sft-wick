@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **11121 tests** in 224 files (parametrised
+The suite has **11129 tests** in 224 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3734 tests in 89 files.*
+*3742 tests in 89 files.*
 
 .. list-table::
    :header-rows: 1
@@ -476,7 +476,7 @@ Integrators
      - analytic covariance integrals, an independent long-time Itô hierarchy and second-order perturbation theory with SciPy time integrals
      - exact analytic
      - actual error within the estimate and the requested relative tolerance
-     - 30
+     - 38
      - 1
    * - ``test_batch_reduction_reuse.py``
      - invocation-local lazy C/R reductions, mutation and custom-array/index/helper/projector fallback, unused errors, arithmetic order and public GL/QMC

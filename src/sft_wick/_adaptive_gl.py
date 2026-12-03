@@ -280,10 +280,10 @@ class AutoGaussLegendre:
                 shrinking = delta <= 0.5 * abs(middle[1] - coarse[1]) + roundoff
                 if value == middle[1] == coarse[1] == 0.0 and not arithmetic.norm:
                     from .ext._zero_coefficient import coefficient_vanishes
-                    if not coefficient_vanishes(self) and arithmetic.count and not ShiftedDomain(
+                    if arithmetic.count and not ShiftedDomain(
                         self.spatial, reversed(self.spatial.time_integration_vars), swept,
                         fixed_times, lambda_f, ceiling, self._admit_times(cache, t_min),
-                    ).bounds().empty:
+                    ).bounds().empty and not coefficient_vanishes(self):
                         raise ValueError("automatic GL sampled only zeros on a potentially nonzero "
                                          "diagram; use another rule to resolve its support.")
                 threshold = order.tolerance * abs(middle[1])

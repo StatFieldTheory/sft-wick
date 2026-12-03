@@ -9,14 +9,15 @@ from sys import float_info
 import numpy as np
 
 from ._causal_times import _causal_times, _nquad_ranges
+from ._core.expressions import KroneckerDelta, Rational, Symbol
 from ._core.gauss_legendre import GaussLegendreIntegral
 from ._core.shifted_times import ShiftedBounds, delayed_times
 from ._core.spatial import _kept_r_propagators, _require_one_position_per_group
 from ._accurate_sum import left_float_range
 from ._covariance_polynomial import _as_fraction, _ChannelIntegral, _FixedResponse
 from ._indexed_coupling import (
-    GuardedContraction, bind_original_factors, checked_samples, extreme_tensor, ill_conditioned_static, indexed_weight,
-    sample_occurrences, static_extremes,
+    GuardedContraction, _indexed_parts, _parts, _products, bind_original_factors, checked_samples, extreme_tensor,
+    ill_conditioned_static, indexed_weight, sample_occurrences, static_extremes,
 )
 from ._pointwise_ou import (
     close_response, covariance_batch, covariance_lookup, keep_binary64_modes, native_covariance,
@@ -26,6 +27,22 @@ from .evaluate import DiagramIntegrand
 from .workflow.expansion import (
     _PreparedSweepPoint, _component_indices, _component_tuple, count_cross_group_c,
 )
+
+
+def _patterns_vanish(term, values, pins):
+    """Whether every product of the coupling sum is 0 at every assignment.
+
+    Each tensor is replaced by its 0/1 pattern, so nothing rounds or
+    underflows.  Products of patterns, Kronecker deltas and nonnegative
+    rationals cannot cancel, so a zero sum shows that each product is 0.
+    Any other factor leaves the question open.
+    """
+    if not all(isinstance(f, (Symbol, KroneckerDelta)) or (isinstance(f, Rational) and f.numerator >= 0)
+               for factors in _products(term.coupling_sum) for f in factors):
+        return False
+    patterns = {name: np.not_equal(value, 0).astype(float)
+                for name, value in values.items() if not callable(value)}
+    return not np.any(term.evaluate_coupling(patterns, pins))
 
 
 def _as_base(integrand):
@@ -75,12 +92,34 @@ class _MarkedIntegral(GuardedContraction, _AccurateRule):
         binary64.native = native  # read by the exact replay of a cancelling node
         return binary64
 
-    def _analytic_coefficients(self):
-        """Real physical coefficient for each response/covariance index assignment."""
+    def _assignments(self):
         indices = self.diagram_term.propagator_indices
         for components in np.ndindex(*(dim for _, dim in indices)):
-            pins = {**self.fixed_indices, **dict(zip((name for name, _ in indices), components))}
+            yield components, {**self.fixed_indices, **dict(zip((name for name, _ in indices), components))}
+
+    def _analytic_coefficients(self):
+        """Real physical coefficient for each response/covariance index assignment."""
+        for components, pins in self._assignments():
             yield components, indexed_weight(self.diagram_term, self.raw_factors, {}, pins)
+
+    def _coefficient_vanishes(self):
+        """Whether the original factors give 0 at every assignment.
+
+        ``ext._zero_coefficient.coefficient_vanishes`` asks for it.  With exact
+        factors the coupling array is a zero placeholder or a rounded sum, so
+        the factors decide.  Products that vanish everywhere are found from the
+        0/1 patterns of the factors.  Otherwise each coefficient is summed
+        exactly and the first nonzero one ends the proof, so only a coefficient
+        that cancels to 0 needs every exact sum.  ``None`` leaves an ordinary
+        coupling array to the default rules.
+        """
+        if not self.exact_factors:
+            return None
+        if self.dynamic_coupling is not None:
+            return False
+        term, values = self.diagram_term, self.raw_factors
+        return _patterns_vanish(term, values, self.fixed_indices) or not any(
+            any(_indexed_parts(term, values, {}, pins, _parts)) for _, pins in self._assignments())
 
     @staticmethod
     def _analytic_total(terms):

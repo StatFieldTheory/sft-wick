@@ -86,12 +86,13 @@ _START, _END = 0.4, 2.0
 _NARROW, _EVERYWHERE = (1.3, 1.3003), (0.0, 3.0)
 
 
-def _banded(coupling, band):
+def _banded(coupling, band, rates=None):
     """phi' = -rate phi + F phi phi + noise.  C is nonzero in ``band`` and at the end."""
     import sft_wick as sw
 
     n = len(coupling)
-    rates, shape = 0.5 + 0.1 * np.arange(n), np.eye(n) + 0.2
+    rates = 0.5 + 0.1 * np.arange(n) if rates is None else rates
+    shape = np.eye(n) + 0.2
 
     def covariance(_x, t, _y, s):
         on_t, on_s = (((band[0] < u) & (u < band[1])) | (u == _END)
@@ -113,21 +114,33 @@ def _banded_pair(coupling, band):
     The reference is second-order perturbation theory of the equation of
     motion with SciPy time integrals.  Component 0 must not be driven.
     """
-    from scipy.integrate import dblquad
-
     system, props, rates, shape = _banded(coupling, band)
     expansion = system.expand(("phi_a(x)", "phi_b(y)"), orders=[2], diag_R=True, diag_C=False,
                               progress=False)
-    moments = sum(np.einsum(rule, coupling, shape, shape[0])
+    return system, props, expansion, _chain_integral(coupling, coupling, band, rates, shape)
+
+
+def _chain_integral(outer, inner, band, rates, shape):
+    """The reference of ``_banded_pair`` with distinct outer and inner vertices.
+
+    It is linear in each, so the derivative along ``e`` of the order-2 value
+    at ``F`` is ``_chain_integral(e, F, ...) + _chain_integral(F, e, ...)``.
+    Object arrays of ``Fraction`` make the vertex sums exact, and ``fsum``
+    keeps a small term beside two that cancel, on every Python version.
+    """
+    from math import fsum
+
+    from scipy.integrate import dblquad
+
+    moments = sum(np.einsum(rule, inner, shape, shape[0])
                   for rule in ("imn,mn,k->ik", "imn,mk,n->ik", "imn,nk,m->ik"))
-    strengths = np.sum((coupling[-1] + coupling[-1].T) * moments, axis=1)
+    strengths = np.sum((outer[-1] + outer[-1].T) * moments, axis=1)
     lo, hi = max(band[0], _START), min(band[1], _END)
-    reference = sum(
-        strengths[i] * dblquad(lambda s, t: np.exp(-rates[-1]*(_END-t) - rates[i]*(t-s)),
-                               lo, hi, lo, lambda t: t, epsabs=0.0, epsrel=1e-11)[0]
+    return fsum(
+        float(strengths[i]) * dblquad(lambda s, t: np.exp(-rates[-1]*(_END-t) - rates[i]*(t-s)),
+                                      lo, hi, lo, lambda t: t, epsabs=0.0, epsrel=1e-11)[0]
         for i in np.flatnonzero(strengths)
     )
-    return system, props, expansion, reference
 
 
 def _driven_coupling(kind, n):
@@ -191,6 +204,78 @@ def test_only_a_proved_zero_coefficient_excuses_all_zero_samples(
         else:
             result = evaluate(props, one, "auto")
             assert result.total == result.error == 0.0
+
+
+#: The smallest magnitude of a coupling entry that is not extreme at order 3 or less.
+_SMALLEST_ORDINARY = 2.0**-256
+
+
+def _smallest_entry_at(coupling, magnitude):
+    """``coupling`` rescaled so that its smallest nonzero entry is ``magnitude``."""
+    present = np.abs(coupling) > 0
+    scaled = coupling * (magnitude / np.min(np.abs(coupling[present])))
+    smallest = np.unravel_index(np.argmin(np.where(present, np.abs(coupling), np.inf)),
+                                coupling.shape)
+    scaled[smallest] = np.copysign(magnitude, coupling[smallest])
+    return scaled
+
+
+def _cancelling_pair(n, tiny):
+    """F and a direction e with sum_m F[n-1,m,0] e[m,0,0] = 1/2 + tiny/2 - 1/2."""
+    coupling, direction = np.zeros((n, n, n)), np.zeros((n, n, n))
+    for m, (f, e) in enumerate(zip((0.0, 0.5, 0.5, -0.5), (0.0, 1.0, tiny, 1.0))):
+        coupling[n - 1, m, 0] = coupling[n - 1, 0, m] = f
+        direction[m, 0, 0] = e
+    return coupling, direction
+
+
+@pytest.mark.parametrize("path", ["ordinary", "extreme", "close-rates", "cancelling"])
+@pytest.mark.parametrize("zero", [False, True], ids=["nonzero", "zero"])
+def test_sensitivity_proves_a_zero_coefficient_from_its_original_factors(path, zero):
+    # One ulp below the smallest ordinary magnitude, nearly equal rates, or a
+    # component sum that rounds to 0 make the marked integral keep its exact
+    # factors beside a zero placeholder or a rounded coupling array.
+    from fractions import Fraction
+    from math import fsum
+
+    import sft_wick as sw
+
+    n = 4
+    rates = 0.5 + {"close-rates": 1e-9, "cancelling": 0.0}.get(path, 0.1) * np.arange(n)
+    if path == "cancelling":
+        coupling, direction = _cancelling_pair(n, 0.0 if zero else 2.0**-60)
+        params = {"d": sw.Insertion(sw.LocalVertex("e", direction), replaces="F")}
+    else:
+        coupling = _driven_coupling("one-link", n)
+        if path != "close-rates":
+            coupling = _smallest_entry_at(coupling, _SMALLEST_ORDINARY if path == "ordinary"
+                                          else np.nextafter(_SMALLEST_ORDINARY, 0.0))
+        entry = (2, 0, 0) if zero else (1, 0, 0)
+        direction = np.zeros_like(coupling)
+        direction[entry] = 1.0
+        params = {"d": ("F", *entry)}
+    exact = np.vectorize(Fraction.from_float, otypes=[object])
+
+    def derivative(band, n_gauss):
+        system, props, _, shape = _banded(coupling, band, rates)
+        # The order-2 value is bilinear in the outer and the inner vertex.
+        reference = fsum(_chain_integral(exact(outer), exact(inner), band, rates, exact(shape))
+                         for outer, inner in ((direction, coupling), (coupling, direction)))
+        return reference, lambda: system.sensitivity(
+            ("phi_a(x)", "phi_b(y)"), params, orders=[2], propagators=props,
+            positions={"x": 0.0, "y": 0.0}, t_final=_END, component_pair=(n - 1, 0),
+            method="gauss_legendre", n_gauss=n_gauss,
+        ).gradient["d"]
+
+    reference, run = derivative(_EVERYWHERE, 16)
+    assert run() == pytest.approx(reference, rel=1e-10, abs=0.0)
+    reference, run = derivative(_NARROW, "auto")
+    assert (reference != 0) != zero
+    if reference:
+        with pytest.raises(ValueError, match="sampled only zeros"):
+            run()
+    else:
+        assert run() == 0.0
 
 
 def test_auto_sweep_retains_diagram_orders_and_sums_absolute_errors():
