@@ -698,7 +698,8 @@ not speed up that step.  With ``reuse_integrands`` the sweep builds them
 once, in the calling process.  For a dense model at order 4 the build can
 take minutes.
 
-``System.sensitivity`` and ``Expansion.covariance`` refuse ``functionals``.
+``System.sensitivity`` and ``Expansion.covariance`` refuse ``functionals``
+other than ``None``.
 ``sft_wick.ext.certified``, the WickIR evaluator, the JAX lowering and
 ``MomentPolynomial.from_system`` have no such argument.
 ``MomentPolynomial.from_result`` accepts a ``Result`` evaluated with

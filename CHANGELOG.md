@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed: `Expansion.covariance(functionals=None)` raised `TypeError`
+
+`Expansion.covariance` refused the keyword `functionals` whatever its value.
+`None` now gives the same covariance as leaving it out, as in
+`Expansion.evaluate` and `System.sensitivity`. Any other value, `{}` included,
+still raises `TypeError`.
+
+### Fixed: the workflow JSON Schema accepted some empty mappings that the parser refuses
+
+`sft-wick schema` accepted `sweep.positions_grid: {}`, `sweep.functionals: {}`, an
+entry such as `sweep.functionals: {x: {}}`, and `ray: {}` in an output entry. The
+parser refuses all four, so an editor that checks a file against the schema reported
+it as valid and `sft-wick run` then stopped. The schema now requires at least one key
+in each (`minProperties: 1`). The parser is unchanged, and `null` or no key still
+means unset for `sweep.functionals` and `ray`.
+
 ## 0.8.1 — 2026-12-03
 
 ### Added: time weights and read-outs of external legs (`functionals`)

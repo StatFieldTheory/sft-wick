@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **11129 tests** in 224 files (parametrised
+The suite has **11136 tests** in 224 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -451,7 +451,7 @@ Propagator numerics
 Integrators
 -----------
 
-*3742 tests in 89 files.*
+*3743 tests in 89 files.*
 
 .. list-table::
    :header-rows: 1
@@ -952,7 +952,7 @@ Integrators
      - the moment hierarchy of tests/_weighted_reference.py; integrate_over for a weight of one; an outer quadrature of separate evaluations for a delayed vertex
      - independent code
      - 1e-10 (GL) / 1e-9 (nquad) / QMC error below 2e-2 relative, value within 5 errors; exact equality with integrate_over for a weight of one; exact refusals
-     - 196
+     - 197
      - 0
    * - ``test_trusted_cache_delegates.py``
      - package cache methods trusted by identity whose delegates a subclass overrides: a SpectralPropagatorCache _c_matrix writing into its positions, at orders 0 and 2 on gauss_legendre, qmc_vectorized and qmc_scalar, an nquad sweep and without a table; _assemble_C, _lazy_lookup and _closed_form_at_batch_diag returning one buffer, with and without the lookup bank and in integrate_two_point_qmc; an override in front of _C_value_direct writing into its positions; direct C_value and C_at_batch calls with a writing or buffered _c_matrix, _lazy_lookup or _closed_form_at_batch_diag
@@ -1091,7 +1091,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2962 tests in 58 files.*
+*2968 tests in 58 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1480,7 +1480,7 @@ Workflow and YAML
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
-     - 97
+     - 103
      - 0
    * - ``test_workflow_serve.py``
      - local JSON-RPC framing and peer credentials; owner-only socket paths; RunRecord parity with changed couplings and rates; external hooks refused

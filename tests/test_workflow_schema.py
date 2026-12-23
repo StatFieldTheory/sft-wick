@@ -449,10 +449,13 @@ def test_SC4_table_formats_are_what_the_writer_accepts(schema):
     (("system", "nonlocal_vertices"), None),
     (("system", "field"), None),
     (("output",), None),
+    (("sweep", "functionals"), {"x": {"time_weight": {}}}),
+    (("sweep", "external_times_grid"), {}),
 ])
-def test_SC5_null_blocks_the_parser_accepts_validate(schema, path, value):
+def test_SC5_null_and_empty_blocks_the_parser_accepts_validate(schema, path, value):
     """The parser reads a null list or field block as empty; the schema
-    used to refuse it."""
+    used to refuse it.  Empty mappings are refused only where the parser
+    refuses them."""
     doc = _base()
     if path == ("system", "field"):
         # An empty field block means one component.
@@ -548,10 +551,12 @@ def test_schema_takes_what_the_parser_reads(tmp_path, block, key, value):
     (("sweep", "component_tuples"), [["0", 0]]),
     (("sweep", "n_samples"), "4096.5"),
     (("sweep", "seed"), "0.5"),
+    (("sweep", "positions_grid"), {}),
 ])
-def test_schema_refuses_text_the_parser_refuses(tmp_path, path, value):
+def test_schema_refuses_values_the_parser_refuses(tmp_path, path, value):
     """Text is taken at the integer keys that read it, in integral form.  The
-    other integer keys share their reader with L1, which takes no text."""
+    other integer keys share their reader with L1, which takes no text.  An
+    empty ``positions_grid`` names no point of the observable."""
     doc = yaml.safe_load(QUICKSTART.read_text())
     doc[path[0]].pop("component_pairs", None)
     doc[path[0]][path[1]] = value
@@ -559,6 +564,26 @@ def test_schema_refuses_text_the_parser_refuses(tmp_path, path, value):
         check_before_run(cf._parse_workflow(copy.deepcopy(doc), base_dir=tmp_path))
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(doc, workflow_json_schema())
+
+
+@pytest.mark.parametrize("path,value", [
+    (("sweep", "functionals"), {}),
+    (("sweep", "functionals"), {"x": {}}),
+    (("output", 0, "ray"), {}),
+])
+def test_schema_refuses_an_empty_mapping_the_parser_refuses(tmp_path, path, value):
+    """``null`` or no key at all is how these are left unset."""
+    doc = yaml.safe_load(QUICKSTART.read_text())
+    for given in (value, None):
+        _get(doc, path[:-1])[path[-1]] = given
+        errors = list(jsonschema.Draft202012Validator(workflow_json_schema()).iter_errors(doc))
+        if given is None:
+            cf._parse_workflow(copy.deepcopy(doc), base_dir=tmp_path)
+            assert not errors, [e.message for e in errors]
+        else:
+            with pytest.raises(ConfigError):
+                cf._parse_workflow(copy.deepcopy(doc), base_dir=tmp_path)
+            assert errors
 
 
 def test_a_coupling_reads_numeric_text_as_the_other_tensors_do(tmp_path):

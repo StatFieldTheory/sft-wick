@@ -226,6 +226,18 @@ def test_wrappers_that_forward_options_refuse_functionals():
         case.expansion.covariance(estimator, estimator, case.props, functionals=FLAT_X)
 
 
+def test_covariance_takes_functionals_none_as_the_call_without_it():
+    """As ``evaluate`` and ``sensitivity`` do; an empty mapping is still refused."""
+    case = colored()
+    estimator = MomentEstimator((0, 0), (1.0, 1.5), (MomentSample((0.0, 0.4)),))
+    plain = case.expansion.covariance(estimator, estimator, case.props, order=0, n_time=2)
+    assert plain.total != 0.0
+    assert case.expansion.covariance(
+        estimator, estimator, case.props, order=0, n_time=2, functionals=None) == plain
+    with pytest.raises(TypeError, match="functionals are not supported"):
+        case.expansion.covariance(estimator, estimator, case.props, functionals={})
+
+
 def test_prepared_integrands_are_refused():
     """Other callers pass their own integrands, which carry no weight."""
     case = colored()

@@ -159,6 +159,8 @@ def estimator_covariance(expansion, left, right, propagators, *, order=None, n_t
         raise ValueError("order must be a nonnegative integer")
     orders = tuple(range(maximum + 1))
     n_time = _positive_integer(n_time, "n_time")
+    if evaluation.get("functionals", ()) is None:
+        del evaluation["functionals"]  # None asks for the ordinary evaluation
     if set(evaluation) & {"positions", "t_final", "orders", "external_times", "component_pair",
                           "integrate_over", "vertex_types", "functionals"}:
         raise TypeError("positions, times, diagram orders and component bindings come from the "

@@ -72,9 +72,10 @@ class _Key:
 
 @dataclass(frozen=True)
 class _Block:
-    """A mapping with a fixed set of keys."""
+    """A mapping with a fixed set of keys, and further schema keywords."""
 
     keys: dict
+    limits: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -88,9 +89,10 @@ class _Tagged:
 
 @dataclass(frozen=True)
 class _MapOf:
-    """A mapping from free names (point names) to values."""
+    """A mapping from free names (point names) to values, and further schema keywords."""
 
     value: dict
+    limits: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,7 @@ _BOOLEAN = {
     ]
 }
 _STRING = {"type": "string"}
+_NONEMPTY = {"minProperties": 1}
 _TENSOR = {"$ref": "#/$defs/tensor"}
 _NUMBERS = {"type": "array", "items": _NUMBER}
 _STRINGS = {"type": "array", "items": _STRING}
@@ -509,7 +512,7 @@ def _propagators() -> _Block:
 
 
 def _sweep() -> _Block:
-    points = _MapOf(_POSITIONS)
+    points = _MapOf(_POSITIONS, _NONEMPTY)
     nodes = {
         "positions_grid": points,
         "t_final_grid": _NUMBERS,
@@ -540,7 +543,7 @@ def _sweep() -> _Block:
         doc="Component indices, one per observable operator; required, or "
         "give component_pairs, unless sweep.functionals has read-outs.",
     )
-    keys["functionals"] = _Key(_MapOf(_functional()), nullable=True, default=None, doc=(
+    keys["functionals"] = _Key(_MapOf(_functional(), _NONEMPTY), nullable=True, default=None, doc=(
         "Per point of the observable, a time weight that integrates the leg "
         "over its own time, a read-out of its components, or both."))
     return _Block(keys)
@@ -559,7 +562,7 @@ def _functional() -> _Block:
         "time_weight": _Key(_table_block(cf._TIME_WEIGHT_KEYS, weight)),
         "readout": _Key({**_NUMBERS, "minItems": 1}, doc="One coefficient per component."),
     }
-    return _table_block(cf._FUNCTIONAL_KEYS, parts)
+    return dataclasses.replace(_table_block(cf._FUNCTIONAL_KEYS, parts), limits=_NONEMPTY)
 
 
 def _output() -> _Block:
@@ -578,7 +581,7 @@ def _output() -> _Block:
         keys["path"], doc="Output file path. Required for npz, plot and record.",
     )
     positive_powers = {"anyOf": [{"type": "integer", "minimum": 1}, _INTEGER["anyOf"][1]]}
-    keys["ray"] = _Key(_MapOf(positive_powers), default=None, nullable=True)
+    keys["ray"] = _Key(_MapOf(positive_powers, _NONEMPTY), default=None, nullable=True)
     return _Block(keys)
 
 
@@ -601,9 +604,7 @@ def _tree() -> _Block:
 
 
 def _json(value):
-    if isinstance(value, tuple):
-        return [_json(v) for v in value]
-    if isinstance(value, list):
+    if isinstance(value, (tuple, list)):
         return [_json(v) for v in value]
     return value
 
@@ -613,7 +614,7 @@ def _render(node) -> dict:
         return copy.deepcopy(node)
     if isinstance(node, _Block):
         props = {name: _render_key(key) for name, key in node.keys.items()}
-        out = {"type": "object", "properties": props, "additionalProperties": False}
+        out = {"type": "object", "properties": props, "additionalProperties": False, **node.limits}
         required = [name for name, key in node.keys.items() if key.required]
         if required:
             out["required"] = required
@@ -621,7 +622,7 @@ def _render(node) -> dict:
     if isinstance(node, _Tagged):
         return {"oneOf": [_render(block) for block in node.variants.values()]}
     if isinstance(node, _MapOf):
-        return {"type": "object", "additionalProperties": _render(node.value)}
+        return {"type": "object", "additionalProperties": _render(node.value), **node.limits}
     if isinstance(node, _ListOf):
         return {"type": "array", "items": _render(node.item)}
     raise TypeError(f"not a schema node: {shown(node)}")
