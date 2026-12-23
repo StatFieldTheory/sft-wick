@@ -25,17 +25,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Separate runner budgets for the two disjoint parts of Python
-          # 3.10's non-slow suite, which can time out on a single runner.
+          # Separate runner budgets for the two disjoint parts of the
+          # non-slow suite, which can time out on a single runner.
           - python-version: '3.10'
             markers: 'not slow and not heavy'
           - python-version: '3.10'
             suffix: ', heavy'
             markers: 'not slow and heavy'
           - python-version: '3.11'
-            markers: 'not slow'
+            markers: 'not slow and not heavy'
+          - python-version: '3.11'
+            suffix: ', heavy'
+            markers: 'not slow and heavy'
           - python-version: '3.12'
-            markers: 'not slow'
+            markers: 'not slow and not heavy'
+          - python-version: '3.12'
+            suffix: ', heavy'
+            markers: 'not slow and heavy'
     steps:
       - uses: actions/checkout@v4
         with:

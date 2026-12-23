@@ -172,7 +172,8 @@ Continuous Integration
 
 The ``CI`` workflow (``.github/workflows/ci.yml``) runs on main pushes and
 pull requests. It runs the non-slow tests on Python 3.10, 3.11 and 3.12,
-with a separate heavy job on 3.10, and checks the built wheel and sdist.
+with a separate job for the heavy tests on each version, and checks the
+built wheel and sdist.
 
 
 Making a Release

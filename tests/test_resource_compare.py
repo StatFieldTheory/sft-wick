@@ -693,14 +693,16 @@ def test_legal_merges_read_as_plain_yaml_reads_them(case):
     """Read legal merges, preserving the local overrides of their sources."""
     # The local c in a source takes precedence again when that source is
     # merged. Some plain PyYAML versions lose that override on a second
-    # merge, so spell out these outcomes without that loader as an oracle.
-    transitive = {
+    # merge, and 6.0.5 raises TypeError for a merge key that is a list, so
+    # spell out these outcomes without that loader as an oracle.
+    spelled_out = {
         "chain": {"a": {"c": 2}, "b": {"c": 3}, "d": {"c": 3, "e": 4}},
         "merged-twice": {"a": {"c": 2}, "b": {"c": 2}, "d": {"c": 2}},
         "merged-then-plain-value": {"a": {"c": 2}, "b": {"c": 2}, "d": {"c": 2}},
+        "merge-under-a-complex-key": {"a": 1, "b": 2},
     }
     text = LEGAL_MERGES[case]
-    expected = transitive[case] if case in transitive else yaml.safe_load(text)
+    expected = spelled_out[case] if case in spelled_out else yaml.safe_load(text)
     assert repr(rc._safe_mapping(text, "variants")) == repr(expected)
     assert repr(_load_yaml(text)) == repr(expected)
 
@@ -1025,13 +1027,18 @@ def test_a_long_alias_chain_reached_from_its_far_end_stays_readable():
     assert rc._safe_mapping(text, "config")["z"]["n"]["n"]
 
 
-def test_a_merge_chain_reads_as_far_as_plain_yaml_reads_it():
-    """The read goes down the chain from its far end, a frame per link."""
+def test_a_merge_chain_of_700_mappings_reads():
+    """The read goes down the chain from its far end, a frame per link.
+    PyYAML 6.0.5 takes two and stops with RecursionError on this chain, so
+    the expected mappings are written out."""
     links = "".join(f"  l{i}: &l{i} {{<<: *l{i - 1}, k{i}: 1}}\n"
                     for i in range(1, 700))
     text = f"defs:\n  l0: &l0 {{x: 1}}\n{links}use: *l699\n"
-    assert _load_yaml(text) == yaml.safe_load(text)
-    assert rc._safe_mapping(text, "config") == yaml.safe_load(text)
+    defs = {f"l{i}": {"x": 1, **{f"k{j}": 1 for j in range(1, i + 1)}}
+            for i in range(700)}
+    expected = {"defs": defs, "use": defs["l699"]}
+    assert _load_yaml(text) == expected
+    assert rc._safe_mapping(text, "config") == expected
 
 
 def test_an_empty_file_is_not_a_mapping():
