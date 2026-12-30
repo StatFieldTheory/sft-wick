@@ -31,11 +31,9 @@ import numbers
 import os
 import re
 import sys
-import warnings
 import zipfile
 import zlib
 from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from dataclasses import fields as _dc_fields
 from pathlib import Path
@@ -57,7 +55,7 @@ from sft_wick.evaluate import (
 )
 from sft_wick._adaptive_gl import resolve_gl_order
 from sft_wick._c_table_certificate import DEFAULT_TABLE_RTOL, validate_table_rtol
-from sft_wick.progress import _FALSY, _TRUTHY, env_flag
+from sft_wick.progress import _FALSY, _TRUTHY
 
 from ._messages import MAX_INT_BITS, shown, text_of
 from ._initial_state import InitialState
@@ -314,17 +312,7 @@ class _ConfigTypeError(ConfigError, TypeError):
 
 
 class ConfigWarning(_ConfigMessage, UserWarning):
-    """An unknown key ignored under ``SFT_WICK_STRICT=0``."""
-
-
-_RECORD_STRICT = ContextVar("sft_wick_record_strict", default=False)
-
-
-def _strict_keys() -> bool:
-    """False under ``SFT_WICK_STRICT=0``: an unknown key in a file is
-    warned about and ignored, as releases before 0.7.0 ignored it; this
-    release only."""
-    return _RECORD_STRICT.get() or env_flag("SFT_WICK_STRICT", True)
+    """Kept for callers that filter warnings from older workflow loaders."""
 
 
 def _or_list(names) -> str:
@@ -488,6 +476,23 @@ def _jobs(value: Any, where: str) -> int:
 def _number(value: Any, where: str, finite: bool = True) -> float:
     """:func:`_yaml_number` as a float."""
     return float(_yaml_number(value, where, finite))
+
+
+def _string(value: Any, where: str) -> str:
+    """Read a string without coercing nulls, booleans or containers."""
+    if not isinstance(value, str):
+        raise _ConfigTypeError("invalid_value", where, f"must be a string, got {shown(value)}")
+    return value
+
+
+def _check_sequences(block: dict, keys, where: str) -> None:
+    """An ordered list of names or group data also accepts Python overrides."""
+    for key in keys:
+        if key in block:
+            value = block[key]
+            if isinstance(value, (list, tuple)) or (isinstance(value, np.ndarray) and value.ndim):
+                continue
+            raise _ConfigTypeError("invalid_value", f"{where}.{key}", "must be a list")
 
 
 def _path_value(value: Any, where: str):
@@ -1464,20 +1469,6 @@ class _SourceRecordRequired(ConfigError):
 
 
 def _parse_workflow(data: dict, base_dir: Path, *, _source_files=None) -> WorkflowConfig:
-    outputs = data.get("output") if isinstance(data, dict) else None
-    record = isinstance(outputs, list) and any(
-        isinstance(entry, dict) and entry.get("type") == "record" for entry in outputs
-    )
-    if not record:
-        return _parse_workflow_data(data, base_dir, _source_files, record)
-    token = _RECORD_STRICT.set(True)
-    try:
-        return _parse_workflow_data(data, base_dir, _source_files, record)
-    finally:
-        _RECORD_STRICT.reset(token)
-
-
-def _parse_workflow_data(data, base_dir, _source_files, record):
     _require_mapping(data)
     # Unknown keys first, so ``swep:`` is reported as a misspelling of
     # ``sweep`` rather than as a missing section.
@@ -1498,7 +1489,7 @@ def _parse_workflow_data(data, base_dir, _source_files, record):
             f"entry as a one-entry list",
         )
     record_input = None
-    if record:
+    if any(isinstance(entry, dict) and entry.get("type") == "record" for entry in output_d):
         from .record import capture_record_input, seal_record_input
 
         with _refused_at("output"):
@@ -1596,7 +1587,7 @@ def _parse_system(
                 f"must be a list of vertex blocks; got {shown(blocks)}.  "
                 f"Write a single vertex as a one-entry list",
             )
-    name = fld.get("name", "phi")
+    name = _string(fld.get("name", "phi"), "system.field.name")
     nc = _size(fld.get("n_components", 1), "system.field.n_components")
     t_min = _number(d.get("t_min", SystemConfig.t_min), "system.t_min")
 
@@ -1854,6 +1845,8 @@ def _check_noise_keys(noise: dict, *, kernel_path: str | None = None) -> None:
     if isinstance(sigma2, dict):
         where = kernel_path or "system.noise.sigma2"
         st = _tag(sigma2, "constant")
+        if st == "multiplicative":
+            _check_sequences(sigma2, ("vertex_names", "drift_names"), "system.noise.sigma2")
         keys = _SIGMA2_KEYS.get(st)
         if keys is not None:
             _reject_unknown_keys(
@@ -2002,11 +1995,10 @@ def _parse_vertex(
             where,
             f"must be a mapping with 'name' and a coupling; got {shown(v)}",
         )
-    allowed = _vertex_keys(cls)
-    _reject_unknown_keys(v, allowed, where)
-    # Under SFT_WICK_STRICT=0 an unknown key was only warned about; it is
-    # dropped here, so it is neither read nor recorded.
-    out = {k: val for k, val in v.items() if k in allowed}
+    _reject_unknown_keys(v, _vertex_keys(cls), where)
+    if kind == "grouped":
+        _check_sequences(v, ("fields", "leg_groups", "group_lags"), where)
+    out = dict(v)
     name = out.get("name")
     if not isinstance(name, str) or not name:
         detail = "'name' (a non-empty string) is required"
@@ -2775,6 +2767,8 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
     if "t_max" not in d:
         raise ConfigError("invalid_value", "propagators.t_max", "is required")
     module_spec = d.get("c_closed_form_module")
+    attr = _string(d.get("c_closed_form_attr", PropagatorsConfig.c_closed_form_attr),
+                   "propagators.c_closed_form_attr")
     setting = _closed_form_setting(d.get("c_closed_form", PropagatorsConfig.c_closed_form))
     table = None
     if d.get("c_table") is not None:
@@ -2787,7 +2781,7 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         _reject_unknown_keys(block, _TABLE_INPUT_KEYS, where)
         if (
             module_spec is not None or setting != "auto"
-            or d.get("c_closed_form_attr", "C_fn") != PropagatorsConfig.c_closed_form_attr
+            or attr != PropagatorsConfig.c_closed_form_attr
         ):
             raise ConfigError("invalid_value", where, "choose one covariance source")
         table = _load_table_input(block, base_dir, where, TabulatedC, "linear")
@@ -2873,9 +2867,7 @@ def _parse_propagators(d: dict, base_dir: Path, t_min: float) -> PropagatorsConf
         n_jobs=_jobs(d.get("n_jobs", PropagatorsConfig.n_jobs), "propagators.n_jobs"),
         c_closed_form=setting,
         c_closed_form_module=module_spec,
-        c_closed_form_attr=text_of(
-            d.get("c_closed_form_attr", PropagatorsConfig.c_closed_form_attr)
-        ),
+        c_closed_form_attr=attr,
         c_table=table,
         c_closed_form_only=only,
         c_closed_form_vectorized=_flag(
@@ -3295,6 +3287,9 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
                 f"output[{index}].{key}",
                 f"output type {shown(t)} requires {shown(key)}",
             )
+    for key in ("x", "hue", "facet_col"):
+        if d.get(key) is not None:
+            _string(d[key], f"output[{index}].{key}")
     fmt = text_of(d.get("format", OutputConfig.format))
     if fmt not in _TABLE_FORMATS:
         # Checked here: the table is written only after the whole sweep.
@@ -3325,7 +3320,7 @@ def _parse_output(d: dict, index: int = 0) -> OutputConfig:
         path=None if path is None else _path_value(path, f"output[{index}].path"),
         format=fmt,
         x=d.get("x"),
-        y=text_of(d.get("y", OutputConfig.y)),
+        y=_string(d.get("y", OutputConfig.y), f"output[{index}].y"),
         hue=d.get("hue", OutputConfig.hue),
         facet_col=d.get("facet_col"),
         epsilon=epsilon,
@@ -3647,28 +3642,13 @@ def _reject_unknown_keys(d: dict, allowed, where: str, note: str = "") -> None:
 
     ``where`` is the dotted path of the block (``""`` for the top level),
     ``note`` names the ``type`` whose keys ``allowed`` are.  The error
-    names the first unknown key and the keys nearest it.  Under
-    ``SFT_WICK_STRICT=0`` each unknown key is a :class:`ConfigWarning`
-    instead, and the block is read as if the key were absent.
+    names the first unknown key and the keys nearest it.
     """
     allowed = set(allowed)
     unknown = sorted((k for k in d if k not in allowed), key=text_of)
     if not unknown:
         return
     detail = "unknown key" + (f" for {note}" if note else "")
-    if not _strict_keys():
-        for key in unknown:
-            warnings.warn(
-                ConfigWarning(
-                    "unknown_key",
-                    _join(where, key),
-                    f"{detail}, ignored because SFT_WICK_STRICT="
-                    f"{os.environ.get('SFT_WICK_STRICT', '').strip()}",
-                    _nearest(key, allowed),
-                ),
-                stacklevel=3,
-            )
-        return
     if len(unknown) > 1:
         others = ", ".join(_join(where, k) for k in unknown[1:])
         detail += f" (also unknown: {others})"

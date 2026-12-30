@@ -11,3 +11,4 @@ diagrams as WickIR for exchange and independent evaluation.
    workflow
    wickir
    version_comparison
+   compatibility

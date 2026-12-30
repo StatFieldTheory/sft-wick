@@ -91,7 +91,8 @@ reference or leaves its direction unresolved. A stochastic error estimate
 is insufficient to establish the direction of a QMC redraw. In the
 report, ``measured_classification`` records the old-to-new comparison,
 and ``reference_verdict`` records what the independent reference establishes.
-The published ledgers for :doc:`0.7.0 to 0.8.0 </verification/v080/release_drift>`
+The published ledgers for :doc:`0.8.1 to 0.9.0 </verification/v090/release_drift>`,
+:doc:`0.7.0 to 0.8.0 </verification/v080/release_drift>`
 and :doc:`0.6.1 to 0.7.0 </verification/release_drift>` identify each row by its
 case and physical coordinates.
 
@@ -156,13 +157,15 @@ Release policy
   Child processes, opaque native entry points, and drivers that interfere
   with tracing or change the implementation under observation are outside
   that scope. The calibrated tolerances apply to the original measurements.
-* Keep the old entry point callable for one minor release. At its
+* Keep the old entry point callable for at least one full minor release
+  after deprecation. Under the proposed :doc:`1.x policy <compatibility>`,
+  a stable entry point stays callable throughout the major series. At its
   declaration, use the package's direct PEP 702 decorator alias
   ``@deprecated_api("...")`` from ``sft_wick._deprecation``. Give the
   replacement, deprecation and removal versions, and ledger row in a string
   literal. A type checker with deprecation diagnostics enabled can then
   flag calls, and a running caller receives a ``DeprecationWarning``.
-* On removal in the following minor release, keep a tombstone at the
+* When removal is allowed, keep a tombstone at the
   original import path for two minor releases. Its call to
   ``removed_api(name, replacement=..., removed_in=..., ledger_row=...)``
   raises a ``ValueError`` that identifies the replacement and evidence.

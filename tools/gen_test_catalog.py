@@ -1930,7 +1930,7 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
         "dotted path and suggestion, malformed observables included; a line "
         "with a code and a reason for a file YAML cannot read; "
         "validate, schema and --print-resolved; "
-        "overrides of keys the file leaves out; SFT_WICK_STRICT=0; the "
+        "overrides of keys the file leaves out; rejection of unknown keys even with legacy settings; the "
         "ConfigError / OverrideError types; inline and trusted Python run records, "
         "stale module caches, tampered inputs and results, coordinate preservation, "
         "legacy replay and isolated reference checks",

@@ -1,0 +1,5 @@
+changes:
+- case: custom
+  kind: moved
+  reason: Use both positions for spatially varying white-noise covariance.
+  where: {}

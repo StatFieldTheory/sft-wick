@@ -1,0 +1,582 @@
+{
+  "baseline": {
+    "kind": "wheel",
+    "sha256": "7c50ffb63917c666ad62909cb89f99134bea29e47fb091970e0862cb82a8aef9",
+    "version": "0.8.1"
+  },
+  "candidate": {
+    "kind": "wheel",
+    "sha256": "b015c607921d8d835f889a0f055e242b722b320b4932e2c076529118d8140d31",
+    "version": "0.9.0"
+  },
+  "candidate_corpus": "v081-v090.yaml",
+  "corpus": "v081-v090.yaml",
+  "declarations": [
+    {
+      "case": "custom",
+      "kind": "moved",
+      "reason": "Use both positions for spatially varying white-noise covariance.",
+      "where": {}
+    }
+  ],
+  "gate": "default-change",
+  "input_sha256": {
+    "v081-v090-declared.yaml": "fc135d01ca4163da7f2899f1257ceea4a2f7be693d10db67bf71b9ece8f81457",
+    "v081-v090-references.yaml": "c321ba6ac9e090900a3c1966ea0481b08d00a6c6379b32f4aea6c0979619bc1b",
+    "v081-v090.yaml": "5ac033a30579574ec57b04a2e3856a7bc82e1f0b0bd983bc03e7d00d4e8d2b54",
+    "v090/custom.yaml": "bdf55b172b9b3d31cb418eba7e5e0af760fb39a3977b93aff09b90f44abedbba",
+    "v090/general.yaml": "3687ea2a2bf2e423fd01cb9cece61ca24c540819c6223f448d78fcf1435ae0e4",
+    "v090/sigma.py": "d33399cce1ab384bf47868e5abed538dd777187bef2f9a02b599267679c7b4b9"
+  },
+  "ok": true,
+  "python": "3.14.3",
+  "roundoff_rtol": 4.5e-16,
+  "rows": [
+    {
+      "baseline": 1.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 1.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 1.0,
+        "where": {
+          "x": 0.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 1.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 2.0,
+        "where": {
+          "x": 0.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.999999999999999,
+      "baseline_abs_error": 8.881784197001252e-16,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.999999999999999,
+      "candidate_abs_error": 8.881784197001252e-16,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 2.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 3.0,
+        "where": {
+          "x": 0.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 2.0,
+        "where": {
+          "x": 1.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 1.0,
+      "baseline_abs_error": 3.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 4.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "moved",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 1.0
+      },
+      "declaration": 0,
+      "measured_classification": "moved",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 4.0,
+        "where": {
+          "x": 1.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "toward reference"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 4.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 5.999999999999998,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "moved",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 2.0
+      },
+      "declaration": 0,
+      "measured_classification": "moved",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 6.0,
+        "where": {
+          "x": 1.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "toward reference"
+    },
+    {
+      "baseline": 2.999999999999999,
+      "baseline_abs_error": 8.881784197001252e-16,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.999999999999999,
+      "candidate_abs_error": 8.881784197001252e-16,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 3.0,
+        "where": {
+          "x": 2.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 4.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 5.999999999999998,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "moved",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 1.0
+      },
+      "declaration": 0,
+      "measured_classification": "moved",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 6.0,
+        "where": {
+          "x": 2.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "toward reference"
+    },
+    {
+      "baseline": 1.0,
+      "baseline_abs_error": 8.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 9.000000000000002,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "custom",
+      "classification": "moved",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 2.0
+      },
+      "declaration": 0,
+      "measured_classification": "moved",
+      "reference": {
+        "case": "custom",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 9.0,
+        "where": {
+          "x": 2.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "toward reference"
+    },
+    {
+      "baseline": 1.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 1.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 1.0,
+        "where": {
+          "x": 0.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 1.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 2.0,
+        "where": {
+          "x": 0.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.999999999999999,
+      "baseline_abs_error": 8.881784197001252e-16,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.999999999999999,
+      "candidate_abs_error": 8.881784197001252e-16,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 0.0,
+        "y": 2.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 3.0,
+        "where": {
+          "x": 0.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 2.0,
+        "where": {
+          "x": 1.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 4.0,
+      "baseline_abs_error": 0.0,
+      "baseline_error_estimate": 0.0,
+      "candidate": 4.0,
+      "candidate_abs_error": 0.0,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 1.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 4.0,
+        "where": {
+          "x": 1.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 5.999999999999998,
+      "baseline_abs_error": 1.7763568394002505e-15,
+      "baseline_error_estimate": 0.0,
+      "candidate": 5.999999999999998,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 1.0,
+        "y": 2.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 6.0,
+        "where": {
+          "x": 1.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 2.999999999999999,
+      "baseline_abs_error": 8.881784197001252e-16,
+      "baseline_error_estimate": 0.0,
+      "candidate": 2.999999999999999,
+      "candidate_abs_error": 8.881784197001252e-16,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 0.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 3.0,
+        "where": {
+          "x": 2.0,
+          "y": 0.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 5.999999999999998,
+      "baseline_abs_error": 1.7763568394002505e-15,
+      "baseline_error_estimate": 0.0,
+      "candidate": 5.999999999999998,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 1.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 6.0,
+        "where": {
+          "x": 2.0,
+          "y": 1.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    },
+    {
+      "baseline": 9.000000000000002,
+      "baseline_abs_error": 1.7763568394002505e-15,
+      "baseline_error_estimate": 0.0,
+      "candidate": 9.000000000000002,
+      "candidate_abs_error": 1.7763568394002505e-15,
+      "candidate_error_estimate": 0.0,
+      "case": "general",
+      "classification": "bitwise",
+      "coordinates": {
+        "a": 0,
+        "b": 0,
+        "order": 0,
+        "t_final": 1.0,
+        "x": 2.0,
+        "y": 2.0
+      },
+      "declaration": null,
+      "measured_classification": "bitwise",
+      "reference": {
+        "case": "general",
+        "source": "Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.",
+        "value": 9.0,
+        "where": {
+          "x": 2.0,
+          "y": 2.0
+        }
+      },
+      "reference_verdict": "unchanged"
+    }
+  ],
+  "runtime_versions": {
+    "numpy": "2.4.2",
+    "pandas": "3.0.2",
+    "scipy": "1.17.1"
+  },
+  "schema": 1
+}

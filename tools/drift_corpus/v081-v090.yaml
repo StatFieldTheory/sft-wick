@@ -1,0 +1,3 @@
+cases:
+  - {id: custom, config: v090/custom.yaml, inputs: [v090/sigma.py]}
+  - {id: general, config: v090/general.yaml, inputs: [v090/sigma.py]}

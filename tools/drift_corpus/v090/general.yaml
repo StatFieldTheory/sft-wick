@@ -1,0 +1,20 @@
+system:
+  field: {name: phi, n_components: 1}
+  linear: {type: diagonal, gamma: [0.0]}
+  noise:
+    kappa2:
+      type: separable_translation
+      temporal: {type: exponential, lam: 0.0, sigma_t: 1.0}
+      spatial: {type: gaussian, sigma_x: 1.0}
+    sigma2: {type: callable_module, module: sigma.py, attr: sigma2}
+expand:
+  observable: [phi(x), phi(y)]
+  orders: [0]
+propagators: {t_max: 1.0, n_grid_t: 5, homogeneity: general}
+sweep:
+  positions_grid: {x: [0.0, 1.0, 2.0], y: [0.0, 1.0, 2.0]}
+  t_final_grid: [1.0]
+  component_pairs: [[0, 0]]
+  method: gauss_legendre
+  n_jobs: 1
+output: []

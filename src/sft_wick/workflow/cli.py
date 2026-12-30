@@ -54,7 +54,6 @@ import json
 import os
 import sys
 import time
-import warnings
 from pathlib import Path
 
 from sft_wick.progress import env_flag
@@ -238,36 +237,29 @@ def _load(args, *, build: bool = False):
     the expansion (:func:`~sft_wick.workflow.config.check_before_run`).
 
     Returns ``(cfg, overrides, None)``, or ``(None, None, status)`` after
-    printing the one-line error.  Each unknown key ignored under
-    ``SFT_WICK_STRICT=0`` is printed once as a one-line warning; other
-    warnings are passed on.
+    printing the one-line error.
     """
     import yaml
 
     from .config import (
-        ConfigWarning, _parse_workflow, _SourceRecordRequired, check_before_run, load_workflow_config,
+        _parse_workflow, _SourceRecordRequired, check_before_run, load_workflow_config,
     )
 
-    caught: list = []
-    error = None
-    cfg = overrides = None
     try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ConfigWarning)
-            overrides = _parse_overrides(args.override)
-            staged = getattr(args, "_record_source_run", None)
-            if staged is not None:
-                data, source_root, source_files = staged
-                cfg = _parse_workflow(data, source_root, _source_files=source_files)
-            else:
-                try:
-                    cfg = load_workflow_config(args.config, overrides=overrides)
-                except _SourceRecordRequired as request:
-                    from .record import run_source_cli
+        overrides = _parse_overrides(args.override)
+        staged = getattr(args, "_record_source_run", None)
+        if staged is not None:
+            data, source_root, source_files = staged
+            cfg = _parse_workflow(data, source_root, _source_files=source_files)
+        else:
+            try:
+                cfg = load_workflow_config(args.config, overrides=overrides)
+            except _SourceRecordRequired as request:
+                from .record import run_source_cli
 
-                    return None, None, run_source_cli(request, args)
-            if build:
-                check_before_run(cfg)
+                return None, None, run_source_cli(request, args)
+        if build:
+            check_before_run(cfg)
     except (
         ValueError,
         TypeError,
@@ -277,19 +269,7 @@ def _load(args, *, build: bool = False):
         ImportError,
         yaml.YAMLError,
     ) as exc:
-        error = exc
-    seen = set()
-    for w in caught:
-        if not issubclass(w.category, ConfigWarning):
-            warnings.showwarning(w.message, w.category, w.filename, w.lineno)
-        elif str(w.message) not in seen:
-            seen.add(str(w.message))
-            print(
-                f"sft-wick: config warning [{w.message.code}] {w.message}",
-                file=sys.stderr,
-            )
-    if error is not None:
-        print(_config_error_line(error), file=sys.stderr)
+        print(_config_error_line(exc), file=sys.stderr)
         return None, None, CONFIG_ERROR_STATUS
     return cfg, overrides, None
 

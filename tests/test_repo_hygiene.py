@@ -597,7 +597,7 @@ LAZY_ADAPTERS = {
     ("evaluate", "PropagatorCache._full_table", "ext.panel_recursion"),
     ("workflow.propagators", "Propagators.build", "ext.panel_recursion"),
     ("workflow.config", "_emit_output", "resum"),
-    ("workflow.config", "_parse_workflow_data", "workflow.record"),
+    ("workflow.config", "_parse_workflow", "workflow.record"),
     ("workflow.config", "check_before_run", "workflow.record"),
     ("workflow.config", "_run_workflow", "workflow.record"),
     ("workflow.cli", "_cmd_verify", "workflow.record"),

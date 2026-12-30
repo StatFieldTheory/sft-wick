@@ -3186,10 +3186,10 @@ simplification; :meth:`~sft_wick.workflow.system.System.expand` refuses one
 whose condition fails, and switching one off keeps the value, so such
 a misspelling stops the run or leaves the number unchanged.
 
-With ``SFT_WICK_STRICT=0`` in the environment, an unknown key in the
-file is reported as a one-line warning and ignored, as releases before
-0.7.0 ignored it; overrides stay strict.  The setting is meant for
-moving old configs over and will be removed in a later release.
+Starting with 0.9, unknown keys in the file and in overrides always
+raise ``ConfigError``. The loader ignores the old ``SFT_WICK_STRICT``
+environment variable. See :doc:`compatibility` before running an older
+workflow that used this setting.
 
 .. _homogeneity-modes:
 

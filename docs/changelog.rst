@@ -10,6 +10,30 @@ Changelog
    differ, the Markdown file is correct.
 
 
+Version 0.9.0 (2026-12-30)
+--------------------------
+
+* ``CustomImpulse`` now keeps both positions by default. A homogeneous
+  coloured kernel could cause the covariance table to reuse an incorrect
+  value for spatially varying white noise. Recompute affected results.
+  See the :doc:`numerical comparison <verification/v090/release_drift>`.
+* ``System.from_cumulants`` and YAML ``system.cumulants`` describe the
+  initial law, white noise and temporally correlated driving together.
+  ``InitialState.as_cumulants(t_min)`` converts an existing initial law.
+* The six diagram tutorials now run during the documentation build and
+  include executed notebook downloads. Plots keep tadpole loops in view.
+
+* Unknown workflow keys always fail validation. The temporary
+  ``SFT_WICK_STRICT`` setting no longer changes this behavior. Several
+  string and list fields now reject malformed values at load time.
+  Excessively deep YAML now produces a single read error.
+  See :doc:`user_guide/compatibility` for migration steps.
+* The workflow schema rejects empty position grids, functional mappings,
+  individual functional definitions and output ray mappings.
+* ``Expansion.covariance(functionals=None)`` now behaves like a call
+  without that argument. Other values still raise ``TypeError``.
+
+
 Version 0.8.1 (2026-12-03)
 --------------------------
 

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **11158 tests** in 224 files (parametrised
+The suite has **11172 tests** in 224 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -1091,7 +1091,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2988 tests in 58 files.*
+*3002 tests in 58 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1200,7 +1200,7 @@ Workflow and YAML
      - the generator's own source, parsed; independent recomputation from budget.npz, an analytical Brownian integral and independent OU integrals
      - exact analytic
      - exact / displayed precision
-     - 7
+     - 8
      - 0
    * - ``test_generated_kills.py``
      - docs/verification/generated_kills.json: each of the eight historical entries of the main line has a kill by a drawn case and is named by the digest of its path, old and new text; a value kill has the unmutated value inside its tolerance and the mutant's outside; a refusal kill has the unmutated refusal text of the entry and a mutant value outside the tolerance; a forced case's control passed under both trees; the two L0 kills carry the note that the entries are equivalent on L1 and L2; the checker reports a changed entry and a changed oracle
@@ -1448,7 +1448,7 @@ Workflow and YAML
      - 90
      - 3
    * - ``test_workflow_cli.py``
-     - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; SFT_WICK_STRICT=0; the ConfigError / OverrideError types; inline and trusted Python run records, stale module caches, tampered inputs and results, coordinate preservation, legacy replay and isolated reference checks
+     - sft-wick config errors: exit status 2 and one stderr line with code, dotted path and suggestion, malformed observables included; a line with a code and a reason for a file YAML cannot read; validate, schema and --print-resolved; overrides of keys the file leaves out; rejection of unknown keys even with legacy settings; the ConfigError / OverrideError types; inline and trusted Python run records, stale module caches, tampered inputs and results, coordinate preservation, legacy replay and isolated reference checks
      - the parsed config; an edited copy of the file; a real subprocess for the exit status; an independent moment hierarchy and analytic formulas
      - independent code
      - exact for validation and replay; 1e-14 absolute for the analytic checks
@@ -1480,7 +1480,7 @@ Workflow and YAML
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
-     - 106
+     - 119
      - 0
    * - ``test_workflow_serve.py``
      - local JSON-RPC framing and peer credentials; owner-only socket paths; RunRecord parity with changed couplings and rates; external hooks refused

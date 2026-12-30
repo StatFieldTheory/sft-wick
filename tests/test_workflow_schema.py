@@ -611,6 +611,57 @@ def test_schema_refuses_an_empty_mapping_the_parser_refuses(tmp_path, path, valu
             assert errors
 
 
+@pytest.mark.parametrize("path,value,location", [
+    (("system", "field", "name"), {}, "system.field.name"),
+    (("propagators", "c_closed_form_attr"), None, "propagators.c_closed_form_attr"),
+    (("output", 0, "x"), {}, "output[0].x"),
+    (("output", 0, "y"), None, "output[0].y"),
+    (("output", 0, "hue"), False, "output[0].hue"),
+    (("output", 0, "facet_col"), [], "output[0].facet_col"),
+])
+def test_text_fields_reject_other_yaml_types(schema, path, value, location):
+    doc = _base()
+    _get(doc, path[:-1])[path[-1]] = value
+    assert not jsonschema.Draft202012Validator(schema).is_valid(doc)
+    with pytest.raises(ConfigError) as exc:
+        cf._parse_workflow(doc, base_dir=QUICKSTART.parent)
+    assert (exc.value.code, exc.value.path) == ("invalid_value", location)
+
+
+def test_plot_columns_allow_explicit_nulls_and_quoted_names(schema, tmp_path):
+    doc = _base()
+    doc["output"] = [{"type": "plot", "path": "plot.png", "x": "0",
+                      "y": "value", "hue": None, "facet_col": None}]
+    jsonschema.validate(doc, schema)
+    output, = cf._parse_workflow(doc, base_dir=tmp_path).output
+    assert (output.x, output.y, output.hue, output.facet_col) == ("0", "value", None, None)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("group_lags", {}), ("group_lags", ""), ("leg_groups", {0: "a", 1: "b"}),
+    ("fields", {"psi": 1, "phi": 0}), ("vertex_names", "GH"), ("drift_names", {"B": 1, "L": 2}),
+])
+def test_ordered_lists_never_take_characters_or_mapping_keys(schema, tmp_path, key, value):
+    doc = yaml.safe_load((ROOT / "tools/drift_corpus/brownian/gl.yaml").read_text())
+    if key in ("vertex_names", "drift_names"):
+        spec = {"type": "multiplicative", "g0": [[1.]], "g1": [[[.4]]]}
+        doc["system"]["noise"]["sigma2"] = spec
+        path = "system.noise.sigma2"
+    else:
+        spec = {"name": "F", "fields": ["psi", "phi"], "coupling": [[1.]],
+                "leg_groups": [0, 1], "group_lags": []}
+        doc["system"]["grouped_vertices"] = [spec]
+        path = "system.grouped_vertices[0]"
+    validator = jsonschema.Draft202012Validator(schema)
+    assert validator.is_valid(doc)
+    check_before_run(cf._parse_workflow(copy.deepcopy(doc), base_dir=tmp_path))
+    spec[key] = value
+    assert not validator.is_valid(doc)
+    with pytest.raises(ConfigError) as exc:
+        check_before_run(cf._parse_workflow(doc, base_dir=tmp_path))
+    assert (exc.value.code, exc.value.path) == ("invalid_value", f"{path}.{key}")
+
+
 def test_a_coupling_reads_numeric_text_as_the_other_tensors_do(tmp_path):
     """PyYAML reads ``1e-3`` as a string, in a file and in ``--override``."""
     doc = yaml.safe_load(QUICKSTART.read_text())

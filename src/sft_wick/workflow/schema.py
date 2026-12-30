@@ -796,9 +796,8 @@ _LOADED_KEYS = frozenset({"R_time"})
 
 def _with_defaults(node, data):
     """``data`` with every key that has a default filled in, recursively.
-    A key the schema does not allow, which ``SFT_WICK_STRICT=0`` let
-    through without reading it, is left out; a loaded callable in place of
-    its module path (``R_time``) is kept."""
+    Keep a loaded callable in place of its module path (e.g. ``R_time``).
+    """
     if isinstance(node, _ListOf) and isinstance(data, list):
         return [_with_defaults(node.item, v) for v in data]
     if not isinstance(data, dict) or not isinstance(node, (_Block, _Tagged)):

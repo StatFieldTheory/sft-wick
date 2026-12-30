@@ -4,6 +4,28 @@ These cases compare local release artifacts with the same input and runtime.
 Run the commands from the repository root using an environment with the
 current `sft-wick compare-versions` command.
 
+## Spatially varying white noise, v0.8.1 to v0.9.0
+
+The [ledger](../../docs/verification/v090/release_drift.json) compares the
+released 0.8.1 wheel with the 0.9.0 wheel built locally with Hatchling 1.33.0.
+One common Brownian motion drives `X(x,t) = (1+x) W(t)`, so at unit time
+the covariance is `(1+x)(1+y)`. Both cases use the same custom white-noise
+kernel and a zero coloured term. `custom` uses each version's default
+symmetry and `general` explicitly keeps both positions. Four of the nine
+default rows move towards the analytic result. All nine controls are unchanged.
+
+```sh
+drift_run=$(mktemp -d)
+sft-wick compare-versions tools/drift_corpus/v081-v090.yaml \
+  --baseline /path/to/sft_wick-0.8.1-py3-none-any.whl \
+  --candidate /path/to/sft_wick-0.9.0-py3-none-any.whl \
+  --declared tools/drift_corpus/v081-v090-declared.yaml \
+  --references tools/drift_corpus/v081-v090-references.yaml \
+  --gate default-change --json "$drift_run/v081-v090.json"
+python tools/release_ledger.py "$drift_run/v081-v090.json" \
+  --output-dir docs/verification/v090 --check
+```
+
 ## Default covariance routing, v0.7.0 to v0.8.0
 
 The [published ledger](../../docs/verification/v080/release_drift.json)

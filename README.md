@@ -84,6 +84,8 @@ the physics requires Python-level control.
 
 The Sphinx docs' "Workflow API" chapter (`docs/user_guide/workflow.rst`) covers L1/L2 end-to-end; the L0 reference below is the complete specification of the underlying symbolic machinery.
 
+Upgrading from 0.8? Read the [workflow migration guide and proposed 1.x compatibility policy](https://github.com/StatFieldTheory/sft-wick/blob/main/docs/user_guide/compatibility.rst).
+
 ## Quick Start: L2 (config file)
 
 One command writes a small config to the current directory and runs it

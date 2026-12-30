@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — 2026-12-30
+
+### Fixed: spatially varying white noise could give incorrect covariances
+
+With `CustomImpulse`, covariance tables now keep both positions by default.
+Earlier versions could infer a symmetry from the coloured kernel alone and
+reuse the same covariance for distinct pairs of positions. If your white
+noise varies with absolute position, rebuild the tables and rerun affected
+calculations. For the test kernel `(1+x)(1+y)` at unit time with zero drift
+and no other noise, the variances at 0, 1 and 2 change from 1, 1, 1 to 1, 4, 9.
+See the [numerical comparison](docs/verification/v090/release_drift.rst)
+and the [grid migration steps](docs/user_guide/compatibility.rst).
+
+### Changed
+
+- Unknown workflow keys now always raise `ConfigError`. Remove
+  `SFT_WICK_STRICT=0` and run `sft-wick validate config.yaml` before
+  rerunning an old workflow. Check what each misspelled key was intended
+  to do. Earlier runs in permissive mode may have used a default instead.
+  The `ConfigWarning` import remains available for existing warning filters.
+- The loader now checks the types of the field name, the closed-form
+  covariance attribute, output columns, grouped-vertex lists and
+  multiplicative-noise name lists against the workflow format. For example,
+  omit `c_closed_form_attr` to use its default instead of supplying `null`.
+- The YAML reader rejects more than 420 open mappings or sequences before
+  the parser runs out of stack space. The limit of 100 levels on resolved
+  configuration values is unchanged.
+
+See the [migration guide and proposed 1.x compatibility policy](docs/user_guide/compatibility.rst).
 
 ### Diagram tutorials and loop visibility
 
@@ -16,11 +44,6 @@ random initial conditions, white noise and temporally correlated driving.
 The sequence can include non-Gaussian cumulants at the initial time and
 during evolution. `InitialState.as_cumulants(t_min)` converts an existing
 initial law. See `examples/driving_cumulants.yaml`.
-
-Covariance tables now keep both positions for a `CustomImpulse` by default.
-Previously a homogeneous coloured kernel could make different white-noise
-variances at the same separation share a cache entry. If both kernels have
-a known common symmetry, set `propagators.homogeneity` explicitly.
 
 ### Fixed: `Expansion.covariance(functionals=None)` raised `TypeError`
 

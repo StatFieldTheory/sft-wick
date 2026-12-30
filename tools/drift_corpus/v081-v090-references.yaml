@@ -1,0 +1,73 @@
+references:
+- case: custom
+  where: {x: 0.0, y: 0.0}
+  value: 1.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 0.0, y: 1.0}
+  value: 2.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 0.0, y: 2.0}
+  value: 3.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 1.0, y: 0.0}
+  value: 2.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 1.0, y: 1.0}
+  value: 4.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 1.0, y: 2.0}
+  value: 6.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 2.0, y: 0.0}
+  value: 3.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 2.0, y: 1.0}
+  value: 6.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: custom
+  where: {x: 2.0, y: 2.0}
+  value: 9.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 0.0, y: 0.0}
+  value: 1.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 0.0, y: 1.0}
+  value: 2.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 0.0, y: 2.0}
+  value: 3.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 1.0, y: 0.0}
+  value: 2.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 1.0, y: 1.0}
+  value: 4.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 1.0, y: 2.0}
+  value: 6.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 2.0, y: 0.0}
+  value: 3.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 2.0, y: 1.0}
+  value: 6.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.
+- case: general
+  where: {x: 2.0, y: 2.0}
+  value: 9.0
+  source: Integral of (1+x)(1+y) over unit time with zero drift and no coloured noise.

@@ -11,9 +11,7 @@ CL3 -- ``schema`` prints the JSON Schema.
 CL4 -- ``--print-resolved`` prints every key with the value the run uses.
 CL5 -- ``--override`` sets a key the file leaves out; a malformed or
        misspelt override is a config error.
-CL6 -- ``SFT_WICK_STRICT=0`` turns an unknown key in the file into a
-       one-line warning and ignores the key, as releases before 0.7.0 did;
-       overrides stay strict.
+CL6 -- Legacy environment settings cannot silence unknown keys.
 CL7 -- the Python API raises :class:`ConfigError`, a ``ValueError``; an
        override error is also a ``KeyError``, as before.
 """
@@ -30,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import warnings
 from pathlib import Path
 from types import ModuleType
 
@@ -40,8 +37,7 @@ import yaml
 
 from sft_wick.workflow import config as cf
 from sft_wick.workflow.cli import main
-from sft_wick.workflow.config import (ConfigError, ConfigWarning,
-                                      load_workflow_config)
+from sft_wick.workflow.config import ConfigError, load_workflow_config
 from sft_wick.workflow.schema import workflow_json_schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -756,40 +752,22 @@ def test_CL5_bad_override_is_a_config_error(capsys, override, code, fragment):
 # CL6
 # ---------------------------------------------------------------------------
 
-def test_CL6_strict_off_warns_and_ignores_the_key(tmp_path, capsys,
-                                                  monkeypatch):
-    monkeypatch.setenv("SFT_WICK_STRICT", "0")
-    path = _write(tmp_path, _misspelt(("system",), "t_min", "t_mni"))
-    assert main(["validate", str(path)]) == 0
-    out = capsys.readouterr()
-    assert _one_line(out.err) == (
-        "sft-wick: config warning [unknown_key] system.t_mni: unknown key, "
-        "ignored because SFT_WICK_STRICT=0; did you mean 't_min'?")
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        cfg = load_workflow_config(path)
-    assert [w.category for w in caught] == [ConfigWarning]
-    clean = load_workflow_config(_write(tmp_path, _quickstart(), "clean.yaml"))
-    assert cfg.system.t_min == clean.system.t_min == 0.0
-    for block in ("expand", "propagators", "sweep", "output"):
-        assert getattr(cfg, block) == getattr(clean, block), block
-    assert cfg.system.linear == clean.system.linear
-
-
-@pytest.mark.parametrize("setting,shown", [
-    ("off", "off"), (" No ", "No"), ("FALSE", "FALSE"),
-])
-def test_CL6_the_warning_names_the_setting_given(tmp_path, capsys, monkeypatch,
-                                                 setting, shown):
-    """The warning said ``SFT_WICK_STRICT=0`` whatever word turned it off."""
+@pytest.mark.parametrize("setting", ["0", "off", " No ", "FALSE"])
+def test_CL6_old_settings_cannot_hide_a_misspelling(tmp_path, capsys, monkeypatch, setting):
     monkeypatch.setenv("SFT_WICK_STRICT", setting)
     path = _write(tmp_path, _misspelt(("system",), "t_min", "t_mni"))
-    assert main(["validate", str(path)]) == 0
-    assert _one_line(capsys.readouterr().err).endswith(
-        f"ignored because SFT_WICK_STRICT={shown}; did you mean 't_min'?")
+    with pytest.raises(ConfigError) as exc:
+        load_workflow_config(path)
+    assert (exc.value.code, exc.value.path) == ("unknown_key", "system.t_mni")
+    assert main(["validate", str(path), "--print-resolved"]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert _one_line(captured.err) == (
+        "sft-wick: config error [unknown_key] system.t_mni: unknown key; "
+        "did you mean 't_min'?")
 
 
-def test_CL6_strict_off_does_not_relax_overrides(capsys, monkeypatch):
+def test_CL6_old_setting_does_not_relax_overrides(capsys, monkeypatch):
     monkeypatch.setenv("SFT_WICK_STRICT", "0")
     status = main(["validate", str(QUICKSTART), "--override",
                    "system.t_mni=0.5"])
@@ -941,19 +919,12 @@ def test_CL8_print_resolved_shows_the_diag_C_the_run_uses(capsys):
     assert doc["expand"]["diag_C"] is False
 
 
-def test_CL8_strict_off_leaves_ignored_keys_out_of_the_record(
-        tmp_path, capsys, monkeypatch):
+def test_CL8_old_setting_cannot_drop_vertex_keys(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("SFT_WICK_STRICT", "0")
     doc = _quickstart()
-    doc["system"]["linear"]["gamma_"] = 3.0
-    doc["system"]["noise"]["kappa2"]["temporal"]["lamm"] = 9.0
     doc["system"]["vertices"][0]["ranc"] = 3
-    doc["system"]["vertices"][0]["equal_time"] = "maybe"
-    resolved = _resolved(capsys, _write(tmp_path, doc))
-    system = resolved["system"]
-    assert "gamma_" not in system["linear"]
-    assert "lamm" not in system["noise"]["kappa2"]["temporal"]
-    assert not {"ranc", "equal_time"} & set(system["vertices"][0])
+    assert main(["run", str(_write(tmp_path, doc)), "--dry-run"]) == 2
+    assert "system.vertices[0].ranc" in _one_line(capsys.readouterr().err)
 
 
 # ---------------------------------------------------------------------------
@@ -1084,12 +1055,11 @@ def test_env_switches_read_one_word_list(monkeypatch, word, on):
     from sft_wick.workflow import cache
     from sft_wick.workflow.cli import _progress_setting
 
-    for name in ("SFT_WICK_QUIET_CACHE", "SFT_WICK_PROGRESS", "SFT_WICK_STRICT"):
+    for name in ("SFT_WICK_QUIET_CACHE", "SFT_WICK_PROGRESS"):
         monkeypatch.setenv(name, word)
     assert cache._reminder_quiet() is (on is True)
     assert progress.env_flag("SFT_WICK_PROGRESS") is on
     assert _progress_setting(type("Args", (), {"quiet": False})) is (on is not False)
-    assert cf._strict_keys() is (on is not False)
 
 
 def test_progress_none_inherits_and_nested_settings_unwind(monkeypatch):

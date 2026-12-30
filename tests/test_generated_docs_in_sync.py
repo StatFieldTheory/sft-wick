@@ -292,3 +292,42 @@ def test_v080_release_ledger_covers_changed_covariances_and_controls():
                 assert row[f"{side}_abs_error"] == abs(row[side] - row["reference"]["value"])
             assert row["candidate_abs_error"] < row["baseline_abs_error"]
     assert not changed and not controls
+
+
+def test_v090_release_ledger_preserves_positions_for_custom_white_noise():
+    import hashlib
+    import json
+    import runpy
+    from itertools import product
+
+    directory = REPO / "docs/verification/v090"
+    ledger = json.loads((directory / "release_drift.json").read_text())
+    tool = runpy.run_path(str(REPO / "tools/release_ledger.py"))
+    assert tool["render"](ledger) == (directory / "release_drift.rst").read_text()
+    assert ledger["ok"] and ledger["gate"] == "default-change"
+    assert (ledger["baseline"]["version"], ledger["candidate"]["version"]) == ("0.8.1", "0.9.0")
+    inputs = REPO / "tools/drift_corpus"
+    assert set(ledger["input_sha256"]) == {
+        "v081-v090.yaml", "v081-v090-declared.yaml", "v081-v090-references.yaml",
+        "v090/custom.yaml", "v090/general.yaml", "v090/sigma.py",
+    }
+    for name, digest in ledger["input_sha256"].items():
+        assert hashlib.sha256((inputs / name).read_bytes()).hexdigest() == digest, name
+
+    # One shared Brownian driver gives X(x, t) = (1+x) W(t).
+    expected = set(product(("custom", "general"), range(3), range(3)))
+    for row in ledger["rows"]:
+        x, y = row["coordinates"]["x"], row["coordinates"]["y"]
+        expected.remove((row["case"], x, y))
+        assert row["coordinates"]["t_final"] == 1.0
+        reference = (1 + x) * (1 + y)
+        assert row["reference"]["value"] == reference
+        assert row["candidate"] == pytest.approx(reference, rel=2e-15, abs=0.0)
+        if row["case"] == "custom" and x and y:
+            assert row["classification"] == "moved"
+            assert row["reference_verdict"] == "toward reference"
+            assert row["candidate_abs_error"] < row["baseline_abs_error"]
+        else:
+            assert row["classification"] == "bitwise"
+            assert row["baseline"].hex() == row["candidate"].hex()
+    assert not expected

@@ -9,7 +9,8 @@ For example:
 
    from sft_wick import Field, Vertex, Action, compute_moment
 
-Import ``ConfigError`` and ``ConfigWarning`` from ``sft_wick.workflow``.
+Import ``ConfigError`` from ``sft_wick.workflow``. The same module still
+exports ``ConfigWarning`` for warning filters used with older versions.
 The :doc:`../package_structure` explains how the public interfaces map to
 the symbolic and numerical engine.
 
