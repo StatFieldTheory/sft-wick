@@ -1,6 +1,10 @@
 Reproduce research examples
 ===========================
 
+For a self-contained numerical example, run
+:doc:`notebook_rendered`. The research notebooks below also need
+simulation data and helper modules from the repository.
+
 The research demos in the repository compare complete calculations
 against simulation or exact references. Use the example files from the
 sft-wick version you run so the configuration and any helper modules

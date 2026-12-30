@@ -407,6 +407,7 @@ class DiagramRenderer:
 
         # Edges
         slots = edge_slots(g)
+        loops = []
         for u, v, key, data in g.edges(keys=True, data=True):
             kind = data.get("kind", "C")
             prop_style = style.propagators.get(kind)
@@ -418,11 +419,12 @@ class DiagramRenderer:
 
             if u == v:
                 ncenter = neighbor_center(g, u, pos)
-                self._draw_self_loop(
+                loop = self._draw_self_loop(
                     ax, p1, prop_style,
                     loop_index=idx, n_loops=total,
                     away_from=ncenter,
                 )
+                loops.append(loop)
             else:
                 # R propagators are directed: the arrowhead must land
                 # on the physical (φ) end, i.e. the arrow points ψ → φ
@@ -543,6 +545,19 @@ class DiagramRenderer:
                 all_pts[:, 1].min() - margin, all_pts[:, 1].max() + margin,
             )
 
+        # The layout bounds cover node centres. A tadpole bends away from
+        # its neighbours and can extend past any side of those bounds.
+        if loops:
+            left, right = ax.get_xlim()
+            bottom, top = ax.get_ylim()
+            for loop in loops:
+                x, y = loop.center
+                pad = loop.radius + margin
+                left, right = min(left, x - pad), max(right, x + pad)
+                bottom, top = min(bottom, y - pad), max(top, y + pad)
+            ax.set_xlim(left, right)
+            ax.set_ylim(bottom, top)
+
         return ax
 
     # ------------------------------------------------------------------
@@ -597,7 +612,7 @@ class DiagramRenderer:
         loop_index: int = 0,
         n_loops: int = 1,
         away_from: np.ndarray | None = None,
-    ) -> None:
+    ) -> plt.Circle:
         direction = self_loop_direction(center, away_from, loop_index, n_loops)
 
         loop_radius = 0.5
@@ -626,6 +641,7 @@ class DiagramRenderer:
                 arrowprops=dict(arrowstyle="-|>", color=style.color,
                                 lw=style.linewidth),
             )
+        return circle
 
     def _draw_node(
         self,

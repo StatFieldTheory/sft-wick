@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -34,6 +35,122 @@ def _response(t1, t2):
 
 def _zero_drive(x1, t1, x2, t2):
     return np.zeros(np.shape(t1) + (2, 2))
+
+
+def test_initial_shorthand_and_fixed_time_have_identical_endpoint_moments():
+    initial = sw.InitialState(mean=[.25], covariance=[[.5]], cumulants=([[[.125]]],))
+    system = sw.System.from_cumulants(
+        sw.FieldSpec(), sw.DiagonalA(gamma=[.3]), initial.as_cumulants(T0), t_min=T0,
+    )
+    props = system.propagators(T2)
+    for target, expected in [("moment", .25**3 + 3*.25*.5 + .125), ("connected", .125)]:
+        result = system.expand(("phi(x)", "phi(y)", "phi(z)"), (0, 1), target=target).evaluate(
+            props, positions=dict.fromkeys("xyz", 0.), component_pair=(0, 0, 0),
+            t_final=T0, method="gauss_legendre",
+        )
+        assert result.total == pytest.approx(expected, abs=1e-14)
+
+
+def test_custom_white_drive_keeps_absolute_positions():
+    impulse = sw.CustomImpulse(lambda x, t, y: np.array([[(1+x)*(1+y)]]))
+    system = sw.System.from_cumulants(
+        sw.FieldSpec(), sw.DiagonalA(gamma=[0.]), [sw.Cumulant(2, impulse, sw.EqualTime())],
+    )
+    cache = system.propagators(1., n_grid_t=5, table_rtol=None).cache
+    for x in range(3):
+        np.testing.assert_allclose(cache.C_value(x, 1., x, 1.), [[(1+x)**2]], atol=1e-12)
+
+
+def test_driving_yaml_with_non_gaussian_initial_law_and_poisson_injection():
+    from sft_wick.workflow.config import build_system, load_workflow_config, run_workflow
+
+    path = Path(__file__).parents[1] / "examples" / "driving_cumulants.yaml"
+    cfg = load_workflow_config(path, overrides={
+        "system.cumulants[2].kernel.amplitude": .8,
+        "system.cumulants[3].kernel[0][0][0]": .8,
+    })
+    system = build_system(cfg.system)
+    cache = system.propagators(2.).cache
+    np.testing.assert_allclose(cache.C_value(0., 2., 0., 2.), [[3.6]], atol=1e-12)
+    _, totals = run_workflow(cfg)
+    np.testing.assert_allclose(totals["value"], [2., 2.8, 3.6], atol=1e-12)
+
+
+@pytest.mark.parametrize("kernel", [[[True]], [[np.nan]], [[np.inf]]])
+def test_invalid_driving_tensors_are_refused(kernel):
+    with pytest.raises(ValueError):
+        sw.Cumulant(2, kernel, sw.FixedTime(T0))
+    with pytest.raises(ValueError):
+        sw.Cumulant(3, [kernel], sw.Continuous())
+
+
+def test_fixed_time_must_be_the_unique_boundary_term_of_its_rank():
+    term = sw.Cumulant(2, [[1.]], sw.FixedTime(T0))
+    with pytest.raises(ValueError, match="t_min"):
+        sw.System.from_cumulants(sw.FieldSpec(), sw.DiagonalA(gamma=[1.]), [term])
+    with pytest.raises(ValueError, match="duplicate"):
+        sw.System.from_cumulants(sw.FieldSpec(), sw.DiagonalA(gamma=[1.]), [term, term], t_min=T0)
+
+
+def test_fixed_time_statistics_through_quadratic_drift():
+    # x'=-x, y'=-y+x². At log 2 the two possible outcomes are (X/2, X²/4).
+    # Compute the reference directly from those outcomes, without Wick's theorem.
+    p = np.array([2., 1.]) / 3
+    x = np.array([-1., 2.]) / 2
+    y = x**2
+    F = np.zeros((2, 2, 2))
+    F[1, 0, 0] = 1.
+    terms = []
+    for rank, value in [(2, 2.), (3, 2.), (4, -6.)]:
+        kernel = np.zeros((2,) * rank)
+        kernel[(0,) * rank] = value
+        terms.append(sw.Cumulant(rank, kernel, sw.FixedTime(T0)))
+    system = sw.System.from_cumulants(
+        sw.FieldSpec("phi", 2), sw.DiagonalA(gamma=[1., 1.]), terms,
+        vertices=(sw.LocalVertex("F", F),), t_min=T0,
+    )
+    t = T0 + np.log(2.)
+    props = system.propagators(t)
+
+    def evaluate(components, orders):
+        obs = ("phi_a(u)", "phi_b(v)")[:len(components)]
+        return system.expand(obs, orders, target="connected").evaluate(
+            props, positions=dict.fromkeys("uv"[:len(obs)], 0.), t_final=t,
+            component_pair=components, method="gauss_legendre", n_gauss=10,
+        )
+
+    assert evaluate((1,), (1,)).total == pytest.approx(p @ y, abs=1e-14)
+    xy = evaluate((0, 1), (1, 2))
+    assert xy.by_order == pytest.approx({1: 0., 2: p @ (x*y)}, abs=1e-14)
+    yy = evaluate((1, 1), (2, 3))
+    assert yy.by_order == pytest.approx({2: .5, 3: -.375}, abs=1e-14)
+    assert yy.total == pytest.approx(p @ (y - p @ y)**2, abs=1e-14)
+
+
+def test_three_time_supports_add_in_the_same_expansion():
+    # For unit response, a constant bulk density contributes dT**m,
+    # an equal-time density dT, and a fixed-time atom 1, also at dT=0.
+    system = sw.System.from_cumulants(sw.FieldSpec(), sw.DiagonalA(gamma=[0.]), [
+        sw.Cumulant(2, sw.GeneralKappa2(lambda *args: np.array([[.3]])), sw.Continuous()),
+        sw.Cumulant(2, sw.ConstantImpulse(.4), sw.EqualTime()),
+        sw.Cumulant(2, [[.5]], sw.FixedTime(T0)),
+        sw.Cumulant(3, [[[.6]]], sw.Continuous(), name="K"),
+        sw.Cumulant(3, [[[.7]]], sw.EqualTime(), name="Q"),
+        sw.Cumulant(3, [[[.8]]], sw.FixedTime(T0)),
+    ], t_min=T0)
+    props = system.propagators(T2, n_grid_t=5, table_rtol=None)
+    exp = system.expand(("phi(x)", "phi(y)", "phi(z)"), (1,), target="connected")
+    for t in (T0, T2):
+        dt = t - T0
+        cov = props.cache.C_value(0., t, 0., t)
+        np.testing.assert_allclose(cov, [[.5 + .4*dt + .3*dt**2]], rtol=0, atol=1e-12)
+        result = exp.evaluate(
+            props, positions=dict.fromkeys("xyz", 0.), t_final=t,
+            component_pair=(0, 0, 0), method="gauss_legendre", n_gauss=6,
+        )
+        assert result.by_vertex_type == pytest.approx(
+            {"K": .6*dt**3, "Q": .7*dt, "I3": .8}, abs=1e-12
+        )
 
 
 @pytest.mark.parametrize("routing", ["enumerate", "multiplicity"])

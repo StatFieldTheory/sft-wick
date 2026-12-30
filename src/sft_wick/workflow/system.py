@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Generator, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Generator, Iterable
 
 import numpy as np
 
@@ -29,6 +29,7 @@ from sft_wick.perturbation import DiagramTerm, check_distinct_external_labels
 from sft_wick.vertices import Vertex
 
 from ._messages import shown
+from ._native_protocol import capture_native_protocol as _capture_native_protocol
 from ._initial_state import InitialState, _InitialCovariance, _InitialResponse
 from ._initial_mean import (
     _ObservableMean,
@@ -52,6 +53,12 @@ from .specs import (
     SeparableRotation,
     SeparableTranslation,
 )
+
+if TYPE_CHECKING:
+    from ._driving import Cumulant
+    from .expansion import Expansion
+    from .propagators import Propagators
+
 
 #: Offsets from ``t_min`` at which R, κ² and σ² are probed for off-diagonal
 #: component entries, and the positions used for κ² and σ².  Irregular
@@ -371,7 +378,7 @@ class System:
             structured alternative is the :class:`ExplicitR` LinearOp
             variant; both work, but ``ExplicitR`` is preferred for
             serialisation and YAML configs.
-        initial_state: optional :class:`InitialState` at ``t_min``.
+        initial_state: shorthand for fixed-time cumulants at ``t_min``.
             Its propagated covariance is added to the driven covariance,
             including when a closed form supplies the driven part.
     """
@@ -386,6 +393,26 @@ class System:
     initial_state: InitialState | None = None
     km_vertices: tuple[KramersMoyalVertex, ...] = ()
     grouped_vertices: tuple[GroupedVertex, ...] = ()
+
+    @classmethod
+    def from_cumulants(
+        cls, field: FieldSpec, linear: LinearOp, cumulants: Iterable[Cumulant],
+        *, t_min: float = 0.0, **kwargs,
+    ) -> System:
+        """Build a system from one hierarchy of additive driving cumulants.
+
+        Pass an iterable of :class:`~sft_wick.workflow.Cumulant` objects.
+        The time support determines which integrations remain. The rank
+        selects the mean, free covariance or interaction. Other System
+        arguments, such as ``vertices``, can be passed as keywords.
+        """
+        from ._driving import compile_drive
+
+        if {"noise", "initial_state", "nonlocal_vertices"} & kwargs.keys():
+            raise ValueError("cumulants replaces noise, initial_state and nonlocal_vertices")
+        noise, initial, vertices = compile_drive(cumulants, t_min)
+        return cls(field, linear, noise, initial_state=initial, nonlocal_vertices=vertices,
+                   t_min=t_min, **kwargs)
 
     def __post_init__(self):
         # Normalise list → tuple for hashability.
@@ -1635,6 +1662,4 @@ def _check_observable_operator(op: FieldOperator, system: System) -> None:
 
 
 # Preserve definitions before the lazy disk-cache identity helper is imported.
-from ._native_protocol import capture_native_protocol as _capture_native_protocol
-
 _NATIVE_CALLABLE_PROTOCOL = _capture_native_protocol(globals(), ("System",))

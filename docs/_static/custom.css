@@ -56,6 +56,56 @@ html:not(.dark) .only-dark {
   gap: 0.65rem;
 }
 
+/* Notebook controls and thumbnails use the actual outputs from nbsphinx. */
+.yue .sft-notebook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.yue .sft-notebook-actions a {
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--sft-accent);
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--sft-accent);
+  text-decoration: none;
+}
+
+.yue .sft-notebook-actions a:hover,
+.yue .sft-notebook-actions a:focus-visible {
+  text-decoration: underline;
+}
+
+.yue .nbsphinx-gallery {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 1rem;
+}
+
+.yue .nbsphinx-gallery > a {
+  background: var(--sy-c-background);
+  border: 1px solid var(--sy-c-border);
+  border-radius: var(--sft-radius);
+  padding: 0.7rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.yue .nbsphinx-gallery > a:is(:hover, :focus-visible) {
+  border-color: var(--sft-accent);
+}
+
+.yue .nbsphinx-gallery > a > div:first-child {
+  align-items: center;
+}
+
+.yue .nbsphinx-gallery img {
+  margin: 0;
+  object-fit: contain;
+}
+
 .yue .sft-start-actions > p {
   margin: 0;
 }

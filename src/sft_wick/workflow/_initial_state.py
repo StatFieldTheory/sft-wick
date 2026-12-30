@@ -1,14 +1,17 @@
-"""Lower a spatially constant initial law to propagated covariance and vertices."""
+"""Exact contractions for driving cumulants supported at the lower boundary."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
 from .specs import NonLocalVertex
 from ._covariance import is_covariance
+
+if TYPE_CHECKING:
+    from ._driving import Cumulant
 
 
 def _symmetric_tensor(value, order):
@@ -30,7 +33,10 @@ def _symmetric_tensor(value, order):
 
 @dataclass(frozen=True)
 class InitialState:
-    """Spatially constant initial state, independent of later noise.
+    """Shorthand for spatially constant driving cumulants at ``FixedTime(t_min)``.
+
+    The initial kick is independent of the later drive. Its legs each
+    have unit mass at the boundary, even for observations at that time.
 
     ``covariance`` is the free initial covariance at ``System.t_min``.
     ``cumulants`` contains tensors of distinct ranks 3 or higher. Each
@@ -62,6 +68,17 @@ class InitialState:
             orders.add(order)
             tensors.append(_symmetric_tensor(value, order))
         object.__setattr__(self, "cumulants", tuple(tensors))
+
+    def as_cumulants(self, t_min: float = 0.0) -> tuple[Cumulant, ...]:
+        """Return the equivalent fixed-time terms for System.from_cumulants."""
+        from ._driving import Cumulant, FixedTime
+
+        support = FixedTime(t_min)
+        return tuple(
+            Cumulant(tensor.ndim, tensor, support)
+            for tensor in (self.mean, self.covariance, *self.cumulants)
+            if tensor is not None
+        )
 
     def _check_components(self, n_components):
         for tensor in (self.mean, self.covariance, *self.cumulants):

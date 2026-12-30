@@ -166,6 +166,13 @@ to build the corresponding API reference. Read the Docs uses
 ``docs/requirements.txt``. Keep the documentation dependencies in that file
 and the ``docs`` extra in ``pyproject.toml`` in sync.
 
+Worked tutorials live in ``docs/examples/*.ipynb``. Keep the source
+notebooks free of saved output. Sphinx runs each one in a fresh Python
+kernel, renders the results and publishes the executed notebook next to
+its HTML page. Tag one plotting cell ``nbsphinx-thumbnail`` and make the
+figure its last output. Check the gallery and the downloaded copy after
+building with ``-E`` to run all tutorials again.
+
 
 Continuous Integration
 ----------------------

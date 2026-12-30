@@ -157,6 +157,7 @@ _BOOLEAN = {
 _STRING = {"type": "string"}
 _NONEMPTY = {"minProperties": 1}
 _TENSOR = {"$ref": "#/$defs/tensor"}
+_DRIVING_KERNEL = {"$ref": "#/$defs/drivingKernel"}
 _NUMBERS = {"type": "array", "items": _NUMBER}
 _STRINGS = {"type": "array", "items": _STRING}
 _ORDERS = {"anyOf": [_STRICT_INTEGER, {"type": "array", "items": _STRICT_INTEGER}]}
@@ -422,7 +423,6 @@ def _system() -> _Block:
                     "sigma2": _Key(_sigma2(), nullable=True, default=None),
                 },
             ),
-            required=True,
         ),
         "vertices": _Key(_ListOf(_vertex(sp.LocalVertex)), nullable=True, default=[]),
         "nonlocal_vertices": _Key(
@@ -456,7 +456,20 @@ def _system() -> _Block:
         name = {"field_name": "field", "n_components": "field"}.get(f.name, f.name)
         if name != "base_dir" and name not in keys:
             keys[name] = yaml_keys[name]
-    return _Block(keys)
+    # Alternative notation is compiled into the existing SystemConfig slots.
+    keys["cumulants"] = _Key(_ListOf(_table_block(cf._CUMULANT_KEYS, {
+        "order": _Key(_ORDER, required=True),
+        "support": _Key(_enum(cf._SUPPORTS), default="continuous"),
+        "kernel": _Key(_DRIVING_KERNEL, required=True),
+        "name": _Key(_STRING, nullable=True, default=None),
+    })))
+    return _Block(keys, {
+        "if": {"required": ["cumulants"]},
+        "then": {"not": {"anyOf": [
+            {"required": [key]} for key in ("noise", "initial_state", "nonlocal_vertices")
+        ]}},
+        "else": {"required": ["noise"]},
+    })
 
 
 # -- the other blocks --------------------------------------------------------
@@ -653,6 +666,11 @@ def workflow_json_schema() -> dict:
             "together are checked by the parser, which decides."
         ),
         "$defs": {
+            "drivingKernel": {"anyOf": [
+                _TENSOR, _render(_kappa2()),
+                *[_render(block) for tag, block in _sigma2().variants.items()
+                  if tag != "multiplicative"],
+            ]},
             "tensor": {
                 "anyOf": [
                     _NUMBER,
@@ -724,6 +742,8 @@ def _child(node, data, step, walked: str):
         raise cf.OverrideError(
             "unknown_key", here, f"unknown key{note}", cf._nearest(step, node.keys)
         )
+    if key.node is _DRIVING_KERNEL and isinstance(data.get("kernel"), dict):
+        return _sigma2() if data.get("support") == "equal_time" else _kappa2()
     return key.node
 
 

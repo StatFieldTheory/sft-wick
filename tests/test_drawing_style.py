@@ -340,6 +340,26 @@ class TestRenderer:
         assert max(b[2] for b in row_bounds) <= fig.bbox.y1
         plt.close("all")
 
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_tadpole_is_inside_the_axes(self, pinned):
+        phi = Field("phi", "physical")
+        psi = Field("psi", "response")
+        action = Action([Vertex(fields=[phi, phi, psi], coupling="F")])
+        result = compute_moment([phi("x")], action, order=1)
+        diagram = result.diagrams_by_order[1][0].to_feynman_diagram()
+        positions = None
+        if pinned:
+            positions = {diagram.external_nodes[0]: (0, 0), diagram.vertex_nodes[0]: (2, 0)}
+        ax = DiagramRenderer().draw(diagram, positions=positions, show_legend=False)
+        try:
+            ax.figure.canvas.draw()
+            loop, = [p for p in ax.patches if isinstance(p, plt.Circle)]
+            bounds = loop.get_window_extent(ax.figure.canvas.get_renderer())
+            assert ax.bbox.x0 < bounds.x0 < bounds.x1 < ax.bbox.x1
+            assert ax.bbox.y0 < bounds.y0 < bounds.y1 < ax.bbox.y1
+        finally:
+            plt.close(ax.figure)
+
     def test_interaction_diagrams_are_not_flat_compressed(self):
         reset_uid_counter()
         x_field = Field("X", "physical", n_components=3)

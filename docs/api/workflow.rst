@@ -65,7 +65,20 @@ Specification objects
 .. autoclass:: sft_wick.workflow.TabulatedC
    :members: digest, diagonal, t_grid
 
+For :meth:`sft_wick.workflow.system.System.from_cumulants`, supply one
+sequence of bare driving cumulants. See :ref:`driving-cumulants` for the
+corresponding YAML and Python examples.
+
+.. autoclass:: sft_wick.workflow.Cumulant
+
+.. autoclass:: sft_wick.workflow.Continuous
+
+.. autoclass:: sft_wick.workflow.EqualTime
+
+.. autoclass:: sft_wick.workflow.FixedTime
+
 .. autoclass:: sft_wick.workflow.InitialState
+   :members: as_cumulants
 
 .. autoclass:: sft_wick.workflow.GroupedVertex
 

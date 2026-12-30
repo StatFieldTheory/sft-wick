@@ -15,6 +15,13 @@
 
 **Feynman-diagram expansion and evaluation for stochastic field theories.**
 
+- **Propagate random initial conditions**, Gaussian or non-Gaussian.
+- **Inject non-Gaussian noise**, white or temporally correlated.
+- **Track nonlinear couplings** diagram by diagram.
+- **Compute moments and connected correlators** at equal or unequal times.
+
+[Try the initial conditions and noise notebook](https://sft-wick.readthedocs.io/en/latest/examples/notebook_rendered.html) · [Explore tree and one-loop diagrams](https://sft-wick.readthedocs.io/en/latest/examples/advanced.html) · [How the formalism works](#background)
+
 ## Citation
 
 **If you use `sft-wick`, please cite the [CPC paper](https://doi.org/10.1016/j.cpc.2026.110476).**
@@ -34,7 +41,9 @@
 
 [Documentation](https://sft-wick.readthedocs.io) · [Source and issues](https://github.com/StatFieldTheory/sft-wick) · [Talk](https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3) · [Slides](https://zh-zhang.com/talks/sft-wick/)
 
-`sft-wick` automates perturbative calculations for **stochastic (partial) differential equations** in the Martin–Siggia–Rose (MSR) response-field formalism. The input is a Langevin-type field equation: a deterministic drift plus noise that may be non-Gaussian and spatially correlated. From it the package builds the interaction action, applies **Wick's theorem** to expand arbitrary field moments order by order, and writes every term using two two-point propagators, the correlation function *C* = ⟨φφ⟩ and the response (Green's) function *R* = ⟨φψ⟩. Diagrams are enumerated symbolically, rendered as Feynman graphs, and evaluated numerically, from a YAML config to theory-vs-simulation curves. For **self-consistent** (DMFT-style) problems, where the propagators define a self-energy that in turn defines the propagators, `solve_self_consistency` supplies the fixed-point iteration and its diagnostics.
+`sft-wick` takes a Langevin equation and the cumulants of its driving field. It builds the Martin–Siggia–Rose (MSR) action and applies **Wick's theorem** to fluctuations about the free mean. The two nonzero contractions are the covariance ⟨φφ⟩ = *C* and the retarded response ⟨φψ⟩ = −i*R*.
+
+From a YAML configuration you can enumerate diagrams, draw them and evaluate them numerically. For self-consistent (DMFT-style) problems, `solve_self_consistency` iterates the propagators and self-energy to a fixed point and reports convergence diagnostics.
 
 ## Installation
 
@@ -263,6 +272,29 @@ and what this one does about each.
 
 ## Background
 
+One driving field η describes both the initial kick and later noise. Each
+cumulant has a rank and a time support. The initial mean sets the free
+background, rank two contributes to the covariance, and higher ranks
+enter as interaction vertices. The support sets the number of time integrals.
+
+| Support | Time integrals for rank *m* | Example |
+|---|---:|---|
+| `fixed_time` | 0 | A random initial value at `t_min` |
+| `equal_time` | 1 | Independent increments with nonzero skewness |
+| `continuous` | *m* | Temporally correlated driving |
+
+In [this YAML example](https://github.com/StatFieldTheory/sft-wick/blob/main/examples/driving_cumulants.yaml), a random initial value
+has third cumulant 2. Independent compensated Poisson jumps add 0.4 per
+unit time. Run `sft-wick run examples/driving_cumulants.yaml` from a
+checkout to get the connected three-point function at times 0, 1 and 2.
+The values are 2, 2.4 and 2.8.
+
+Use `system.cumulants` in YAML or `System.from_cumulants(...)` in Python.
+The existing `InitialState` shorthand describes spatially constant initial
+cumulants independent of the later drive. See the
+[MSR derivation](https://sft-wick.readthedocs.io/en/latest/theory/msr_formalism.html#driving-support) and
+[workflow examples](https://sft-wick.readthedocs.io/en/latest/user_guide/workflow.html#driving-cumulants).
+
 In the MSR formalism for SDEs, path-integral averages involve two types of fields:
 
 - **Physical field** φ (phi): the field of interest
@@ -273,7 +305,7 @@ The free two-point functions (propagators) are:
 | Contraction | Propagator | Meaning |
 |---|---|---|
 | ⟨φ\_i(x) φ\_j(x')⟩\_{S₀} | C\_{ij}(x, x') | Correlation function |
-| ⟨φ\_i(x) ψ\_j(x')⟩\_{S₀} | R\_{ij}(x, x') | Response (Green's) function |
+| ⟨φ\_i(x) ψ\_j(x')⟩\_{S₀} | −i R\_{ij}(x, x') | Retarded response with the MSR phase |
 | ⟨ψ\_i(x) ψ\_j(x')⟩\_{S₀} | 0 | Vanishes by construction |
 
 Since the MSR partition function Z = 1, the perturbative expansion is simply:

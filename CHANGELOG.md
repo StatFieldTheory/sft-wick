@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Diagram tutorials and loop visibility
+
+The worked examples now run as Jupyter notebooks during the documentation
+build. Each tutorial includes figures, an executed download and a Colab
+link. The Matplotlib renderer now keeps tadpole loops within the axes for
+both automatic and manually positioned diagrams.
+
+### Driving cumulants in Python and YAML
+
+`System.from_cumulants` and YAML `system.cumulants` accept one sequence for
+random initial conditions, white noise and temporally correlated driving.
+The sequence can include non-Gaussian cumulants at the initial time and
+during evolution. `InitialState.as_cumulants(t_min)` converts an existing
+initial law. See `examples/driving_cumulants.yaml`.
+
+Covariance tables now keep both positions for a `CustomImpulse` by default.
+Previously a homogeneous coloured kernel could make different white-noise
+variances at the same separation share a cache entry. If both kernels have
+a known common symmetry, set `propagators.homogeneity` explicitly.
+
 ### Fixed: `Expansion.covariance(functionals=None)` raised `TypeError`
 
 `Expansion.covariance` refused the keyword `functionals` whatever its value.

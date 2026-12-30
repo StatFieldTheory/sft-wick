@@ -1207,9 +1207,15 @@ class ConstantImpulse(Sigma2):
 
 @dataclass(frozen=True)
 class CustomImpulse(Sigma2):
-    """Escape hatch: a callable ``fn(n1, t, n2) -> (N, N)`` for ``σ²``."""
+    """A callable ``fn(n1, t, n2) -> (N, N)`` for ``σ²``.
+
+    A custom covariance can depend on both positions separately. The
+    default table keeps both, even if the coloured term is homogeneous.
+    Pass ``homogeneity`` to ``System.propagators`` for a known shared symmetry.
+    """
 
     fn: Callable
+    homogeneity = "general"
 
     def build_callable(self, n_components: int, *, xp=np) -> Callable:
         return _bind_namespace(self.fn, xp)

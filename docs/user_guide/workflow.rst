@@ -11,10 +11,10 @@ Which layer to use
 
 **Default to L2 (YAML + CLI).**  A config file is reproducible,
 diff-able, easy to share, identical on a laptop and a cluster, and
-supports quick parameter scans via ``--override``.  The L1 Python API
-is the same machinery: every YAML field maps 1:1 onto an L1
-constructor argument.  Drop down to Python to compose multiple systems
-or attach custom post-processing.
+supports quick parameter scans via ``--override``. YAML and Python build
+the same L1 system. To specify :ref:`random initial conditions and noise
+injection <driving-cumulants>` together, use ``system.cumulants`` in YAML
+or ``System.from_cumulants`` in Python.
 
 Use **L1 Python** when you need to:
 
@@ -213,9 +213,10 @@ The time-discretization error is unknown.
 Numerical results carry an ``unverified`` status until independently checked.
 Apply the verification status to the particular model, component indices,
 positions and times compared.
-For a workflow without coloured Gaussian noise, set the exponential
-temporal kernel's ``lam: 0`` and keep its time and spatial scales positive.
-Put white noise and higher cumulants in their respective fields.
+For a workflow without coloured Gaussian noise, omit the continuous
+second cumulant in ``system.cumulants``. In the grouped ``noise`` notation,
+set the exponential temporal kernel's ``lam: 0`` and keep its time and
+spatial scales positive.
 Launch with ``--oracle-sdist`` and ``--oracle-sha256`` to enable
 ``reference_check``. Give it a RunRecord to obtain statuses for the totals
 the pinned hierarchy can check.
@@ -1406,21 +1407,111 @@ vectors:
   would inflate the spline to ``(2 + 2d)``-D, with ``n_grid_x **
   (2d)`` build calls.
 
+.. _driving-cumulants:
+
+One driving field, three time supports
+--------------------------------------
+
+Use ``system.cumulants`` to specify the statistics of the additive driving
+field. Each entry gives the rank (``order``), bare ``kernel`` and time
+``support``. The same :ref:`MSR expansion <driving-support>` propagates a
+random initial condition and injects non-Gaussian noise during evolution.
+
+For example, take a constant linear response, an initial value of
+:math:`-1` or :math:`2` with probabilities :math:`2/3` and :math:`1/3`,
+and independent compensated unit Poisson jumps at rate 0.4. The initial
+variance and third cumulant both equal 2. The jumps add 0.4 per unit
+time to each. Subtracting the mean jump rate keeps the mean zero.
+Only ranks two and three are needed for these observables.
+
+.. literalinclude:: ../../examples/driving_cumulants.yaml
+   :language: yaml
+
+Run ``sft-wick run examples/driving_cumulants.yaml`` from the checkout.
+The connected three-point function is :math:`2+0.4t`. At times 0, 1 and 2
+the table gives 2, 2.4 and 2.8. Both third cumulants enter at expansion
+order one. In Python, inspect their separate contributions at time 2.
+
+.. code-block:: python
+
+   import sft_wick as sw
+
+   start = sw.FixedTime(0.0)
+   jumps = sw.EqualTime()
+   system = sw.System.from_cumulants(
+       sw.FieldSpec(), sw.DiagonalA(gamma=[0.0]),
+       [
+           sw.Cumulant(2, [[2.0]], start),
+           sw.Cumulant(3, [[[2.0]]], start),
+           sw.Cumulant(2, sw.ConstantImpulse(0.4), jumps),
+           sw.Cumulant(3, [[[0.4]]], jumps),
+       ],
+   )
+   expansion = system.expand(
+       ("phi(x)", "phi(y)", "phi(z)"), orders=(1,), target="connected",
+   )
+   result = expansion.evaluate(
+       system.propagators(t_max=2.0), positions={"x": 0., "y": 0., "z": 0.},
+       t_final=2.0, component_pair=(0, 0, 0), method="gauss_legendre",
+   )
+   print(result.by_vertex_type)  # I3 contributes 2 and Q3 contributes 0.8
+
+.. list-table:: Kernels by time support
+   :header-rows: 1
+
+   * - YAML / Python
+     - Rank two
+     - Rank three and above
+   * - ``continuous`` / ``Continuous()`` (default)
+     - A ``kappa2`` block / a ``Kappa2`` spec
+     - One time per leg, default name ``K{rank}``
+   * - ``equal_time`` / ``EqualTime()``
+     - An additive ``sigma2`` block / a ``ConstantImpulse`` or ``CustomImpulse``
+     - One shared time, default name ``Q{rank}``
+   * - ``fixed_time`` / ``FixedTime(t_min)``
+     - Initial covariance matrix
+     - All legs at ``t_min``, name ``I{rank}``
+
+For initial terms, give one spatially constant symmetric component tensor
+per rank. Rank one is the initial mean vector. YAML binds ``fixed_time``
+to ``system.t_min``. Python checks this time explicitly. Interior jumps
+and mixed cumulants between initial and later driving are unsupported.
+For a mixing covariance, set ``diag_C: false`` in both ``expand`` and
+``propagators``.
+
+Each bulk support accepts one second cumulant. An omitted covariance
+contributes zero. Higher bulk ranks take inline tensors or, in Python,
+callables with the ``NonLocalVertex`` signature. Use ``name`` to distinguish
+multiple contributions of the same rank and support. As with all bare
+couplings, the workflow applies the MSR factors.
+
+Use the list in place of ``noise``, ``nonlocal_vertices`` and
+``initial_state``. The resolved configuration uses those three familiar
+blocks. If a kernel fails during construction, the error names its
+resolved path, e.g. ``system.noise.sigma2.amplitude`` for the amplitude
+of an equal-time covariance. Keep the block form for multiplicative
+noise, precontracted vertices or higher-order YAML module hooks.
+To combine an existing
+``InitialState`` with other terms in Python, unpack
+``*state.as_cumulants(t_min)`` into the list.
+
 Initial data
 ------------
 
-Use ``System(initial_state=InitialState(...))`` or ``system.initial_state``
-in YAML to specify a spatially constant initial law at ``system.t_min``.
-The initial state is independent of the driving noise. Its covariance
-is part of the free two-point function and propagates as
-:math:`R(t,t_0)\Sigma_0 R(t',t_0)^{\mathsf{T}}`. Supply the driven
+The shorthand ``System(initial_state=InitialState(...))`` or
+``system.initial_state`` in YAML groups the fixed-time cumulants above.
+The initial state is independent of the later drive. Its covariance
+contributes :math:`G(t,t_0)\Sigma_0 G(t',t_0)^{\mathsf{T}}` to the free
+two-point function. Here :math:`G(t,t_0)=R(t,t_0)` for :math:`t>t_0`
+and :math:`G(t_0,t_0)=I` includes the full initial kick. Supply the driven
 covariance when using a custom closed form with an initial state.
-A tensor in ``cumulants`` gives one boundary vertex named by its rank,
+A tensor in ``initial_state.cumulants`` gives one boundary vertex named by its rank,
 such as ``I3`` for the third cumulant. Each insertion contributes one
-perturbative order. Use ``diag_C: false`` for a mixing initial covariance.
+perturbative order. A ``TabulatedC`` table supplies the complete covariance
+and cannot be combined with a separate initial covariance.
 
 Set ``mean`` to the initial component vector. The free mean
-:math:`m_0(t)=R(t,t_0)m_0(t_0)` translates each local polynomial coupling.
+:math:`m_0(t)=G(t,t_0)m_0(t_0)` translates each local polynomial coupling.
 Each resulting lower-rank vertex retains the original perturbative
 order and vertex-type label. Raw moments include the deterministic mean
 at each external physical field. Connected moments of two or more fields
@@ -1565,6 +1656,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
        #   already_R_contracted: false   # the callable returns κ^(m)_R
        #   leg_symmetry: none            # 'none' | 'declared' | 'symmetrize'
 
+     # cumulants: []                    # replaces noise, nonlocal_vertices and initial_state
      initial_state: null                 # optional initial law at t_min
        # mean: [0.2, -0.1]
        # covariance: [[0.4, 0.1], [0.1, 0.3]]
@@ -1606,7 +1698,7 @@ prints the same keys as a JSON Schema; see `Checking a config`_.
      # dt:               0.5     # alternative single-knob: n_grid_t = ceil((t_max - t_min)/dt)
 
      # spatial-cache modes (all optional; lazy mode if unset)
-     homogeneity:        null    # auto-inferred from noise.kappa2.type
+     homogeneity:        null    # inferred from the covariance kernels
      r_max:              null    # translation full-grid: |x1-x2| upper bound
      n_grid_r:           null
      n_grid_cos:         null    # rotation full-grid: cos θ resolution
@@ -2021,7 +2113,7 @@ Section reference: ``propagators``
    * - ``homogeneity``
      - ``str``
      - auto
-     - Override inferred ``"translation"`` / ``"rotation"`` / ``"general"``.  ``"translation"`` keys C on ``|x1 - x2|`` and refuses noise that is not even in ``x1 - x2``.  ``"rotation"`` keys C on ``x1 · x2`` and does not check that the noise is even under swapping the points
+     - Override the inferred :ref:`spatial symmetry <homogeneity-modes>` only if it holds for the entire covariance. ``"translation"`` keys C on ``|x1 - x2|``. ``"rotation"`` keys C on ``x1 · x2``. ``"general"`` retains both positions
    * - ``r_max`` + ``n_grid_r``
      - ``float`` + ``int``
      - ``null``
@@ -3099,12 +3191,13 @@ file is reported as a one-line warning and ignored, as releases before
 0.7.0 ignored it; overrides stay strict.  The setting is meant for
 moving old configs over and will be removed in a later release.
 
+.. _homogeneity-modes:
+
 Homogeneity modes
 -----------------
 
-The :class:`~sft_wick.workflow.Kappa2` variant chosen in ``noise``
-determines ``System.homogeneity``, which in turn selects the spatial
-code path:
+With constant or absent white noise, the smooth covariance kernel
+determines ``System.homogeneity`` and the spatial cache.
 
 .. list-table::
    :header-rows: 1
@@ -3123,8 +3216,14 @@ code path:
      - ``"general"``
      - Full 2-D spatial; ``precompute_C_table_general``
 
-The homogeneity is inferred from the spec automatically and does not
-normally need to be set directly.
+A ``CustomImpulse`` can give different variances at different positions.
+It now selects ``"general"`` by default, even for a homogeneous smooth
+kernel. If an existing full-grid configuration uses ``r_max`` and
+``n_grid_r``, set ``propagators.homogeneity: translation`` explicitly
+when both kernels depend on separation alone. For ``n_grid_cos``, set
+``propagators.homogeneity: rotation`` when both depend only on the
+angular separation. Otherwise remove these grid settings to use the
+general lazy cache.
 
 Explicit lookup reuse and contraction order
 -------------------------------------------

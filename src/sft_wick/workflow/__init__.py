@@ -70,6 +70,7 @@ from .specs import (
 )
 from .system import System
 from ._initial_state import InitialState
+from ._driving import Continuous, Cumulant, EqualTime, FixedTime
 from ._grouped import ColouredMultiplicativeNoise, GroupedVertex
 from ._kramers_moyal import KramersMoyalVertex
 from ._markov_embedding import EmbeddedProcess, ErlangDelay, PronyMemory, embed_system
@@ -104,6 +105,10 @@ __all__ = [
     "GroupedVertex",
     "ColouredMultiplicativeNoise",
     "InitialState",
+    "Continuous",
+    "Cumulant",
+    "EqualTime",
+    "FixedTime",
     "KramersMoyalVertex",
     "EmbeddedProcess",
     "ErlangDelay",

@@ -8,6 +8,14 @@ sft-wick
 Compute Feynman diagrams and moments for stochastic field equations in the
 Martin–Siggia–Rose formalism.
 
+- **Propagate random initial conditions**, Gaussian or non-Gaussian.
+- **Inject non-Gaussian noise**, white or temporally correlated.
+- **Track nonlinear couplings** diagram by diagram.
+- **Compute moments and connected correlators** at equal or unequal times.
+
+:ref:`Try an initial kick followed by Poisson noise <driving-cumulants>`
+· :ref:`See the MSR derivation <driving-support>`
+
 .. admonition:: Cite sft-wick
    :class: note sft-citation
 

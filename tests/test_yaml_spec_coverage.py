@@ -37,7 +37,7 @@ import numpy as np
 import pytest
 import yaml
 from scipy.integrate import dblquad, quad
-from scipy.linalg import expm, solve_continuous_lyapunov
+from scipy.linalg import expm
 
 import sft_wick as sw
 from sft_wick.workflow import specs as sp
@@ -976,6 +976,7 @@ def test_YC11_allowed_keys_are_the_config_fields():
 #: ``component_pairs`` is the older name of ``component_tuples``, and
 #: ``functionals`` with read-outs excludes ``component_tuples``).
 _EXAMPLE_ALTERNATES = {
+    ("system",): {"cumulants"},
     ("propagators",): {"dt"},
     ("sweep",): {"component_pairs", "functionals"},
 }

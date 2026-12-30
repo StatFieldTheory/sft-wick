@@ -108,6 +108,22 @@ def test_SC1_the_schema_is_a_valid_2020_12_document(schema):
     jsonschema.Draft202012Validator.check_schema(schema)
 
 
+def test_driving_hierarchy_preserves_nested_kernel_and_rejects_double_counting(schema):
+    doc = _base()
+    system = doc["system"]
+    noise = system.pop("noise")
+    system["cumulants"] = [{"order": 2, "kernel": noise["kappa2"]}]
+    cf._apply_override(doc, "system.cumulants[0].kernel.temporal.lam", .625)
+    cfg = cf._parse_workflow(doc, QUICKSTART.parent)
+    assert build_system(cfg.system).noise.kappa2.temporal.lam == .625
+    jsonschema.validate(doc, schema)
+    doc["system"]["noise"] = noise
+    with pytest.raises(ConfigError, match="system.cumulants"):
+        cf._parse_workflow(doc, QUICKSTART.parent)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(doc, schema)
+
+
 @pytest.mark.parametrize("path", _shipped_configs(),
                          ids=lambda p: str(p.relative_to(ROOT)))
 def test_SC5_every_shipped_config_validates(schema, path):
@@ -132,7 +148,8 @@ def test_SC2_block_keys_are_the_dataclass_fields(blocks):
     system = (_names(cf.SystemConfig) - {"field_name", "n_components",
                                          "base_dir"}) | {"field"}
     assert blocks[""] == _names(cf.WorkflowConfig) - {"_record_input"}
-    assert blocks["system"] == system
+    assert blocks["system"] == system | {"cumulants"}
+    assert blocks["system.cumulants[]"] == set(cf._CUMULANT_KEYS)
     assert blocks["system.field"] == _names(sp.FieldSpec)
     assert blocks["expand"] == _names(cf.ExpandConfig)
     assert blocks["propagators"] == _names(cf.PropagatorsConfig)
@@ -203,11 +220,19 @@ def _rotation(doc: dict) -> dict:
 #: Every block the schema describes: where it sits in a config, and the
 #: change to the quick-start config that puts a block of that kind there.
 #: SC3 fails when the schema gains a block this table does not list.
+def _cumulants(doc):
+    for key in ("noise", "nonlocal_vertices"):
+        doc["system"].pop(key, None)
+    doc["system"]["cumulants"] = []
+    return doc
+
+
 _LOCATIONS = {
     "": ((), None),
     "system": (("system",), None),
     "system.field": (("system", "field"), None),
     "system.initial_state": (("system", "initial_state"), None),
+    "system.cumulants[]": (("system", "cumulants", 0), _cumulants),
     "system.embedding": (("system", "embedding"), None),
     **{
         f"system.embedding.kernel<{tag}>":

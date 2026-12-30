@@ -638,7 +638,12 @@ FILE_IMPORTS = {
 # path per key in config, 48 in the dry-run estimate (read-out tuples and
 # Gauss-Legendre leaves), 34 in schema, 4 in run checks, 3 in the CLI summary
 # and 2 in resources.
-CORE_MAX_LINES = 49481
+# Additive driving cumulants add 168 lines in workflow._driving for time
+# supports, validation and shared lowering, 17 in _initial_state for the
+# conversion, 25 in system for construction and 5 workflow exports.
+# YAML parsing adds 63 in config and 20 in schema for exclusive forms and
+# overrides. The spatial default for custom white noise adds 6 in specs.
+CORE_MAX_LINES = 49785
 
 
 def _package_sources(root=None):

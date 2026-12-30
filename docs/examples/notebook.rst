@@ -1,9 +1,13 @@
-Interactive Notebook
-====================
+:orphan:
 
-A Jupyter notebook demonstrating the complete **sft-wick** workflow
-interactively, including diagram rendering.
+Notebook tutorials
+==================
 
-.. toctree::
+All :doc:`worked tutorials <tutorials>` now include a downloadable notebook.
+For a complete calculation, see :doc:`notebook_rendered`.
 
+.. nblinkgallery::
+
+   zeroth_order
+   advanced
    notebook_rendered

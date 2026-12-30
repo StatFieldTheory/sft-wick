@@ -1,6 +1,7 @@
 # Configuration file for the Sphinx documentation builder.
 
 from importlib.metadata import PackageNotFoundError, version as get_version
+import os
 from pathlib import Path
 import sys
 
@@ -83,7 +84,28 @@ napoleon_preprocess_types = True
 
 # -- Options for nbsphinx ---------------------------------------------------
 
-nbsphinx_execute = "never"
+# Jupyter runs in a child process. Use the same source tree as autodoc,
+# including changes that have not reached the package index yet.
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, (str(_ROOT / "src"), os.environ.get("PYTHONPATH")))
+)
+os.environ["SFT_WICK_QUIET_CACHE"] = "1"
+nbsphinx_execute = "always"
+nbsphinx_timeout = 90
+nbsphinx_allow_errors = False
+
+# nbsphinx copies each executed notebook beside its HTML page. Colab opens
+# the corresponding source from the revision used by Read the Docs.
+_revision = os.environ.get("READTHEDOCS_GIT_COMMIT_HASH") or "main"
+nbsphinx_prolog = """
+.. raw:: html
+
+   <div class="sft-notebook-actions">
+     <a href="{{ env.docname.split('/')[-1] | e }}.ipynb" download>Download notebook</a>
+     <a href="https://colab.research.google.com/github/StatFieldTheory/sft-wick/blob/REVISION/docs/{{ env.docname | e }}.ipynb">Open in Colab</a>
+   </div>
+
+""".replace("REVISION", _revision)
 
 # -- Options for intersphinx -------------------------------------------------
 

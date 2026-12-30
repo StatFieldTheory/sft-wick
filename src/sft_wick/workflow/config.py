@@ -1175,8 +1175,10 @@ def _refuse_nesting(data) -> None:
 _TOP_LEVEL_KEYS = ("system", "expand", "propagators", "sweep", "output")
 _SYSTEM_KEYS = (
     "field", "t_min", "linear", "noise", "vertices", "nonlocal_vertices", "initial_state",
-    "km_vertices", "embedding", "grouped_vertices",
+    "km_vertices", "embedding", "grouped_vertices", "cumulants",
 )
+_CUMULANT_KEYS = ("order", "support", "kernel", "name")
+_SUPPORTS = ("continuous", "equal_time", "fixed_time")
 _EMBEDDING_KEYS = ("kernel", "target", "coupling", "mode", "start", "source", "name")
 _FIELD_KEYS = ("name", "n_components")
 _NOISE_KEYS = ("kappa2", "sigma2")
@@ -1616,12 +1618,22 @@ def _parse_system(
         t_max=t_max,
     )
 
-    noise = d.get("noise")
-    if noise is None:
-        raise ConfigError("invalid_value", "system.noise", "is required")
-    if isinstance(noise, dict):
-        _reject_unknown_keys(noise, _NOISE_KEYS, "system.noise")
-        _check_noise_keys(noise)
+    if "cumulants" in d:
+        if {"noise", "initial_state", "nonlocal_vertices"} & d.keys():
+            raise ConfigError(
+                "invalid_value", "system.cumulants",
+                "replaces noise, initial_state and nonlocal_vertices; use one notation",
+            )
+        noise, initial, nonlocal_blocks = _parse_cumulants(d["cumulants"], t_min, nc)
+    else:
+        noise = d.get("noise")
+        initial = _parse_initial_state(d.get("initial_state"), nc)
+        nonlocal_blocks = d.get("nonlocal_vertices") or []
+        if noise is None:
+            raise ConfigError("invalid_value", "system.noise", "is required unless using system.cumulants")
+        if isinstance(noise, dict):
+            _reject_unknown_keys(noise, _NOISE_KEYS, "system.noise")
+            _check_noise_keys(noise)
 
     # Validate each vertex block and resolve its coupling (file paths are
     # relative to the YAML file).
@@ -1631,7 +1643,7 @@ def _parse_system(
     ]
     nonlocal_vertices = [
         _parse_vertex(v, base_dir, kind="nonlocal", index=i, n_components=nc)
-        for i, v in enumerate(d.get("nonlocal_vertices", []) or [])
+        for i, v in enumerate(nonlocal_blocks)
     ]
     km_vertices = [
         _parse_vertex(v, base_dir, kind="km", index=i, n_components=nc)
@@ -1664,11 +1676,62 @@ def _parse_system(
         nonlocal_vertices=nonlocal_vertices,
         t_min=t_min,
         base_dir=base_dir,
-        initial_state=_parse_initial_state(d.get("initial_state"), nc),
+        initial_state=initial,
         km_vertices=tuple(km_vertices),
         grouped_vertices=tuple(grouped_vertices),
         embedding=embedding,
     )
+
+
+def _parse_cumulants(blocks, t_min, n_components):
+    """Normalise the compact hierarchy before any plan, record or cache is built."""
+    from ._driving import (
+        Continuous, Cumulant, EqualTime, FixedTime, _partition, zero_density_parameters,
+    )
+
+    where = "system.cumulants"
+    if not isinstance(blocks, list):
+        raise ConfigError("invalid_value", where, "must be a list of cumulants")
+    supports = {"continuous": Continuous(), "equal_time": EqualTime(), "fixed_time": FixedTime(t_min)}
+    terms = []
+    for index, block in enumerate(blocks):
+        path = f"{where}[{index}]"
+        if not isinstance(block, dict):
+            raise ConfigError("invalid_value", path, "must be a mapping")
+        _reject_unknown_keys(block, _CUMULANT_KEYS, path)
+        order = _size(block.get("order"), f"{path}.order")
+        if order > _MAX_VERTEX_ORDER:
+            raise ConfigError("invalid_value", f"{path}.order", f"must be at most {_MAX_VERTEX_ORDER}")
+        kind = block.get("support", "continuous")
+        if kind not in _SUPPORTS:
+            raise ConfigError("invalid_value", f"{path}.support", f"expected one of {_SUPPORTS}")
+        kernel = block.get("kernel")
+        if order == 2 and kind != "fixed_time":
+            if not isinstance(kernel, dict) or _tag(kernel) == "multiplicative":
+                raise ConfigError("invalid_value", f"{path}.kernel", "expected an additive noise block")
+            slot = "sigma2" if kind == "equal_time" else "kappa2"
+            _check_noise_keys({slot: kernel}, kernel_path=f"{path}.kernel")
+        else:
+            _refuse_oversized_tensor(kernel, f"{path}.kernel")
+            _refuse_boolean_entry(kernel, f"{path}.kernel")
+            with _refused_at(f"{path}.kernel"):
+                kernel = np.asarray(kernel, dtype=float)
+                if kernel.ndim != order or any(n != n_components for n in kernel.shape):
+                    raise ValueError(f"expected shape ({n_components},)*{order}")
+        with _refused_at(path):
+            terms.append(Cumulant(order, kernel, supports[kind], name=block.get("name")))
+    with _refused_at(where):
+        noise, initial, vertices = _partition(terms, t_min)
+        if initial is not None:
+            initial._check_components(n_components)
+    if "kappa2" not in noise:
+        temporal, spatial = zero_density_parameters()
+        noise["kappa2"] = {
+            "type": "separable_translation",
+            "temporal": {"type": "exponential", **temporal},
+            "spatial": {"type": "exponential", **spatial},
+        }
+    return noise, initial, vertices
 
 
 def _parse_initial_state(value, n_components):
@@ -1757,7 +1820,7 @@ def _build_embedding(value):
         )
 
 
-def _check_noise_keys(noise: dict) -> None:
+def _check_noise_keys(noise: dict, *, kernel_path: str | None = None) -> None:
     """Refuse an unknown key in the ``kappa2``, kernel and ``sigma2``
     blocks when the file is loaded.  :func:`build_system` reads their
     values, and used to be the first to look at their keys, so
@@ -1767,7 +1830,7 @@ def _check_noise_keys(noise: dict) -> None:
     the keys of every type, so a misspelt ``type`` key is still named;
     :func:`build_system` reports the type itself.
     """
-    where = "system.noise.kappa2"
+    where = kernel_path or "system.noise.kappa2"
     kappa2 = noise.get("kappa2")
     if isinstance(kappa2, dict):
         kt = _tag(kappa2)
@@ -1777,7 +1840,7 @@ def _check_noise_keys(noise: dict) -> None:
             _reject_unknown_keys(kappa2, allowed, where, f"type {shown(kt)}")
             for block, axis in blocks:
                 if isinstance(kappa2.get(block), dict):
-                    _check_kernel_keys(kappa2[block], axis)
+                    _check_kernel_keys(kappa2[block], axis, f"{where}.{block}")
         elif kt == "callable_module":
             _reject_unknown_keys(
                 kappa2, _KAPPA2_CALLABLE_KEYS, where, f"type {shown(kt)}"
@@ -1789,20 +1852,20 @@ def _check_noise_keys(noise: dict) -> None:
             _reject_unknown_keys(kappa2, every, where)
     sigma2 = noise.get("sigma2")
     if isinstance(sigma2, dict):
+        where = kernel_path or "system.noise.sigma2"
         st = _tag(sigma2, "constant")
         keys = _SIGMA2_KEYS.get(st)
         if keys is not None:
             _reject_unknown_keys(
-                sigma2, keys, "system.noise.sigma2", f"type {shown(st)}"
+                sigma2, keys, where, f"type {shown(st)}"
             )
         else:
             every = set().union(*_SIGMA2_KEYS.values())
-            _reject_unknown_keys(sigma2, every, "system.noise.sigma2")
+            _reject_unknown_keys(sigma2, every, where)
 
 
-def _check_kernel_keys(d: dict, axis: str) -> None:
+def _check_kernel_keys(d: dict, axis: str, where: str) -> None:
     """The keys of one kernel block; see :func:`_check_noise_keys`."""
-    where = f"system.noise.kappa2.{_KERNEL_BLOCK[axis]}"
     kt = _tag(d, "exponential")
     if kt == "custom":
         _reject_unknown_keys(d, _CUSTOM_KERNEL_KEYS, where, "type 'custom'")

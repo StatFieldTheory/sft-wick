@@ -1656,10 +1656,11 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_initial_state.py": (
         "Workflow and YAML",
-        "initial covariance and higher cumulants with a dense response and "
-        "unequal times, including the initial time",
-        "explicit contraction of a matrix exponential on every initial leg",
-        "1e-15",
+        "fixed-time, equal-time and continuous driving cumulants, including "
+        "nonlinear propagation and the initial endpoint",
+        "matrix exponentials, direct averaging over two initial values "
+        "and compensated Poisson increments",
+        "1e-15 to 1e-12",
     ),
     "tests/test_mean_observables.py": (
         "Workflow and YAML",
@@ -2014,7 +2015,7 @@ FILE_META: dict[str, tuple[str, str, str, str]] = {
     ),
     "tests/test_drawing_style.py": (
         "Drawing and LaTeX",
-        "matplotlib renderer, style abstractions, labels, layout",
+        "matplotlib renderer, styles, labels and layout, including visible self-loops with automatic or pinned positions",
         "specification",
         "exact",
     ),

@@ -3,7 +3,7 @@
 Validation catalogue
 ====================
 
-The suite has **11136 tests** in 224 files (parametrised
+The suite has **11157 tests** in 224 files (parametrised
 cases counted individually).  Each row names what is checked, the
 independent reference it is checked against, and the tolerance.
 Regenerate with ``python tools/gen_test_catalog.py`` (also run by
@@ -1091,7 +1091,7 @@ Integrators
 Workflow and YAML
 -----------------
 
-*2968 tests in 58 files.*
+*2987 tests in 58 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1217,11 +1217,11 @@ Workflow and YAML
      - 5
      - 5
    * - ``test_initial_state.py``
-     - initial covariance and higher cumulants with a dense response and unequal times, including the initial time
-     - explicit contraction of a matrix exponential on every initial leg
+     - fixed-time, equal-time and continuous driving cumulants, including nonlinear propagation and the initial endpoint
+     - matrix exponentials, direct averaging over two initial values and compensated Poisson increments
      - exact analytic
-     - 1e-15
-     - 16
+     - 1e-15 to 1e-12
+     - 25
      - 4
    * - ``test_kramers_moyal_vertices.py``
      - third and fourth Itô generator terms with polynomial coefficients
@@ -1452,7 +1452,7 @@ Workflow and YAML
      - the parsed config; an edited copy of the file; a real subprocess for the exit status; an independent moment hierarchy and analytic formulas
      - independent code
      - exact for validation and replay; 1e-14 absolute for the analytic checks
-     - 189
+     - 191
      - 0
    * - ``test_workflow_config.py``
      - YAML → System lowering, run_workflow, overrides, dt, parallel layers, closed-form-only path, explicit R, callable modules and by-value hook transport to an existing worker pool
@@ -1466,7 +1466,7 @@ Workflow and YAML
      - the parsed WorkflowConfig of the edited file, written out field by field; the jsonschema reference validator
      - none
      - exact
-     - 107
+     - 111
      - 0
    * - ``test_workflow_mcp.py``
      - optional stdio tools, RunRecord shape and status, module hook rejection, Linux socket refusal across threads and child processes
@@ -1480,7 +1480,7 @@ Workflow and YAML
      - config dataclass field sets; the parser's own key check and value checks; the jsonschema reference validator
      - none
      - exact
-     - 103
+     - 106
      - 0
    * - ``test_workflow_serve.py``
      - local JSON-RPC framing and peer credentials; owner-only socket paths; RunRecord parity with changed couplings and rates; external hooks refused
@@ -1494,7 +1494,7 @@ Workflow and YAML
      - recursive walk of the tree on 3000 random shared values; PyYAML reading of the same text
      - none
      - the count equals the walk; refused within 2 s, one line, a dotted path
-     - 45
+     - 46
      - 0
    * - ``test_yaml_merge_limit.py``
      - a file whose merges would stall PyYAML is refused before PyYAML lists them, in each shape of growth, with the dotted path of the merge key; both sides of the limit; the count matches the lists PyYAML builds on hand-written and random files, cycles included
@@ -1514,7 +1514,7 @@ Workflow and YAML
 Drawing and LaTeX
 -----------------
 
-*94 tests in 4 files.*
+*96 tests in 4 files.*
 
 .. list-table::
    :header-rows: 1
@@ -1528,11 +1528,11 @@ Drawing and LaTeX
      - Tests
      - Killed mutants
    * - ``test_drawing_style.py``
-     - matplotlib renderer, style abstractions, labels, layout
+     - matplotlib renderer, styles, labels and layout, including visible self-loops with automatic or pinned positions
      - specification
      - none
      - exact
-     - 36
+     - 38
      - 0
    * - ``test_drawing_tikz.py``
      - TikZ backend output structure and styles
@@ -1873,7 +1873,7 @@ Files with no reference
    * - ``test_deprecation.py``
      - call behavior, warning metadata, and the replacement named by a tombstone
    * - ``test_drawing_style.py``
-     - matplotlib renderer, style abstractions, labels, layout
+     - matplotlib renderer, styles, labels and layout, including visible self-loops with automatic or pinned positions
    * - ``test_drawing_tikz.py``
      - TikZ backend output structure and styles
    * - ``test_evaluate_interpolation_accuracy.py``
