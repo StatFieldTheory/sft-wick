@@ -9,6 +9,7 @@ Compute Feynman diagrams and moments for stochastic field equations in the
 Martin–Siggia–Rose formalism.
 
 - **Propagate random initial conditions**, Gaussian or non-Gaussian.
+- **Model additive and multiplicative noise** with Gaussian driving.
 - **Inject non-Gaussian noise**, white or temporally correlated.
 - **Track nonlinear couplings** diagram by diagram.
 - **Compute moments and connected correlators** at equal or unequal times.
