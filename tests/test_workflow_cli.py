@@ -1020,6 +1020,15 @@ def test_CL10_a_value_yaml_cannot_read_exits_2_with_one_line(
     assert reason in line, line
 
 
+def test_CL10_yaml_depth_counts_open_mappings_and_sequences():
+    """Stop before stack exhaustion, counting neither siblings nor quoted brackets."""
+    item = '[{k: ' * 209 + '"[[[["' + '}]' * 209
+    text = f"{{items: [{item}, {item}]}}"  # 420 open collections at the deepest point
+    assert len(cf._load_yaml(text)["items"]) == 2
+    with pytest.raises(yaml.YAMLError, match="nested too deeply to read"):
+        cf._load_yaml(f"[{text}]")
+
+
 def test_CL10_a_file_of_another_encoding_exits_2_with_one_line(tmp_path, capsys):
     path = tmp_path / "c.yaml"
     path.write_bytes(QUICKSTART.read_bytes() + b"# caf\xe9\n")

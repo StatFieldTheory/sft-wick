@@ -609,31 +609,20 @@ _MAX_KEY_TEXT = 40
 #: mapping's pairs into each mapping it lands in, so a mapping that merges
 #: the one before it twice doubles at each link: 600 bytes take seconds.
 _MAX_MERGED_PAIRS = 10**6
-#: What PyYAML's constructors raise on a value they cannot read, besides
-#: ``yaml.YAMLError``.
-_CONSTRUCTOR_ERRORS = (
-    LookupError,
-    AttributeError,
-    TypeError,
-    ValueError,
-    ArithmeticError,
-)
+#: PyYAML uses two frames per collection. Leave room on the default 1000-frame
+#: stack for error reporting. Resolved values have a separate, lower limit.
+_MAX_YAML_DEPTH = 420
+#: Exceptions PyYAML constructors raise besides ``yaml.YAMLError``.
+_CONSTRUCTOR_ERRORS = (LookupError, AttributeError, TypeError, ValueError, ArithmeticError)
 
 
 def _load_yaml(stream):
     """Read safe YAML with deterministic merges and duplicate-key checks.
 
-    YAML keeps the last of two equal keys, so a second ``n_samples``, or a
-    misspelling that gives a key the block already holds (``y`` for ``x``,
-    ``diag_C`` for ``diag_R``), replaced the first without a word.  A
-    mapping merged in with ``<<:`` is checked too, also when it is written
-    in place.  A key that overrides one brought in by the merge, or the
-    earlier of two merged mappings, is YAML's merge, not a duplicate.  A
-    file whose merges would add more than ``_MAX_MERGED_PAIRS`` pairs is
-    refused before constructing the merged mappings.
-
-    What YAML cannot read is a ``yaml.YAMLError``, also where PyYAML raises
-    something else, and comes before any repeat in the file.
+    Refuse duplicate keys even in inline merge sources. Local overrides
+    and precedence between merge sources are legal. Bound nesting during
+    composition and merge size before construction. Read errors take
+    precedence over duplicates and are reported as ``yaml.YAMLError``.
     """
     import yaml
 
@@ -662,6 +651,17 @@ def _load_checked(stream):
 
     class Loader(yaml.SafeLoader):
         flatten_mapping = _flatten_yaml_mapping
+        _depth = 0
+
+        def get_event(self):
+            event = super().get_event()
+            if isinstance(event, yaml.CollectionStartEvent):
+                self._depth += 1
+                if self._depth > _MAX_YAML_DEPTH:
+                    raise yaml.YAMLError("nested too deeply to read")
+            elif isinstance(event, yaml.CollectionEndEvent):
+                self._depth -= 1
+            return event
 
         def construct_mapping(self, node, deep=False):
             _keep_as_written(node, written)
