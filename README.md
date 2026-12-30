@@ -9,19 +9,30 @@
 [![PyPI](https://img.shields.io/pypi/v/sft-wick)](https://pypi.org/project/sft-wick/)
 [![Python versions](https://img.shields.io/pypi/pyversions/sft-wick)](https://pypi.org/project/sft-wick/)
 [![Documentation](https://img.shields.io/badge/docs-readthedocs-blue)](https://sft-wick.readthedocs.io)
+[![CPC paper](https://img.shields.io/badge/CPC-331%20%28110476%29-blue)](https://doi.org/10.1016/j.cpc.2026.110476)
 [![arXiv](https://img.shields.io/badge/arXiv-2606.19480-b31b1b)](https://arxiv.org/abs/2606.19480)
-[![DOI](https://zenodo.org/badge/1162069108.svg)](https://doi.org/10.5281/zenodo.20776358)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-green)](LICENSE)
 
 **Feynman-diagram expansion and evaluation for stochastic field theories.**
 
-> 📖 **Documentation (API reference · user guide · theory background): <https://sft-wick.readthedocs.io>**
->
-> 💻 **Source code and issue tracker: <https://github.com/StatFieldTheory/sft-wick>**
->
-> 📄 **Paper: [arXiv:2606.19480](https://arxiv.org/abs/2606.19480).  If you use `sft-wick`, please cite it; the BibTeX entry is under [Citation](#citation).**
->
-> 🎥 **Talk & slides: [Cassyni video](https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3) · [Slides](https://zh-zhang.com/talks/sft-wick/)**
+## Citation
+
+**If you use `sft-wick`, please cite the [CPC paper](https://doi.org/10.1016/j.cpc.2026.110476).**
+
+> Zhang, Z. (2027). sft-wick: A formalism and package for Feynman-diagram expansion and evaluation in stochastic field theories. Computer Physics Communications, 331, 110476. https://doi.org/10.1016/j.cpc.2026.110476
+
+<details>
+<summary>Copy BibTeX from Crossref</summary>
+
+```bibtex
+ @article{Zhang_2027, title={sft-wick: A formalism and package for Feynman-diagram expansion and evaluation in stochastic field theories}, volume={331}, ISSN={0010-4655}, url={http://dx.doi.org/10.1016/j.cpc.2026.110476}, DOI={10.1016/j.cpc.2026.110476}, journal={Computer Physics Communications}, publisher={Elsevier BV}, author={Zhang, Zheng}, year={2027}, month=Feb, pages={110476} }
+```
+
+</details>
+
+[Download BibTeX](https://api.crossref.org/works/10.1016/j.cpc.2026.110476/transform/application/x-bibtex) · [Preprint](https://arxiv.org/abs/2606.19480) · [Software archive](#software-archive)
+
+[Documentation](https://sft-wick.readthedocs.io) · [Source and issues](https://github.com/StatFieldTheory/sft-wick) · [Talk](https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3) · [Slides](https://zh-zhang.com/talks/sft-wick/)
 
 `sft-wick` automates perturbative calculations for **stochastic (partial) differential equations** in the Martin–Siggia–Rose (MSR) response-field formalism. The input is a Langevin-type field equation: a deterministic drift plus noise that may be non-Gaussian and spatially correlated. From it the package builds the interaction action, applies **Wick's theorem** to expand arbitrary field moments order by order, and writes every term using two two-point propagators, the correlation function *C* = ⟨φφ⟩ and the response (Green's) function *R* = ⟨φψ⟩. Diagrams are enumerated symbolically, rendered as Feynman graphs, and evaluated numerically, from a YAML config to theory-vs-simulation curves. For **self-consistent** (DMFT-style) problems, where the propagators define a self-energy that in turn defines the propagators, `solve_self_consistency` supplies the fixed-point iteration and its diagnostics.
 
@@ -749,23 +760,12 @@ Full documentation (API reference, user guide, theory background) is hosted at
 <https://sft-wick.readthedocs.io>.  The source code and issue tracker are at
 <https://github.com/StatFieldTheory/sft-wick>.
 
-## Citation
+## Software archive
 
-If you use `sft-wick`, please cite the paper:
-
-```bibtex
-@misc{zhang2026sftwickformalismpackagefeynmandiagram,
-      title={sft-wick: A formalism and package for Feynman-diagram expansion and evaluation in stochastic field theories},
-      author={Zheng Zhang},
-      year={2026},
-      eprint={2606.19480},
-      archivePrefix={arXiv},
-      primaryClass={physics.comp-ph},
-      url={https://arxiv.org/abs/2606.19480},
-}
-```
-
-The software is additionally archived on Zenodo.  [DOI:10.5281/zenodo.20776358](https://doi.org/10.5281/zenodo.20776358) is the *concept* DOI: it covers all versions and always resolves to the most recent release.  To reference the *specific* version your results were produced with, cite that release's own version DOI, listed under "Versions" on the Zenodo record page.  For 0.6.0 that is [DOI:10.5281/zenodo.22724736](https://doi.org/10.5281/zenodo.22724736).
+For reproducibility, report the exact software version or Git commit you used.
+[GitHub Releases](https://github.com/StatFieldTheory/sft-wick/releases) lists the release tags and files.
+The [Zenodo project DOI](https://doi.org/10.5281/zenodo.20776358) points to the latest **archived** version.
+We archive selected milestones manually. If your version is archived, you can also cite its version DOI.
 
 ## License
 

@@ -194,9 +194,9 @@ of these before the tag is pushed:
   anywhere in ``src/``), so this is the single source the built
   distribution and the installed package metadata take their version
   from.
-- ``CITATION.cff``: the ``version`` field.  This is what GitHub's
-  *Cite this repository* widget shows; a missed bump ships stale
-  citation metadata on the release.
+- ``CITATION.cff``: update the software ``version`` field. Keep the
+  journal article in ``preferred-citation`` unchanged across software
+  releases. See :doc:`citing` for the preferred reference.
 - ``CHANGELOG.md``: turn the ``## Unreleased`` heading into a dated
   one, ``## X.Y.Z - YYYY-MM-DD``.
 - ``docs/changelog.rst``: the Sphinx page is a hand-maintained summary
@@ -247,3 +247,24 @@ The pipeline then has two stages:
 - In the repository's *Settings → Environments*, the ``pypi`` environment
   has a **required reviewer**, so the ``publish-pypi`` job pauses for a
   one-click approval before any upload to the immutable PyPI index.
+
+Archiving a milestone on Zenodo
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Routine releases finish with GitHub and PyPI. Keep automatic delivery of
+GitHub release events to Zenodo disabled. Archive major releases such as
+1.0.0 manually. A release used for a specific published analysis can also
+be archived when an immutable software citation is useful.
+
+#. After verifying the release, open the
+   `existing Zenodo record <https://doi.org/10.5281/zenodo.20776358>`_
+   and check *Versions* for the exact tag. If it already exists, reuse
+   its DOI. Otherwise choose *New version* on that record to preserve
+   the project DOI and version history.
+#. Upload the verified source archive for the tag. Check the file list
+   for files carried over from previous versions. Set the version,
+   release date and link to the tagged release. Use ``.zenodo.json`` as
+   the metadata reference, including the relation to the CPC paper.
+#. Review the draft and publish it once. Verify the archived files and
+   record the resulting version DOI in the GitHub release notes. Keep
+   the paper as the preferred citation.

@@ -24,6 +24,22 @@ html:not(.dark) .only-dark {
   max-width: 42rem;
 }
 
+.yue .sft-citation,
+.yue .sft-bibtex pre {
+  overflow-wrap: anywhere;
+}
+
+.yue .sft-bibtex pre {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 420px) {
+  .yue .sft-citation a[href^="https://doi.org/"],
+  .yue .sft-citation p:last-child {
+    font-size: 0.875rem;
+  }
+}
+
 .yue #quick-start > h2,
 .yue #package-architecture > h2 {
   margin: 1.6rem 0 0.75rem;

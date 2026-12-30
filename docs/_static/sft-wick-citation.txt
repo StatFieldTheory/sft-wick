@@ -1,0 +1,1 @@
+Zhang, Z. (2027). sft-wick: A formalism and package for Feynman-diagram expansion and evaluation in stochastic field theories. Computer Physics Communications, 331, 110476. https://doi.org/10.1016/j.cpc.2026.110476

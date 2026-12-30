@@ -8,6 +8,13 @@ sft-wick
 Compute Feynman diagrams and moments for stochastic field equations in the
 Martin–Siggia–Rose formalism.
 
+.. admonition:: Cite sft-wick
+   :class: note sft-citation
+
+   .. include:: _static/sft-wick-citation.txt
+
+   :download:`Download BibTeX <_static/sft-wick.bib>` · :doc:`Citation details <citing>` · `Preprint <https://arxiv.org/abs/2606.19480>`_
+
 .. _quick-start-l2-config-file:
 .. _sd-tab-item-0:
 .. _sd-tab-item-0-content:

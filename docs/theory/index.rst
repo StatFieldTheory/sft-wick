@@ -3,10 +3,10 @@ Theoretical Background
 
 .. important::
 
-   The full theoretical treatment is in the paper
-   `arXiv:2606.19480 <https://arxiv.org/abs/2606.19480>`_
-   (Z. Zhang, *sft-wick: A formalism and package for Feynman-diagram
-   expansion and evaluation in stochastic field theories*).  It derives
+   For the full derivation, see the paper in
+   `Computer Physics Communications
+   <https://doi.org/10.1016/j.cpc.2026.110476>`_
+   (`preprint <https://arxiv.org/abs/2606.19480>`_). The paper derives
    the MSR action for multi-component fields with non-Gaussian noise,
    the diagram rules and the topology-first enumeration that sft-wick
    implements, and validates the predictions against direct Langevin

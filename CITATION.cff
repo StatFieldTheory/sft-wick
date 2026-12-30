@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite both the software and the paper below."
+message: "If you use sft-wick, please cite the Computer Physics Communications article below and report the software version you used."
 title: "sft-wick: Feynman diagrammatic expansion and evaluation for statistical field theory"
 abstract: >-
   An open-source Python package that constructs diagram tables and computes
@@ -39,8 +39,12 @@ preferred-citation:
     - family-names: Zhang
       given-names: Zheng
       orcid: "https://orcid.org/0000-0002-9154-2803"
-  year: 2026
-  url: "https://arxiv.org/abs/2606.19480"
+  journal: "Computer Physics Communications"
+  volume: 331
+  start: 110476
+  year: 2027
+  doi: "10.1016/j.cpc.2026.110476"
+  url: "https://doi.org/10.1016/j.cpc.2026.110476"
   identifiers:
     - type: other
       value: "arXiv:2606.19480"

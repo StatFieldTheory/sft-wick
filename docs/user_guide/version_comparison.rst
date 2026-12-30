@@ -166,7 +166,9 @@ Release policy
   original import path for two minor releases. Its call to
   ``removed_api(name, replacement=..., removed_in=..., ledger_row=...)``
   raises a ``ValueError`` that identifies the replacement and evidence.
-* Reproduce an article's published values using the archived version DOI.
+* To reproduce an article's results, use the reported software version
+  or Git commit and restore the original environment. If the release was
+  archived, its version DOI identifies the exact snapshot (see :doc:`/citing`).
   Byte-identity claims across minor releases apply to physical rows
   recorded as ``bitwise``.
 

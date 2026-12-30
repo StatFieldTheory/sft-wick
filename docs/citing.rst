@@ -1,26 +1,19 @@
 Citing sft-wick
 ===============
 
-If you use **sft-wick**, please cite the paper that describes the
-formalism and the package:
+If you use **sft-wick**, please cite the paper below.
 
-   Zheng Zhang, *sft-wick: A formalism and package for Feynman-diagram
-   expansion and evaluation in stochastic field theories*,
-   `arXiv:2606.19480 <https://arxiv.org/abs/2606.19480>`_ (2026).
+.. include:: _static/sft-wick-citation.txt
 
-BibTeX entry, as exported by arXiv:
+:download:`Download BibTeX <_static/sft-wick.bib>` · `Preprint <https://arxiv.org/abs/2606.19480>`_
 
-.. code-block:: bibtex
+The `formatted citation <https://api.crossref.org/works/10.1016/j.cpc.2026.110476/transform/text/x-bibliography>`_
+and `BibTeX <https://api.crossref.org/works/10.1016/j.cpc.2026.110476/transform/application/x-bibtex>`_
+are direct exports from Crossref.
 
-   @misc{zhang2026sftwickformalismpackagefeynmandiagram,
-         title={sft-wick: A formalism and package for Feynman-diagram expansion and evaluation in stochastic field theories},
-         author={Zheng Zhang},
-         year={2026},
-         eprint={2606.19480},
-         archivePrefix={arXiv},
-         primaryClass={physics.comp-ph},
-         url={https://arxiv.org/abs/2606.19480},
-   }
+.. literalinclude:: _static/sft-wick.bib
+   :language: bibtex
+   :class: sft-bibtex
 
 Talk and slides
 ---------------
@@ -31,20 +24,21 @@ Talk and slides
 Software archive
 ----------------
 
-The software is archived on Zenodo.
-`DOI:10.5281/zenodo.20776358 <https://doi.org/10.5281/zenodo.20776358>`_
-is the *concept* DOI: it covers all versions and resolves to the most
-recent release.  To reference the version your results were produced
-with, cite that release's own version DOI, listed under "Versions" on the
-Zenodo record page.  The repository's ``CITATION.cff`` feeds GitHub's
-*Cite this repository* button with the same metadata.
+Report the exact software version or Git commit used for your results.
+For a released version, link to the corresponding tag on
+`GitHub Releases <https://github.com/StatFieldTheory/sft-wick/releases>`_.
+
+We manually archive selected milestones on Zenodo. The
+`project DOI <https://doi.org/10.5281/zenodo.20776358>`_ resolves to the latest
+archived version, which can lag behind PyPI. If the version you used
+appears under *Versions* on Zenodo, you can also cite its version DOI.
 
 Links
 -----
 
 - Source code and issue tracker:
   `github.com/StatFieldTheory/sft-wick <https://github.com/StatFieldTheory/sft-wick>`_
-- Paper: `arXiv:2606.19480 <https://arxiv.org/abs/2606.19480>`_
+- Paper: `Computer Physics Communications <https://doi.org/10.1016/j.cpc.2026.110476>`_
 - Talk video: `Cassyni seminar <https://cassyni.com/events/GWaHB4Cvt2DZ5mJASMtBw3>`_
 - Slides: `zh-zhang.com/talks/sft-wick/ <https://zh-zhang.com/talks/sft-wick/>`_
 - Documentation: `sft-wick.readthedocs.io <https://sft-wick.readthedocs.io>`_
